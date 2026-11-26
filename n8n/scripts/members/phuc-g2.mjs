@@ -5,6 +5,7 @@ const internal = { id: "comm-pr-callback", name: "Comm PR Internal Token" };
 const gemini = { id: "comm-pr-gemini", name: "Comm PR Gemini" };
 const stages = {
   comment: ["01", "Định tuyến ý kiến sau phân loại", "triage"],
+  messenger: ["03", "Phân loại tin nhắn đến", "classification"],
 };
 
 function stageFlow(stage, [number, title, operation]) {
