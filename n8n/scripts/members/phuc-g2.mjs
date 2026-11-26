@@ -6,6 +6,7 @@ const gemini = { id: "comm-pr-gemini", name: "Comm PR Gemini" };
 const stages = {
   comment: ["01", "Định tuyến ý kiến sau phân loại", "triage"],
   messenger: ["03", "Phân loại tin nhắn đến", "classification"],
+  rules: ["04", "Định tuyến từ khóa và nguồn", "route"],
 };
 
 function stageFlow(stage, [number, title, operation]) {
