@@ -8,6 +8,7 @@ const stages = {
   messenger: ["03", "Phân loại tin nhắn đến", "classification"],
   rules: ["04", "Định tuyến từ khóa và nguồn", "route"],
   review: ["05", "Cổng duyệt phản hồi", "gate"],
+  send: ["06", "Gửi phản hồi đã đủ điều kiện", "deliver"],
 };
 
 function stageFlow(stage, [number, title, operation]) {
