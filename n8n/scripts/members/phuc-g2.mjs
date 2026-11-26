@@ -9,6 +9,7 @@ const stages = {
   rules: ["04", "Định tuyến từ khóa và nguồn", "route"],
   review: ["05", "Cổng duyệt phản hồi", "gate"],
   send: ["06", "Gửi phản hồi đã đủ điều kiện", "deliver"],
+  sla: ["07", "Chuyển cấp phản hồi quá hạn", "escalate"],
 };
 
 function stageFlow(stage, [number, title, operation]) {
