@@ -2,12 +2,14 @@ import { Router } from "express";
 import prisma from "../prisma.js";
 import { HttpError } from "../lib/errors.js";
 import { roles } from "../middleware/auth.js";
+import videoScriptRoutes from "./videoScriptRoutes.js";
 import { createVideoJob, syncVideoJob, getVideoState, listVideoJobs } from "../services/videoJobs.js";
 
 // Demo API for AI video generation (HOANG-API04). Generating is a provider
 // read/poll afterwards — GET syncs only while the job is PENDING and never
 // submits a new generation. Publishing is out of scope here (HUY-WF03).
 const router = Router();
+router.use("/scripts", videoScriptRoutes);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const idOf = (req) => {
   if (!UUID.test(req.params.id || ""))

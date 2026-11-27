@@ -157,9 +157,20 @@ model WorkflowJob {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   videoAsset VideoAsset?
+  videoScript VideoScript?
   videoSchedules VideoSchedule[]
 
   @@index([entityId, createdAt])
+}
+
+model VideoScript {
+  jobId      String @id
+  job        WorkflowJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  version    Int @default(1)
+  draft      Json
+  review     Json?
+  acceptedAt DateTime?
+  acceptedBy String?
 }
 
 // AI video generation (HOANG-API04). Job/attempt/provider-job-id tracking reuses
