@@ -8,7 +8,8 @@ for (const file of fs
   const w = JSON.parse(fs.readFileSync("../n8n/workflows/" + file));
   test(`${file}: connected nodes, credentials, code syntax and failure branch`, () => {
     const advice = /^phuc-0[3-7]-/.test(file);
-    assert.ok(w.nodes.length >= (advice ? 9 : 12));
+    const replyEffectiveness = file === "bao-04-reply-effectiveness.json";
+    assert.ok(w.nodes.length >= (replyEffectiveness ? 4 : advice ? 9 : 12));
     const names = new Set(w.nodes.map((n) => n.name));
     assert.equal(names.size, w.nodes.length);
     for (const [source, conn] of Object.entries(w.connections)) {
@@ -21,6 +22,17 @@ for (const file of fs
         new vm.Script(`(function(){${n.parameters.jsCode}\n})`);
       if (n.type === "n8n-nodes-base.httpRequest")
         assert.ok(n.credentials?.httpHeaderAuth);
+    }
+    if (replyEffectiveness) {
+      assert.deepEqual(w.nodes.map(node => node.type), [
+        "n8n-nodes-base.webhook", "n8n-nodes-base.code", "n8n-nodes-base.code", "n8n-nodes-base.httpRequest",
+      ]);
+      assert.equal(w.nodes[0].parameters.authentication, "headerAuth");
+      assert.match(w.nodes.at(-1).parameters.url, /\/reply-effectiveness-reports\/callback$/);
+      for (let index = 0; index < w.nodes.length - 1; index++) {
+        assert.equal(w.connections[w.nodes[index].name].main[0][0].node, w.nodes[index + 1].name);
+      }
+      return;
     }
     if (file === "huy-01-planning.json") {
       // Drive the nodes with n8n-shaped inputs to exercise the decision points.

@@ -4,8 +4,57 @@ import { roles } from "../middleware/auth.js";
 import { HttpError, audit } from "../lib/errors.js";
 import { createArtifact } from "../services/expansion.js";
 import { reportInput, sourceRevision, reportCsv } from "../services/insights.js";
-import { dispatch } from "../services/workflows.js";
+import { createJob, dispatch } from "../services/workflows.js";
+import { knowledgeScope } from "../services/knowledge.js";
+import { captureReplyEffectiveness, replyEffectivenessKind, saveReplyEffectiveness } from "../services/replyEffectiveness.js";
 const router=Router();
+export const insightInternal = Router();
+const replyReportPath = "/reply-effectiveness-reports";
+const canRunReport = roles("ADMIN", "EDITOR");
+const replyReportScope = pageId => ({ kind: replyEffectivenessKind, input: { path: ["pageId"], equals: pageId } });
+
+router.post(replyReportPath, canRunReport, async (req, res) => {
+  const input = await captureReplyEffectiveness(prisma, knowledgeScope(req.query), req.body);
+  const { artifact, job } = await prisma.$transaction(db => createArtifact(db, replyEffectivenessKind, input));
+  dispatch(job);
+  res.status(201).json({ success: true, data: { id: artifact.id, status: artifact.status, jobId: job.id } });
+});
+router.get(replyReportPath, async (req, res) => {
+  const reports = await prisma.workflowArtifact.findMany({
+    where: replyReportScope(knowledgeScope(req.query)), take: 50, orderBy: { createdAt: "desc" },
+    select: { id: true, status: true, input: true, createdAt: true },
+  });
+  const data = reports.map(({ input, ...report }) => ({ ...report, period: input.period, channel: input.channel }));
+  res.json({ success: true, data });
+});
+router.get(`${replyReportPath}/:id`, async (req, res) => {
+  const report = await prisma.workflowArtifact.findFirstOrThrow({
+    where: { id: req.params.id, ...replyReportScope(knowledgeScope(req.query)) },
+  });
+  const job = await prisma.workflowJob.findUnique({
+    where: { id: report.latestJobId }, select: { id: true, status: true, error: true },
+  });
+  res.json({ success: true, data: {
+    id: report.id, status: report.status, period: report.input.period, channel: report.input.channel,
+    createdAt: report.createdAt, result: report.result, job,
+  } });
+});
+router.post(`${replyReportPath}/:id/retry`, canRunReport, async (req, res) => {
+  const scope = replyReportScope(knowledgeScope(req.query));
+  const job = await prisma.$transaction(async db => {
+    const changed = await db.workflowArtifact.updateMany({
+      where: { id: req.params.id, ...scope, status: "FAILED" }, data: { status: "PROCESSING" },
+    });
+    if (!changed.count) throw new HttpError(409, "Chỉ thử lại báo cáo đã thất bại của Page hiện tại.");
+    return createJob(db, replyEffectivenessKind, req.params.id);
+  });
+  dispatch(job);
+  res.json({ success: true, data: { id: job.entityId, jobId: job.id } });
+});
+insightInternal.post(`${replyReportPath}/callback`, async (req, res) => {
+  const applied = await saveReplyEffectiveness(prisma, req.body);
+  res.json({ success: true, ignored: !applied });
+});
 router.post('/posts/:id/repurpose', roles('ADMIN','EDITOR'), async(req,res)=>{
   const p=await prisma.post.findUniqueOrThrow({where:{id:req.params.id}});
   if(!['APPROVED','PUBLISHED'].includes(p.status)||!p.headline||!p.content)throw new HttpError(409,'Cần bài gốc đã duyệt, có đủ nội dung.');
