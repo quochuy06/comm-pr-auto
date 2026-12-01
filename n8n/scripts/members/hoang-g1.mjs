@@ -10,8 +10,8 @@ import { fileURLToPath } from "node:url";
 
 const out = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../workflows");
 const AI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
-const BACKEND = "http://172.17.0.1:5000";
-const TOKEN = { httpHeaderAuth: { id: "comm-pr-callback", name: "Comm PR Internal Token" } };
+export const BACKEND = "http://172.17.0.1:5000";
+export const TOKEN = { httpHeaderAuth: { id: "comm-pr-callback", name: "Comm PR Internal Token" } };
 const GEMINI = { httpHeaderAuth: { id: "comm-pr-gemini", name: "Comm PR Gemini" } };
 
 // Strip ```json fences without regex escaping pitfalls.
@@ -28,7 +28,7 @@ const AIFAIL = "function aiFailure(r){const e=r&&r.error;if(!e)return null;const
   "if(/timeout|timed out/i.test(m)||e.code==='ECONNABORTED')return 'Gemini quá thời gian chờ 60 giây. Hãy thử lại sau.';" +
   "return 'Không gọi được Gemini. Kiểm tra kết nối và cấu hình dịch vụ.';}";
 
-const VALIDATE_IDS = (kind, contextCheck) =>
+export const VALIDATE_IDS = (kind, contextCheck) =>
   "const b=$json.body;const id=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(v);" +
   "const ver=v=>Number.isSafeInteger(v)&&v>=1;" +
   "if(!b||b.contractVersion!==1||!id(b.jobId)||!id(b.attemptId)||!id(b.pageId)||!id(b.entityId)||!id(b.correlationId)||" +
@@ -40,16 +40,16 @@ const VALIDATE_IDS = (kind, contextCheck) =>
 const LIMIT_CONTEXT = "const e=$json.env;const raw=JSON.stringify(e.context);if(raw.length>30000)throw new Error('Context too large');" +
   "return {json:{...$json,startedAt:new Date().toISOString()}};";
 
-const BUILD_CALLBACK = "const x=$json;const e=x.env;" +
+export const BUILD_CALLBACK = "const x=$json;const e=x.env;" +
   "const cb={contractVersion:1,jobId:e.jobId,attemptId:e.attemptId,kind:e.kind,pageId:e.pageId,entityId:e.entityId," +
   "correlationId:e.correlationId,versions:e.versions,context:e.context,status:x.status,sources:x.sources||[]};" +
   "if(x.status==='SUCCEEDED'||x.status==='PARTIAL'){cb.result=x.result;}else{cb.error=x.error;}return {json:cb};";
 
-const FAILURE_RESULT = "const x=$json;const env=x.env||$('02 Validate identifiers').first().json.env;" +
+export const FAILURE_RESULT = "const x=$json;const env=x.env||$('02 Validate identifiers').first().json.env;" +
   "const f=x.fail||{code:'WORKFLOW_ERROR',message:'Bước xử lý không hoàn tất; không có kết quả để lưu.'};" +
   "return {json:{env,status:'FAILED',error:{code:f.code,message:String(f.message).slice(0,1000)},sources:[]}};";
 
-function scaffold(name, webhookPath, timeout) {
+export function scaffold(name, webhookPath, timeout) {
   const nodes = [], connections = {};
   const add = (nodeName, type, parameters, extra = {}) => {
     nodes.push({
@@ -73,7 +73,7 @@ function scaffold(name, webhookPath, timeout) {
   return { nodes, connections, add, link, name, timeout };
 }
 
-function ifNode(w, nodeName, expression) {
+export function ifNode(w, nodeName, expression) {
   return w.add(nodeName, "if", {
     conditions: {
       options: { caseSensitive: true, leftValue: "", typeValidation: "strict", version: 2 },
@@ -95,7 +95,7 @@ function httpStep(w, nodeName, urlPath) {
 }
 
 // Wrap the previous code node so it also produces the Gemini request body.
-function geminiAfter(w, nodeName, promptKey) {
+export function geminiAfter(w, nodeName, promptKey) {
   const prior = w.nodes.at(-1);
   prior.parameters.jsCode = "const prepared = (() => { " + prior.parameters.jsCode +
     " })(); prepared.json.requestBody={contents:[{parts:[{text:prepared.json." + promptKey +
@@ -108,7 +108,7 @@ function geminiAfter(w, nodeName, promptKey) {
   }, { credentials: GEMINI, continueOnFail: true });
 }
 
-function finish(w, file) {
+export function finish(w, file, saveSuccess = "all") {
   const callback = w.nodes.find((n) => n.parameters?.jsCode === BUILD_CALLBACK);
   const persistName = `${String(w.nodes.length + 1).padStart(2, "0")} Persist contract callback`;
   w.nodes.push({
@@ -128,7 +128,7 @@ function finish(w, file) {
     name: w.name, nodes: w.nodes, connections: w.connections,
     settings: {
       executionOrder: "v1", executionTimeout: w.timeout,
-      saveDataErrorExecution: "all", saveDataSuccessExecution: "all",
+      saveDataErrorExecution: "all", saveDataSuccessExecution: saveSuccess,
       timezone: "Asia/Ho_Chi_Minh",
     },
     active: false,
