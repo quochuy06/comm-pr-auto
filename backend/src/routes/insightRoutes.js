@@ -7,8 +7,21 @@ import { reportInput, sourceRevision, reportCsv } from "../services/insights.js"
 import { createJob, dispatch } from "../services/workflows.js";
 import { knowledgeScope } from "../services/knowledge.js";
 import { captureReplyEffectiveness, replyEffectivenessKind, saveReplyEffectiveness } from "../services/replyEffectiveness.js";
+import { captureWorkDigest, latestWorkDigest, saveWorkDigest } from "../services/workDigest.js";
 const router=Router();
 export const insightInternal = Router();
+router.get("/dashboard/work-digest", async (req, res) => {
+  const digest = await latestWorkDigest(prisma, knowledgeScope(req.query));
+  res.json({ success: true, data: digest });
+});
+insightInternal.post("/work-digest/capture", async (req, res) => {
+  const capture = await captureWorkDigest(prisma, knowledgeScope());
+  res.json({ success: true, data: capture });
+});
+insightInternal.post("/work-digest/callback", async (req, res) => {
+  const result = await saveWorkDigest(prisma, knowledgeScope(), req.body);
+  res.json({ success: true, data: result });
+});
 const replyReportPath = "/reply-effectiveness-reports";
 const canRunReport = roles("ADMIN", "EDITOR");
 const replyReportScope = pageId => ({ kind: replyEffectivenessKind, input: { path: ["pageId"], equals: pageId } });
