@@ -76,6 +76,30 @@ test("Automatic comment and inbound-only Messenger enforce activation, AI-indepe
     const hourLater = new Date(+sentRow.attemptedAt + 60 * 60000);
     const allowed = await ingest(makeMessage({ from: m.from, created_time: hourLater.toISOString() }), hourLater);
     assert.equal(allowed.status, "PENDING", "a new incoming message at 60 minutes can receive a new greeting");
+
+    const priorAdviceFlag = process.env.REPLY_ADVICE_ENABLED;
+    const followUpAt = new Date(+sentRow.attemptedAt + 1000);
+    const followUp = makeMessage({ from: m.from, created_time: followUpAt.toISOString(), message: "Quán mở cửa lúc mấy giờ?" });
+    const adviceChannel = await prisma.automationChannel.create({ data: {
+      pageId: "123", channel: "MESSENGER", mode: "AUTO", updatedAt: baseline,
+    } });
+    try {
+      process.env.REPLY_ADVICE_ENABLED = "true";
+      const followUpGreeting = await ingest(followUp, followUpAt);
+      assert.equal(followUpGreeting.status, "SKIPPED");
+      assert.match(followUpGreeting.error, /60 phút/);
+      const advice = await prisma.adviceInbound.findUniqueOrThrow({ where: {
+        pageId_channel_remoteId: { pageId: "123", channel: "MESSENGER", remoteId: followUp.id },
+      } });
+      assert.equal(advice.stage, "CLASSIFY");
+      assert.equal(advice.text, followUp.message);
+    } finally {
+      if (priorAdviceFlag === undefined) delete process.env.REPLY_ADVICE_ENABLED;
+      else process.env.REPLY_ADVICE_ENABLED = priorAdviceFlag;
+      await prisma.adviceInbound.deleteMany({ where: { pageId: "123", channel: "MESSENGER", remoteId: followUp.id } });
+      await prisma.automationChannel.delete({ where: { id: adviceChannel.id } });
+    }
+
     const human = await ingest(makeMessage({ message: "Tôi bị ngộ độc" })); assert.equal(human.status, "PENDING");
     const forged = makeMessage(), forgedRow = await ingest(forged);
     assert.equal((await sendInboxReply(prisma, forgedRow.id, { clientFactory: () => ({ ...fake, incomingMessage: async () => ({ ...forged, from: { id: "999" } }) }) })).status, "FAILED");
@@ -92,13 +116,20 @@ test("Automatic comment and inbound-only Messenger enforce activation, AI-indepe
     const expired = makeMessage(), expiredRow = await ingest(expired);
     assert.equal((await sendInboxReply(prisma, expiredRow.id, { now: new Date(Date.now() + 86400001), clientFactory: () => { throw new Error("must not send"); } })).status, "IGNORED");
 
-    const mid = "m_" + randomUUID();
-    const raw = Buffer.from(JSON.stringify({ object: "page", entry: [{ id: "123", messaging: [{ sender: { id: "789" }, recipient: { id: "123" }, message: { mid, text: "Xin chào" } }, { sender: { id: "123" }, recipient: { id: "123" }, message: { mid: "echo", is_echo: true } }] }] }));
+    const mid = "m_" + randomUUID(), echoMid = "echo_" + randomUUID(), pageMid = "page_" + randomUUID();
+    const raw = Buffer.from(JSON.stringify({ object: "page", entry: [{ id: "123", messaging: [
+      { sender: { id: "789" }, recipient: { id: "123" }, message: { mid, text: "Xin chào" } },
+      { sender: { id: "789" }, recipient: { id: "123" }, message: { mid: echoMid, is_echo: true } },
+      { sender: { id: "123" }, recipient: { id: "123" }, message: { mid: pageMid } },
+    ] }] }));
     const signature = "sha256=" + createHmac("sha256", "fixture").update(raw).digest("hex");
     await acceptFacebookWebhook(prisma, raw, signature, { pageId: "123", appSecret: "fixture" });
     await acceptFacebookWebhook(prisma, raw, signature, { pageId: "123", appSecret: "fixture" });
-    const events = await prisma.facebookEvent.findMany({ where: { pageId: "123", payload: { path: ["inboundId"], equals: mid } } }); eventKeys.push(...events.map(e => e.id));
-    assert.equal(events.length, 1, "signed Messenger event persists once; echoes excluded");
+    const events = await prisma.facebookEvent.findMany({ where: {
+      pageId: "123", OR: [mid, echoMid, pageMid].map(inboundId => ({ payload: { path: ["inboundId"], equals: inboundId } })),
+    } });
+    eventKeys.push(...events.map(e => e.id));
+    assert.deepEqual(events.map(event => event.payload.inboundId), [mid], "the inbound event persists once; echoes and Page events are excluded");
     assert.equal(events[0].payload.type, "MESSENGER");
     assert.ok(rule.version);
   } finally {
