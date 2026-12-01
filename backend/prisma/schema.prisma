@@ -192,6 +192,9 @@ model VideoAsset {
   height     Int?
   codec      String?
   verification String? // FFPROBE | CONTAINER_ONLY
+  approvedSha256 String?
+  approvedBy String?
+  approvedAt DateTime?
   error      String?  @db.Text
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
@@ -283,6 +286,8 @@ model PrContent {
   status     String   @default("DRAFT") // DRAFT | APPROVED | ARCHIVED
   createdBy  String?
   reviewedBy String?
+  reviewedAt DateTime?
+  approvedVersion Int?
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
@@ -311,6 +316,7 @@ model PrOutbox {
 model VideoSchedule {
   id          String   @id @default(uuid())
   videoJobId  String
+  approvedSha256 String?
   job         WorkflowJob @relation(fields: [videoJobId], references: [id], onDelete: Cascade)
   scheduledAt DateTime
   target      String   @default("FACEBOOK_PAGE")

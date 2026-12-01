@@ -34,6 +34,7 @@ router.post("/video/schedules", roles("ADMIN", "EDITOR"), async (req, res) => {
       videoJobId: req.body.videoJobId,
       scheduledAt: req.body.scheduledAt,
       target: req.body.target,
+      expectedSha256: req.body.expectedSha256,
       createdBy: req.user.id,
     }),
   });
