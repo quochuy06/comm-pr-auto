@@ -8,6 +8,7 @@ import { checkedVariants, checkedReport, createWeeklyReports, sourceRevision } f
 import { facebookConfig, createFacebookClient, FacebookError } from "../services/facebook.js";
 import { publishDueSchedule, recoverFacebookSends, reconcileFacebookPost } from "../services/facebookPublishing.js";
 import { replyEffectivenessKind } from "../services/replyEffectiveness.js";
+import { workDigestKind } from "../services/workDigest.js";
 import { pageConnectionHealthKind } from "../services/pageConnectionHealth.js";
 const router = Router();
 export const expansionInternal = Router();
@@ -15,7 +16,7 @@ const readers = roles("ADMIN", "REVIEWER");
 const editors = roles("ADMIN", "EDITOR");
 router.get("/artifacts", async (req, res) => {
   const where = req.query.kind ? { kind: choice(req.query.kind, artifactKinds, "Loại workflow") } : {
-    kind: { notIn: [replyEffectivenessKind, pageConnectionHealthKind] },
+    kind: { notIn: [replyEffectivenessKind, workDigestKind, pageConnectionHealthKind] },
   };
   const data = await prisma.workflowArtifact.findMany({ where, orderBy: { createdAt: "desc" }, take: 100, include: { campaign: true } });
   const ids = data.map(x => x.latestJobId).filter(Boolean);

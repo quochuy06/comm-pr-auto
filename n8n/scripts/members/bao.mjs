@@ -1,5 +1,6 @@
 import { buildWorkflow, writeWorkflow } from "../workflow-builder.mjs";
 import { summarizeReplyEffectiveness } from "../../../backend/src/services/replyEffectivenessMetrics.js";
+import { buildWorkDigest } from "../../../backend/src/services/workDigestSummary.js";
 export function build() {
   const definitions = {
     repurpose: { file: 'bao-01-repurpose.json', name:'Bảo · 01 · Chuyển thể đa nền tảng',webhook:'repurpose-content',
@@ -21,6 +22,7 @@ export function build() {
     writeWorkflow(s.file,w);
   }
   buildReplyEffectiveness();
+  buildDigestWorkflow();
 }
 
 function buildReplyEffectiveness() {
@@ -77,5 +79,53 @@ return [{ json: { jobId, entityId, result: summarizeReplyEffectiveness(context) 
   writeWorkflow("bao-04-reply-effectiveness.json", {
     name: "Bảo · 04 · Hiệu quả phản hồi", nodes, connections,
     settings: { executionOrder: "v1", executionTimeout: 60, timezone: "Asia/Ho_Chi_Minh" }, active: false,
+  });
+}
+
+function buildDigestWorkflow() {
+  const credential = { id: "comm-pr-callback", name: "Comm PR Internal Token" };
+  const node = (number, name, type, typeVersion, parameters, extra = {}) => ({
+    id: `bao-work-digest-${number}`, name, type: `n8n-nodes-base.${type}`, typeVersion,
+    position: number <= 2 ? [0, (number - 1) * 160] : [(number - 2) * 260, 80],
+    parameters, ...extra,
+  });
+  const request = (number, name, endpoint, sendsBody = false) => node(number, name, "httpRequest", 4.2, {
+    method: "POST", url: `http://172.17.0.1:5000/api/workflow-internal/work-digest/${endpoint}`,
+    authentication: "genericCredentialType", genericAuthType: "httpHeaderAuth",
+    ...(sendsBody && { sendBody: true, specifyBody: "json", jsonBody: "={{ JSON.stringify($json) }}" }),
+    options: { timeout: 30000 },
+  }, { credentials: { httpHeaderAuth: credential } });
+  const nodes = [
+    node(1, "01 Daily digest schedule", "scheduleTrigger", 1.2, {
+      rule: { interval: [{ field: "days", daysInterval: 1, triggerAtHour: 8, triggerAtMinute: 15 }] },
+    }),
+    node(2, "02 Run digest on demand", "webhook", 2, {
+      httpMethod: "POST", path: "refresh-work-digest",
+      authentication: "headerAuth", responseMode: "lastNode", options: {},
+    }, { webhookId: "comm-pr-work-digest", credentials: { httpHeaderAuth: credential } }),
+    request(3, "03 Capture current work", "capture"),
+    node(4, "04 Prioritize action groups", "code", 2, { jsCode: `
+${buildWorkDigest.toString()}
+const { id, captureId, snapshot } = $input.first().json.data ?? {};
+const keys = ["CRISIS_REVIEW", "CRISIS_OPEN", "REPLY_OVERDUE", "REPLY_PENDING", "POST_PENDING", "KNOWLEDGE_PENDING"];
+if (typeof id !== "string" || typeof captureId !== "string" ||
+    typeof snapshot?.day !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(snapshot.day) ||
+    !Number.isFinite(Date.parse(snapshot.capturedAt)) ||
+    !keys.every(key => Number.isSafeInteger(snapshot.counts?.[key]) && snapshot.counts[key] >= 0)) {
+  throw new Error("Dữ liệu bản tin không hợp lệ.");
+}
+return [{ json: { id, captureId, result: buildWorkDigest(snapshot) } }];` }),
+    request(5, "05 Save dashboard digest", "callback", true),
+  ];
+  const connections = Object.fromEntries([[0, 2], [1, 2], [2, 3], [3, 4]].map(([from, to]) => [
+    nodes[from].name, { main: [[{ node: nodes[to].name, type: "main", index: 0 }]] },
+  ]));
+  writeWorkflow("bao-07-work-digest.json", {
+    name: "Bảo · 07 · Bản tin công việc nội bộ", nodes, connections,
+    settings: {
+      executionOrder: "v1", executionTimeout: 60, timezone: "Asia/Ho_Chi_Minh",
+      saveDataSuccessExecution: "none",
+    },
+    active: false,
   });
 }
