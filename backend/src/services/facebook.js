@@ -15,7 +15,11 @@ export function facebookConfig() {
   return config;
 }
 export class FacebookError extends Error {
-  constructor(message, uncertain = false) { super(message); this.uncertain = uncertain; }
+  constructor(message, uncertain = false, metadata) {
+    super(message);
+    this.uncertain = uncertain;
+    this.metadata = metadata;
+  }
 }
 export const facebookMessage = post => `${post.headline}\n\n${post.content}`;
 export function facebookLink(postId, pageId) {
@@ -31,18 +35,20 @@ export function createFacebookClient(config = facebookConfig(), fetchImpl = fetc
         ...(body ? { body } : {}), redirect: "error", signal: AbortSignal.timeout(body ? 18000 : 8000),
       });
       data = await response.json();
-    } catch { throw new FacebookError("Không nhận được phản hồi đầy đủ từ Facebook.", !!body); }
-    if (!response.ok || data.error) {
-      const code = Number(data.error?.code);
+    } catch { throw new FacebookError("Không nhận được phản hồi đầy đủ từ Facebook.", !!body, { httpStatus: response?.status }); }
+    if (!response.ok || data?.error) {
+      const code = Number(data?.error?.code);
       const detail = code === 190 ? "Token hết hạn hoặc không hợp lệ; cần kết nối lại." : [10, 200].includes(code) ? "Ứng dụng thiếu quyền với Page." : "Facebook từ chối yêu cầu.";
       // Never echo Meta's message: it can contain credentials or submitted content.
-      throw new FacebookError(`${detail} (HTTP ${response.status}${Number.isFinite(code) ? `, mã ${code}` : ""})`, !!body && (response.status >= 500 || response.status === 408 || response.ok || data.error?.is_transient === true || [1, 2].includes(code)));
+      throw new FacebookError(`${detail} (HTTP ${response.status}${Number.isFinite(code) ? `, mã ${code}` : ""})`, !!body && (response.status >= 500 || response.status === 408 || response.ok || data?.error?.is_transient === true || [1, 2].includes(code)),
+        { httpStatus: response.status, graphCode: Number.isFinite(code) ? code : undefined });
     }
     return data;
   }
   async function identity() {
     const page = await request("me?fields=id,name");
-    if (page.id !== config.pageId) throw new FacebookError("Token không thuộc Page đã cấu hình. Hãy dùng token Page, không dùng token người dùng.");
+    if (typeof page?.id !== "string") throw new FacebookError("Facebook chưa trả định danh Page hợp lệ.");
+    if (page.id !== config.pageId) throw new FacebookError("Token không thuộc Page đã cấu hình. Hãy dùng token Page, không dùng token người dùng.", false, { wrongPage: true });
     return { pageId: page.id, pageName: page.name };
   }
   return {
@@ -50,7 +56,12 @@ export function createFacebookClient(config = facebookConfig(), fetchImpl = fetc
     async messagingAccess() {
       if (!config.userToken) return false;
       const data = await request("me/permissions", null, config.userToken);
-      return data.data?.some(p => p.permission === "pages_messaging" && p.status === "granted") === true;
+      if (!Array.isArray(data?.data)) throw new FacebookError("Facebook chưa trả danh sách quyền hợp lệ.");
+      return data.data.some(p => p?.permission === "pages_messaging" && p.status === "granted");
+    },
+    async checkPublishedPostsAccess() {
+      const result = await request(`${config.pageId}/published_posts?fields=id&limit=1`);
+      if (!Array.isArray(result?.data)) throw new FacebookError("Facebook chưa trả danh sách bài hợp lệ.");
     },
     async inbox() {
       const messages = []; let after;

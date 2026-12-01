@@ -6,6 +6,7 @@ import {
   getPrConfig,
   updatePrConfig,
   createPrContent,
+  editPrContent,
   approvePrContent,
   createPrOutbox,
 } from "../services/pr.js";
@@ -50,7 +51,21 @@ router.post("/pr/content", roles("ADMIN", "EDITOR"), async (req, res) => {
 });
 
 router.post("/pr/content/:id/approve", roles("ADMIN", "REVIEWER"), async (req, res) => {
-  res.json({ success: true, data: await approvePrContent(prisma, idOf(req), req.user.id) });
+  res.json({
+    success: true,
+    data: await approvePrContent(prisma, idOf(req), { expectedVersion: req.body?.expectedVersion, reviewedBy: req.user.id }),
+  });
+});
+
+router.patch("/pr/content/:id", roles("ADMIN", "EDITOR"), async (req, res) => {
+  res.json({
+    success: true,
+    data: await editPrContent(prisma, idOf(req), {
+      expectedVersion: req.body?.expectedVersion,
+      text: req.body?.text,
+      editedBy: req.user.id,
+    }),
+  });
 });
 
 router.get("/pr/outbox", async (req, res) => {
