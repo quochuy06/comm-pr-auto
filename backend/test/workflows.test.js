@@ -11,7 +11,8 @@ for (const file of fs
     const replyEffectiveness = file === "bao-04-reply-effectiveness.json";
     const workDigest = file === "bao-07-work-digest.json";
     const pageHealth = file === "huy-05-page-health.json";
-    assert.ok(w.nodes.length >= (workDigest || pageHealth ? 5 : replyEffectiveness ? 4 : advice ? 9 : 12));
+    const prDelivery = file === "huy-04-pr-delivery.json";
+    assert.ok(w.nodes.length >= (prDelivery ? 6 : workDigest || pageHealth ? 5 : replyEffectiveness ? 4 : advice ? 9 : 12));
     const names = new Set(w.nodes.map((n) => n.name));
     assert.equal(names.size, w.nodes.length);
     for (const [source, conn] of Object.entries(w.connections)) {
@@ -24,6 +25,17 @@ for (const file of fs
         new vm.Script(`(function(){${n.parameters.jsCode}\n})`);
       if (n.type === "n8n-nodes-base.httpRequest")
         assert.ok(n.credentials?.httpHeaderAuth);
+    }
+    if (prDelivery) {
+      const [schedule, webhook, candidates, select, send, summary] = w.nodes;
+      assert.equal(schedule.type, "n8n-nodes-base.scheduleTrigger");
+      assert.equal(webhook.parameters.authentication, "headerAuth");
+      assert.match(candidates.parameters.url, /\/pr-delivery\/candidates$/);
+      assert.match(send.parameters.url, /\/pr-delivery\/send$/);
+      assert.equal(send.retryOnFail, undefined);
+      for (const [from, to] of [[schedule, candidates], [webhook, candidates], [candidates, select], [select, send], [send, summary]])
+        assert.equal(w.connections[from.name].main[0][0].node, to.name);
+      return;
     }
     if (pageHealth) {
       const [schedule, webhook, probe, classify, persist] = w.nodes;

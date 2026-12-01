@@ -43,6 +43,8 @@ ids['videoScript'] = 'commPRVideoScript01'
 files['videoScript'] = 'hoang-06-video-script.json'
 ids['pageHealth'] = 'commPRPageHealth05'
 files['pageHealth'] = 'huy-05-page-health.json'
+ids['prDelivery'] = 'commPRComment04'
+files['prDelivery'] = 'huy-04-pr-delivery.json'
 for number, stage in [('03', 'messenger'), ('04', 'rules'), ('05', 'review'), ('06', 'send'), ('07', 'sla')]:
     kind = f'advice-{stage}'
     ids[kind] = f'commPRAdvice{number}'

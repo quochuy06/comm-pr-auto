@@ -1,5 +1,6 @@
 import { buildWorkflow, writeWorkflow } from "../workflow-builder.mjs";
 import { buildPageHealth } from "./huy-page-health.mjs";
+import { buildPrDelivery } from "./huy-pr-delivery.mjs";
 export function build() {
   const planInstruction = 'Lập kế hoạch PR tiếng Việt dựa trên mục tiêu, đối tượng và thời gian được cung cấp. Không bịa sự kiện, giá hoặc thông tin sản phẩm. Trả JSON {summary:string,items:[{topic:string,targetAudience:string,tone:string,contentKind:"POST"|"IMAGE"|"VIDEO",platform:"Facebook"|"LinkedIn"|"X",suggestedDate:string,rationale:string}]}. contentKind là định dạng của ý tưởng: "POST" (bài viết), "IMAGE" (ảnh/infographic), "VIDEO" (video). Phối hợp contentKind theo brief: ý tưởng cần hình ảnh trực quan chọn IMAGE, ý tưởng có câu chuyện hoặc chuyển động chọn VIDEO, còn lại chọn POST. Số ý tưởng bằng context.count, tối đa 20. Ngày chỉ là đề xuất, không tự đăng bài.';
   const planValidate = `
@@ -149,4 +150,5 @@ export function build() {
   link('10 Summarize outcomes','12 Record execution summary');link('11 Empty batch summary','12 Record execution summary');
   writeWorkflow('huy-02-publishing.json',{name:'Huy · 02 · Đăng bài theo lịch',nodes,connections,settings:{executionOrder:'v1',executionTimeout:120,timezone:'Asia/Ho_Chi_Minh'},active:false});
   buildPageHealth();
+  buildPrDelivery();
 }

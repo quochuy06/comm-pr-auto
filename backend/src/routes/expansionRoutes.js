@@ -10,6 +10,7 @@ import { publishDueSchedule, recoverFacebookSends, reconcileFacebookPost } from 
 import { replyEffectivenessKind } from "../services/replyEffectiveness.js";
 import { workDigestKind } from "../services/workDigest.js";
 import { pageConnectionHealthKind } from "../services/pageConnectionHealth.js";
+import { preparePrSelection } from "../services/prDelivery.js";
 const router = Router();
 export const expansionInternal = Router();
 const readers = roles("ADMIN", "REVIEWER");
@@ -103,7 +104,13 @@ router.post("/posts/:id/schedule", roles("ADMIN", "EDITOR", "REVIEWER"), async (
     // Lock the article too: changes to approval/image must not race scheduling.
     const unchanged = await db.post.updateMany({ where: { id: p.id, status: "APPROVED", updatedAt: p.updatedAt }, data: { status: "APPROVED" } });
     if (!unchanged.count) throw new HttpError(409, "Bài vừa thay đổi.");
-    const data = await db.postSchedule.upsert({ where: { postId: p.id }, create: { postId: p.id, scheduledAt, contentHash: publicationHash(p), target, pageId }, update: { scheduledAt, contentHash: publicationHash(p), target, pageId, status: "PENDING", error: null, publishedAt: null, attemptedAt: null } });
+    const pr = await preparePrSelection(db, pageId, req.body.pr);
+    const schedule = { scheduledAt, contentHash: publicationHash(p), target, pageId, ...pr };
+    const data = await db.postSchedule.upsert({
+      where: { postId: p.id },
+      create: { postId: p.id, ...schedule },
+      update: { ...schedule, status: "PENDING", error: null, publishedAt: null, attemptedAt: null },
+    });
     await audit(db, req.user.email, "POST_SCHEDULED", p.id, `${scheduledAt.toISOString()} · ${target}${pageId ? ` · Page ${pageId}` : ""}`);
     return data;
   }); res.json({ success: true, data });

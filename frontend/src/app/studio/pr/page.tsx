@@ -19,6 +19,7 @@ function PrConfigCard() {
         <div className="row wrap">
           <span>Chế độ hiện tại:</span>
           <Badge value={config.mode} />
+          {config.pageId !== "default" && <span className="muted">Page {config.pageId}</span>}
           <span className="muted">
             Phiên bản cấu hình: {config.version ?? "—"}
           </span>
@@ -181,6 +182,7 @@ function PrContentCard() {
               ) : <p className="prose-content mt">{c.text || "—"}</p>}
               <p className="hint">
                 Người tạo: {c.createdBy || "—"} · Người duyệt: {c.reviewedBy || "—"}
+                {c.pageId === "default" && " · Bản dùng trong môi trường mô phỏng"}
               </p>
               {c.status !== "ARCHIVED" && editing?.id !== c.id && (
                 <div className="actions">
@@ -221,11 +223,31 @@ function PrOutboxCard() {
     data: outbox,
     error,
     loading,
+    refresh,
   } = useResource<PrOutbox[]>("/pr/outbox", 8000);
+  const user = useAuth();
+  const canConfirm = user?.role === "ADMIN" || user?.role === "REVIEWER";
+  const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [message, setMessage] = useState("");
+  async function act(id: string, action: "confirm" | "reconcile", body: unknown, notice: string) {
+    setBusy(true);
+    setFormError("");
+    setMessage("");
+    try {
+      await send(`/pr/outbox/${id}/${action}`, "POST", body);
+      setMessage(notice);
+    } catch (err) {
+      setFormError(errorMessage(err));
+    } finally {
+      refresh();
+      setBusy(false);
+    }
+  }
   return (
     <section className="card">
       <h2>Hàng đợi gửi PR</h2>
-      <Notice error={error} />
+      <Notice error={formError || error} message={message} />
       {outbox?.length ? (
         <div className="table-scroll">
           <table>
@@ -237,7 +259,7 @@ function PrOutboxCard() {
                 <th>Nội dung PR tại thời điểm tạo</th>
                 <th>Trạng thái</th>
                 <th>Mã Facebook</th>
-                <th>Lỗi</th>
+                <th>Chi tiết</th>
               </tr>
             </thead>
             <tbody>
@@ -272,7 +294,32 @@ function PrOutboxCard() {
                     <Badge value={o.status} />
                   </td>
                   <td>{o.externalId || "—"}</td>
-                  <td>{o.error || "—"}</td>
+                  <td>
+                    {o.error || (o.status === "WAITING_APPROVAL" ? "Chờ xác nhận gửi" : "—")}
+                    {canConfirm && o.status === "WAITING_APPROVAL" && o.contentSnapshot && (
+                      <form onSubmit={event => {
+                        event.preventDefault();
+                        const form = new FormData(event.currentTarget);
+                        void act(o.id, "confirm", { expectedVersion: o.contentSnapshot?.version, confirmFacebook: form.get("confirmFacebook") === "on" },
+                          "Đã xác nhận. Workflow sẽ gửi comment PR.");
+                      }}>
+                        <label className="check-row"><input name="confirmFacebook" type="checkbox" required /> Gửi công khai phiên bản {o.contentSnapshot.version}</label>
+                        <button type="submit" className="btn small" disabled={busy}>Xác nhận gửi</button>
+                      </form>
+                    )}
+                    {user?.role === "ADMIN" && o.status === "UNCERTAIN" && (
+                      <form onSubmit={event => {
+                        event.preventDefault();
+                        const form = new FormData(event.currentTarget);
+                        void act(o.id, "reconcile", { externalId: form.get("externalId") },
+                          "Đã xác minh comment trên Facebook.");
+                      }}>
+                        <label htmlFor={`pr-verify-${o.id}`}>ID comment đã có trên Facebook</label>
+                        <input id={`pr-verify-${o.id}`} name="externalId" pattern="[0-9]+_[0-9]+" maxLength={100} required />
+                        <button type="submit" className="btn secondary small" disabled={busy}>Đối soát</button>
+                      </form>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
