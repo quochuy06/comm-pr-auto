@@ -7,12 +7,13 @@ import { artifactKinds, createArtifact, checkedPlan, checkedReview, publicationH
 import { checkedVariants, checkedReport, createWeeklyReports, sourceRevision } from "../services/insights.js";
 import { facebookConfig, createFacebookClient, FacebookError } from "../services/facebook.js";
 import { publishDueSchedule, recoverFacebookSends, reconcileFacebookPost } from "../services/facebookPublishing.js";
+import { replyEffectivenessKind } from "../services/replyEffectiveness.js";
 const router = Router();
 export const expansionInternal = Router();
 const readers = roles("ADMIN", "REVIEWER");
 const editors = roles("ADMIN", "EDITOR");
 router.get("/artifacts", async (req, res) => {
-  const where = req.query.kind ? { kind: choice(req.query.kind, artifactKinds, "Loại workflow") } : {};
+  const where = req.query.kind ? { kind: choice(req.query.kind, artifactKinds, "Loại workflow") } : { kind: { not: replyEffectivenessKind } };
   const data = await prisma.workflowArtifact.findMany({ where, orderBy: { createdAt: "desc" }, take: 100, include: { campaign: true } });
   const ids = data.map(x => x.latestJobId).filter(Boolean);
   const jobs = await prisma.workflowJob.findMany({ where: { id: { in: ids } } });
@@ -38,7 +39,7 @@ router.patch("/artifacts/:id/:action", readers, async (req, res) => {
 });
 router.post("/artifacts/:id/retry", editors, async (req, res) => {
   const job = await prisma.$transaction(async db => {
-    const changed = await db.workflowArtifact.updateMany({ where: { id: req.params.id, status: "FAILED" }, data: { status: "PROCESSING" } });
+    const changed = await db.workflowArtifact.updateMany({ where: { id: req.params.id, status: "FAILED", kind: { not: replyEffectivenessKind } }, data: { status: "PROCESSING" } });
     if (!changed.count) throw new HttpError(409, "Chỉ thử lại tác vụ đã thất bại.");
     const a = await db.workflowArtifact.findUniqueOrThrow({ where: { id: req.params.id } });
     return createJob(db, a.kind, a.id);

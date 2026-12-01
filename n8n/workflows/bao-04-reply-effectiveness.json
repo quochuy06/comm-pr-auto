@@ -1,0 +1,124 @@
+{
+  "name": "Bảo · 04 · Hiệu quả phản hồi",
+  "nodes": [
+    {
+      "id": "bao-reply-effectiveness-1",
+      "name": "01 Receive report job",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "reply-effectiveness-report",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "webhookId": "comm-pr-reply-effectiveness",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      }
+    },
+    {
+      "id": "bao-reply-effectiveness-2",
+      "name": "02 Validate snapshot",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst { jobId, entityId, context } = $input.first().json.body ?? {};\nconst outcomes = [\"SENT_AUTO\", \"SENT_REVIEWED\", \"SENT_OTHER\", \"FAILED\", \"UNCERTAIN\", \"TRANSFERRED\",\n  \"REJECTED\", \"SKIPPED\", \"PENDING_REVIEW\", \"QUEUED\", \"PROCESSING\"];\nconst channels = [\"COMMENT\", \"MESSENGER\"];\nconst modes = [\"OFF\", \"SEMI_AUTO\", \"AUTO\"];\nconst isCount = value => Number.isSafeInteger(value) && value >= 0;\nif (![jobId, entityId, context?.pageId].every(id => typeof id === \"string\" && id.length > 0 && id.length <= 128) ||\n    ![\"ALL\", ...channels].includes(context.channel) ||\n    ![context.capturedAt, context.period?.from, context.period?.to].every(value => typeof value === \"string\" && Number.isFinite(Date.parse(value))) ||\n    !Array.isArray(context.rows) || context.rows.length > channels.length * modes.length * outcomes.length) {\n  throw new Error(\"Snapshot hiệu quả phản hồi không hợp lệ.\");\n}\nconst groups = new Set();\nfor (const row of context.rows) {\n  if (!row || !channels.includes(row.channel) || (context.channel !== \"ALL\" && row.channel !== context.channel) ||\n      !modes.includes(row.mode) || !outcomes.includes(row.outcome) ||\n      ![row.count, row.responseSamples, row.responseMs].every(isCount) || row.responseSamples > row.count) {\n    throw new Error(\"Nhóm dữ liệu hiệu quả phản hồi không hợp lệ.\");\n  }\n  const group = [row.channel, row.mode, row.outcome].join(\":\");\n  if (groups.has(group)) throw new Error(\"Nhóm dữ liệu hiệu quả phản hồi bị trùng.\");\n  groups.add(group);\n}\nreturn [{ json: { jobId, entityId, context } }];"
+      }
+    },
+    {
+      "id": "bao-reply-effectiveness-3",
+      "name": "03 Calculate rates and durations",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nfunction summarizeReplyEffectiveness(snapshot) {\n  const channels = snapshot.channel === \"ALL\" ? [\"COMMENT\", \"MESSENGER\"] : [snapshot.channel];\n  const modes = [\"OFF\", \"SEMI_AUTO\", \"AUTO\"];\n  const outcomes = [\"SENT_AUTO\", \"SENT_REVIEWED\", \"SENT_OTHER\", \"FAILED\", \"UNCERTAIN\", \"TRANSFERRED\",\n    \"REJECTED\", \"SKIPPED\", \"PENDING_REVIEW\", \"QUEUED\", \"PROCESSING\"];\n\n  function measure(rows) {\n    const counts = Object.fromEntries(outcomes.map(outcome => [outcome, 0]));\n    let responseSamples = 0;\n    let responseMs = 0;\n    for (const row of rows) {\n      counts[row.outcome] += row.count;\n      responseSamples += row.responseSamples;\n      responseMs += row.responseMs;\n    }\n    const received = Object.values(counts).reduce((sum, count) => sum + count, 0);\n    const sent = counts.SENT_AUTO + counts.SENT_REVIEWED + counts.SENT_OTHER;\n    const rate = (numerator, denominator) => ({\n      numerator, denominator, percent: denominator ? Math.round(numerator / denominator * 10000) / 100 : null,\n    });\n    return {\n      counts, received, sent,\n      deliveryRate: rate(sent, received),\n      failureRate: rate(counts.FAILED, received),\n      handoverRate: rate(counts.TRANSFERRED, received),\n      automaticShareOfSent: rate(counts.SENT_AUTO, sent),\n      reviewedShareOfSent: rate(counts.SENT_REVIEWED, sent),\n      responseTime: {\n        sampleCount: responseSamples,\n        totalMilliseconds: responseMs,\n        averageSeconds: responseSamples ? Math.round(responseMs / responseSamples) / 1000 : null,\n      },\n    };\n  }\n\n  return {\n    schemaVersion: 1,\n    source: \"G2_REPLY_ADVICE\",\n    pageId: snapshot.pageId,\n    period: snapshot.period,\n    channel: snapshot.channel,\n    capturedAt: snapshot.capturedAt,\n    overall: measure(snapshot.rows),\n    channels: channels.map(channel => {\n      const rows = snapshot.rows.filter(row => row.channel === channel);\n      return {\n        channel,\n        ...measure(rows),\n        modes: modes.map(mode => ({ mode, ...measure(rows.filter(row => row.mode === mode)) })),\n      };\n    }),\n    definitions: {\n      cohort: \"Tác vụ tư vấn G2 của Page có thời điểm nhận trong kỳ [từ, đến). Ghi nhận trạng thái tại lúc chụp; lời chào mẫu và phản hồi ngoài luồng G2 không thuộc mẫu.\",\n      outcomes: \"Mỗi tác vụ thuộc một kết quả hiện tại. Chuyển người là NEEDS_HUMAN còn chờ xử lý. Kết quả gửi chưa rõ được thống kê riêng với thất bại.\",\n      rates: \"Tỷ lệ gửi thành công, thất bại và chuyển người tính trên tất cả tác vụ trong mẫu. Tỷ trọng tự động/qua duyệt tính trên số phản hồi đã xác nhận gửi.\",\n      responseTime: \"Từ lúc nhận đến lúc bắt đầu lần gửi đã được xác nhận thành công. Chỉ dùng mẫu có hai mốc hợp lệ; số mẫu bằng 0 trả null.\",\n    },\n  };\n}\nconst { jobId, entityId, context } = $input.first().json;\nreturn [{ json: { jobId, entityId, result: summarizeReplyEffectiveness(context) } }];"
+      }
+    },
+    {
+      "id": "bao-reply-effectiveness-4",
+      "name": "04 Save report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/reply-effectiveness-reports/callback",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "01 Receive report job": {
+      "main": [
+        [
+          {
+            "node": "02 Validate snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 Validate snapshot": {
+      "main": [
+        [
+          {
+            "node": "03 Calculate rates and durations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 Calculate rates and durations": {
+      "main": [
+        [
+          {
+            "node": "04 Save report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 60,
+    "timezone": "Asia/Ho_Chi_Minh"
+  },
+  "active": false
+}
