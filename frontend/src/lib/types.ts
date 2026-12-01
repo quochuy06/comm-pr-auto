@@ -118,6 +118,7 @@ export interface VideoJob {
     scriptVersion: number;
   };
   result: VideoJobResult | null;
+  approval: { sha256: string; reviewedBy: string; reviewedAt: string } | null;
   error: string | null;
   createdAt: string;
   updatedAt: string;
@@ -176,6 +177,8 @@ export interface PrContent {
   status: PrContentStatus;
   createdBy: string | null;
   reviewedBy: string | null;
+  reviewedAt: string | null;
+  approvedVersion: number | null;
   createdAt: string;
   updatedAt?: string;
 }

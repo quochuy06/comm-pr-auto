@@ -1,0 +1,170 @@
+{
+  "name": "Bảo · 07 · Bản tin công việc nội bộ",
+  "nodes": [
+    {
+      "id": "bao-work-digest-1",
+      "name": "01 Daily digest schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8,
+              "triggerAtMinute": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "bao-work-digest-2",
+      "name": "02 Run digest on demand",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        160
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "refresh-work-digest",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "webhookId": "comm-pr-work-digest",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      }
+    },
+    {
+      "id": "bao-work-digest-3",
+      "name": "03 Capture current work",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        80
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/work-digest/capture",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      }
+    },
+    {
+      "id": "bao-work-digest-4",
+      "name": "04 Prioritize action groups",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        80
+      ],
+      "parameters": {
+        "jsCode": "\nfunction buildWorkDigest(snapshot) {\n  const categories = [\n    { key: \"CRISIS_REVIEW\", priority: \"URGENT\" },\n    { key: \"CRISIS_OPEN\", priority: \"URGENT\" },\n    { key: \"REPLY_OVERDUE\", priority: \"HIGH\" },\n    { key: \"REPLY_PENDING\", priority: \"NORMAL\" },\n    { key: \"POST_PENDING\", priority: \"NORMAL\" },\n    { key: \"KNOWLEDGE_PENDING\", priority: \"NORMAL\" },\n  ];\n  return {\n    day: snapshot.day,\n    capturedAt: snapshot.capturedAt,\n    groups: categories\n      .map(({ key, priority }) => ({ key, priority, count: snapshot.counts[key] }))\n      .filter(({ count }) => count > 0),\n  };\n}\nconst { id, captureId, snapshot } = $input.first().json.data ?? {};\nconst keys = [\"CRISIS_REVIEW\", \"CRISIS_OPEN\", \"REPLY_OVERDUE\", \"REPLY_PENDING\", \"POST_PENDING\", \"KNOWLEDGE_PENDING\"];\nif (typeof id !== \"string\" || typeof captureId !== \"string\" ||\n    typeof snapshot?.day !== \"string\" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(snapshot.day) ||\n    !Number.isFinite(Date.parse(snapshot.capturedAt)) ||\n    !keys.every(key => Number.isSafeInteger(snapshot.counts?.[key]) && snapshot.counts[key] >= 0)) {\n  throw new Error(\"Dữ liệu bản tin không hợp lệ.\");\n}\nreturn [{ json: { id, captureId, result: buildWorkDigest(snapshot) } }];"
+      }
+    },
+    {
+      "id": "bao-work-digest-5",
+      "name": "05 Save dashboard digest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        780,
+        80
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/work-digest/callback",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "01 Daily digest schedule": {
+      "main": [
+        [
+          {
+            "node": "03 Capture current work",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 Run digest on demand": {
+      "main": [
+        [
+          {
+            "node": "03 Capture current work",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 Capture current work": {
+      "main": [
+        [
+          {
+            "node": "04 Prioritize action groups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 Prioritize action groups": {
+      "main": [
+        [
+          {
+            "node": "05 Save dashboard digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 60,
+    "timezone": "Asia/Ho_Chi_Minh",
+    "saveDataSuccessExecution": "none"
+  },
+  "active": false
+}

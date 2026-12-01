@@ -9,7 +9,9 @@ for (const file of fs
   test(`${file}: connected nodes, credentials, code syntax and failure branch`, () => {
     const advice = /^phuc-0[3-7]-/.test(file);
     const replyEffectiveness = file === "bao-04-reply-effectiveness.json";
-    assert.ok(w.nodes.length >= (replyEffectiveness ? 4 : advice ? 9 : 12));
+    const workDigest = file === "bao-07-work-digest.json";
+    const pageHealth = file === "huy-05-page-health.json";
+    assert.ok(w.nodes.length >= (workDigest || pageHealth ? 5 : replyEffectiveness ? 4 : advice ? 9 : 12));
     const names = new Set(w.nodes.map((n) => n.name));
     assert.equal(names.size, w.nodes.length);
     for (const [source, conn] of Object.entries(w.connections)) {
@@ -23,6 +25,18 @@ for (const file of fs
       if (n.type === "n8n-nodes-base.httpRequest")
         assert.ok(n.credentials?.httpHeaderAuth);
     }
+    if (pageHealth) {
+      const [schedule, webhook, probe, classify, persist] = w.nodes;
+      assert.equal(schedule.type, "n8n-nodes-base.scheduleTrigger");
+      assert.equal(webhook.parameters.authentication, "headerAuth");
+      assert.equal(probe.parameters.method, "GET");
+      assert.match(probe.parameters.url, /\/page-health\/probe$/);
+      assert.match(persist.parameters.url, /\/page-health\/result$/);
+      assert.equal(w.settings.saveDataErrorExecution, "none");
+      for (const [from, to] of [[schedule, probe], [webhook, probe], [probe, classify], [classify, persist]])
+        assert.equal(w.connections[from.name].main[0][0].node, to.name);
+      return;
+    }
     if (replyEffectiveness) {
       assert.deepEqual(w.nodes.map(node => node.type), [
         "n8n-nodes-base.webhook", "n8n-nodes-base.code", "n8n-nodes-base.code", "n8n-nodes-base.httpRequest",
@@ -31,6 +45,18 @@ for (const file of fs
       assert.match(w.nodes.at(-1).parameters.url, /\/reply-effectiveness-reports\/callback$/);
       for (let index = 0; index < w.nodes.length - 1; index++) {
         assert.equal(w.connections[w.nodes[index].name].main[0][0].node, w.nodes[index + 1].name);
+      }
+      return;
+    }
+    if (workDigest) {
+      const [schedule, webhook, capture, prioritize, save] = w.nodes;
+      assert.equal(schedule.type, "n8n-nodes-base.scheduleTrigger");
+      assert.equal(w.settings.timezone, "Asia/Ho_Chi_Minh");
+      assert.equal(webhook.parameters.authentication, "headerAuth");
+      assert.match(capture.parameters.url, /\/work-digest\/capture$/);
+      assert.match(save.parameters.url, /\/work-digest\/callback$/);
+      for (const [from, to] of [[schedule, capture], [webhook, capture], [capture, prioritize], [prioritize, save]]) {
+        assert.equal(w.connections[from.name].main[0][0].node, to.name);
       }
       return;
     }
