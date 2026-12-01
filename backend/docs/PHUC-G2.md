@@ -19,3 +19,18 @@
 Cấu hình lời chào có vòng đời riêng. Comment đã được xếp vào tư vấn sẽ dành một suất phản hồi cho luồng đó. Messenger tư vấn chỉ xử lý tin nhắn đến đã xác minh, kể cả khi lời chào đang trong thời gian chờ.
 
 Kiểm thử dùng PostgreSQL cô lập, callback Gemini giả lập và adapter Meta giả lập. Bao phủ ba chế độ, sự kiện trùng, giới hạn Page và tài liệu, lỗi AI, thay đổi nguồn hoặc cấu hình, timeout gửi và chuyển cấp SLA.
+
+## PHUC-QA01 · Kiểm thử hồi quy tích hợp
+
+Chạy từ `backend/` với `DATABASE_URL` trỏ tới PostgreSQL dành riêng cho kiểm thử, đã áp dụng migration và có cấu hình `N8N_CALLBACK_SECRET` thử nghiệm.
+
+```bash
+RUN_DB_TESTS=true N8N_BASE_URL=http://127.0.0.1:9 node --test --test-concurrency=1 \
+  test/automation-{channel,mode}.test.js test/keyword-rules.test.js \
+  test/reply-{advice,decisions}.test.js test/facebook-{automation,community}.test.js \
+  test/crisis-qa.test.js test/triage.test.js test/policy.test.js test/integration.test.js
+```
+
+- Comment và Messenger có đường chạy cho ba chế độ. Luật đồng hạng bị xung đột, nguồn thiếu hoặc mâu thuẫn, AI lỗi hoặc hết thời gian đều chuyển người xử lý mà không đặt tác vụ gửi.
+- Messenger kiểm tra mốc 24 giờ khi xét duyệt, trước khi gửi và khi đọc lại tin gốc. Tin hỏi tiếp vẫn vào hàng tư vấn trong thời gian chờ lời chào. Sự kiện lặp, echo và sự kiện do Page gửi không tạo thêm phản hồi.
+- Khủng hoảng phát hiện phản ánh nghiêm trọng đơn lẻ và cụm phản ánh đạt ngưỡng. Kiểm thử gọi đồng thời, loại bằng chứng cũ hoặc đã xóa, từ chối callback trích sai nguồn và xác minh chỉ người có quyền duyệt mới xuất bản thông cáo dù Page dùng `AUTO`.
