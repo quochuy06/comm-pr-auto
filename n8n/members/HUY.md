@@ -26,3 +26,16 @@ khi xử lý tiếp.
 Kiểm tra trong n8n và PostgreSQL cô lập với Facebook giả lập timeout sau khi
 nhận yêu cầu đăng. Sau hai lần gọi webhook `publish-due`, nhật ký ghi nhận một
 lịch `UNCERTAIN` và bộ giả lập chỉ nhận một lần gửi.
+
+## HUY-WF05 · Kiểm tra kết nối Facebook Page
+
+`huy-05-page-health.json` chạy lúc 07:00 theo giờ Việt Nam. Webhook nội bộ
+`check-page-connection` có xác thực để chạy thủ công. Backend đọc danh tính
+Page và quyền đọc bài công khai. Nếu có token người dùng, backend kiểm tra
+quyền `pages_messaging` được cấp cho tài khoản đó. Các phép thử này dùng
+GET và kết quả mô tả phạm vi đã kiểm tra.
+
+n8n nhận mã kết quả, phân loại rồi gửi lại backend. Trang **Kế hoạch & lịch
+đăng** hiển thị trạng thái mới nhất. Nhật ký ghi cảnh báo khi trạng thái lỗi
+thay đổi và ghi nhận khi kết nối phục hồi. Các lượt trùng hoặc cũ hơn không
+ghi đè. Token và nội dung phản hồi Graph API ở phía backend.
