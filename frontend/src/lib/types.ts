@@ -162,7 +162,7 @@ export interface ReplyDecision {
 // HUY-API02: cấu hình PR, nội dung PR và hàng đợi gửi (outbox) của Page
 export type PrMode = "OFF" | "SEMI_AUTO" | "AUTO";
 export type PrContentStatus = "DRAFT" | "APPROVED" | "ARCHIVED";
-export type PrOutboxStatus = "PENDING" | "SENT" | "FAILED" | "UNCERTAIN";
+export type PrOutboxStatus = "WAITING_APPROVAL" | "PENDING" | "SENDING" | "SENT" | "FAILED" | "UNCERTAIN" | "CANCELLED";
 export interface PrConfig {
   id?: string;
   pageId: string;

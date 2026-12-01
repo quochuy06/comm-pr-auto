@@ -119,6 +119,12 @@ export function createFacebookClient(config = facebookConfig(), fetchImpl = fetc
       if (!/^\d+_\d+$/.test(data.id)) throw new FacebookError("Chưa xác định ID phản hồi Facebook.", true);
       return data.id;
     },
+    async addTopLevelComment(postId, message) {
+      facebookLink(postId, config.pageId);
+      const data = await request(`${postId}/comments`, new URLSearchParams({ message }));
+      if (!/^\d+_\d+$/.test(data?.id || "")) throw new FacebookError("Chưa xác định ID comment PR Facebook.", true);
+      return data.id;
+    },
     async verifyReply(id, reply) {
       const data = await this.comment(id);
       if (data.from?.id !== config.pageId || data.parent?.id !== reply.comment.externalId || data.message !== reply.text || !Number.isFinite(Date.parse(data.created_time)) || Date.parse(data.created_time) < new Date(reply.attemptedAt).getTime() - 60000)

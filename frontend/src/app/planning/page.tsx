@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useResource, send, errorMessage } from "@/lib/api";
 import { useAuth } from "@/components/shell";
 import { PageTitle, Notice, Badge, Empty, dateTime } from "@/components/ui";
-import type { Campaign, Post } from "@/lib/types";
+import type { Campaign, Post, PrConfig, PrContent } from "@/lib/types";
 const contentKinds = { POST: "Bài viết", IMAGE: "Ảnh", VIDEO: "Video" };
 const knowledgeStatuses = {
   SUFFICIENT: "Có tri thức đã duyệt phù hợp",
@@ -29,6 +29,9 @@ export default function PlanningPage() {
   const posts = useResource<Post[]>("/posts?status=APPROVED", 5000);
   const schedules = useResource<Schedule[]>("/schedules", 5000);
   const facebook = useResource<{ connected: boolean; pageId?: string; pageName?: string; error?: string }>("/facebook/connection");
+  const prConfig = useResource<PrConfig>("/pr/config", 15000);
+  const prContents = useResource<PrContent[]>("/pr/content?status=APPROVED", 15000);
+  const approvedPr = prContents.data?.filter(item => item.pageId === facebook.data?.pageId && item.approvedVersion === item.version) ?? [];
   const { data: pageHealth } = useResource<{ status: string; message: string; checkedAt: string }>("/facebook/connection/status", 60000);
   const [target, setTarget] = useState("SIMULATOR");
   const [busy, setBusy] = useState(false);
@@ -55,7 +58,11 @@ export default function PlanningPage() {
       </form></section>}
       <section className="card"><h2>Đặt lịch bài đã duyệt</h2><p className="muted">Giờ theo múi giờ thiết bị. Workflow kiểm tra mỗi phút. Lịch trễ quá 24 giờ cần đặt lại.</p><form onSubmit={e => {
         e.preventDefault(); const f = new FormData(e.currentTarget); const value = String(f.get("scheduledAt"));
-        void action(`/posts/${f.get("postId")}/schedule`, "POST", { scheduledAt: new Date(value).toISOString(), target, confirmFacebook: f.get("confirmFacebook") === "on" });
+        const [contentId, expectedVersion] = String(f.get("prContent") ?? "").split(":");
+        void action(`/posts/${f.get("postId")}/schedule`, "POST", {
+          scheduledAt: new Date(value).toISOString(), target, confirmFacebook: f.get("confirmFacebook") === "on",
+          ...(contentId ? { pr: { contentId, expectedVersion: Number(expectedVersion) } } : {}),
+        });
       }}>
         <div className="field"><label htmlFor="schedule-target">Nơi xuất bản</label><select id="schedule-target" value={target} onChange={e => setTarget(e.target.value)}><option value="SIMULATOR">Feed mô phỏng</option><option value="FACEBOOK" disabled={!facebook.data?.connected}>Facebook Page{facebook.data?.pageName ? ` — ${facebook.data.pageName}` : ""}</option></select></div>
         <p className="muted">{facebook.loading ? "Đang kiểm tra kết nối Facebook…" : facebook.data?.connected ? `Đã kết nối ${facebook.data.pageName} · Page ${facebook.data.pageId}` : facebook.data?.error || facebook.error || "Facebook chưa kết nối."}</p>
@@ -65,6 +72,22 @@ export default function PlanningPage() {
         <button type="button" className="btn secondary small" onClick={facebook.refresh}>Kiểm tra lại kết nối</button>
         <div className="field"><label htmlFor="schedule-post">Bài đã duyệt</label><select id="schedule-post" name="postId" required><option value="">Chọn bài</option>{posts.data?.filter(p => target !== "FACEBOOK" || p.platform === "Facebook").map(p => <option key={p.id} value={p.id}>{p.headline || p.topic}</option>)}</select></div>
         <div className="field"><label htmlFor="schedule-time">Ngày giờ đăng</label><input id="schedule-time" name="scheduledAt" type="datetime-local" required /></div>
+        {target === "FACEBOOK" && <div className="field">
+          <label htmlFor="schedule-pr">Comment PR sau khi bài đã đăng</label>
+          <select id="schedule-pr" name="prContent" disabled={!prConfig.data || prConfig.data.mode === "OFF"}>
+            <option value="">Không kèm comment PR</option>
+            {approvedPr.map(item => (
+              <option key={item.id} value={`${item.id}:${item.version}`}>{item.text.slice(0, 100)} · v{item.version}</option>
+            ))}
+          </select>
+          <p className="hint">
+            {prConfig.data?.mode === "OFF" ? "Chế độ gửi comment PR đang tắt." :
+              prConfig.data?.mode === "AUTO" ? "Comment đã chọn sẽ được tự động gửi sau khi xác nhận bài đã đăng." :
+                "Người duyệt xác nhận gửi comment trong Studio PR sau khi bài đã đăng."}
+            {" "}<Link href="/studio/pr">Mở Studio PR</Link>
+          </p>
+          <Notice error={prConfig.error || prContents.error} />
+        </div>}
         {target === "FACEBOOK" && <div className="field"><label className="check-row"><input type="checkbox" name="confirmFacebook" required /> Tôi xác nhận đăng công khai nội dung và ảnh đã duyệt lên {facebook.data?.pageName} vào giờ đã chọn.</label></div>}
         <button className="btn" disabled={busy || (target === "FACEBOOK" && !facebook.data?.connected)}>Lưu lịch đăng</button>
       </form></section>

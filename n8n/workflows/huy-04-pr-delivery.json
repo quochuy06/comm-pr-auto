@@ -1,0 +1,194 @@
+{
+  "name": "Huy · 04 · Gửi comment PR sau xuất bản",
+  "nodes": [
+    {
+      "name": "01 Check queue every minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "pr-delivery-1",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "02 Run authenticated check",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "comm-pr-comment-delivery",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "deliver-pr-comments",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "pr-delivery-2",
+      "position": [
+        0,
+        160
+      ]
+    },
+    {
+      "name": "03 Read pending PR jobs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/pr-delivery/candidates",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "pr-delivery-3",
+      "position": [
+        260,
+        80
+      ]
+    },
+    {
+      "name": "04 Select job IDs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nconst { candidates } = $input.first().json;\nif (!Array.isArray(candidates) || candidates.length > 10) throw new Error(\"Invalid PR candidate batch\");\nreturn candidates.map(({ id }) => {\n  if (typeof id !== \"string\" || !/^[a-f0-9-]{36}$/i.test(id)) throw new Error(\"Invalid PR candidate ID\");\n  return { json: { id } };\n});"
+      },
+      "id": "pr-delivery-4",
+      "position": [
+        520,
+        80
+      ]
+    },
+    {
+      "name": "05 Claim and send reviewed comment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/pr-delivery/send",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ id: $json.id }) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 40000
+        }
+      },
+      "id": "pr-delivery-5",
+      "position": [
+        780,
+        80
+      ]
+    },
+    {
+      "name": "06 Summarize delivery outcomes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nconst counts = { SENT: 0, FAILED: 0, UNCERTAIN: 0, IGNORED: 0 };\nfor (const { json } of $input.all()) {\n  if (!Object.hasOwn(counts, json.status)) throw new Error(\"Unexpected PR delivery result\");\n  counts[json.status]++;\n}\nreturn { json: counts };"
+      },
+      "id": "pr-delivery-6",
+      "position": [
+        1040,
+        80
+      ]
+    }
+  ],
+  "connections": {
+    "01 Check queue every minute": {
+      "main": [
+        [
+          {
+            "node": "03 Read pending PR jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 Run authenticated check": {
+      "main": [
+        [
+          {
+            "node": "03 Read pending PR jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 Read pending PR jobs": {
+      "main": [
+        [
+          {
+            "node": "04 Select job IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 Select job IDs": {
+      "main": [
+        [
+          {
+            "node": "05 Claim and send reviewed comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 Claim and send reviewed comment": {
+      "main": [
+        [
+          {
+            "node": "06 Summarize delivery outcomes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 300,
+    "timezone": "Asia/Ho_Chi_Minh",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false
+  }
+}
