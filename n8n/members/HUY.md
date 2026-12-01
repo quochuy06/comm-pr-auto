@@ -39,3 +39,24 @@ n8n nhận mã kết quả, phân loại rồi gửi lại backend. Trang **Kế
 đăng** hiển thị trạng thái mới nhất. Nhật ký ghi cảnh báo khi trạng thái lỗi
 thay đổi và ghi nhận khi kết nối phục hồi. Các lượt trùng hoặc cũ hơn không
 ghi đè. Token và nội dung phản hồi Graph API ở phía backend.
+
+## HUY-WF04 · Comment PR
+
+Quản trị viên chọn chế độ cho Page đang kết nối. Tạo nội dung trong
+**Studio PR**, duyệt phiên bản rồi chọn nội dung đó khi đặt lịch Facebook.
+Mục dùng cho Page mô phỏng vẫn hiển thị trong Studio.
+
+Sau khi backend xác nhận bài đã đăng, cùng transaction đó tạo tối đa một
+mục PR theo ID bài Facebook. `OFF` bỏ qua. `SEMI_AUTO` chờ người duyệt xác nhận
+gửi công khai trong Studio PR. `AUTO` đưa phiên bản đã duyệt vào hàng chờ.
+`huy-04-pr-delivery.json` kiểm tra hàng chờ mỗi phút hoặc qua webhook nội bộ
+`deliver-pr-comments`. Backend kiểm tra lại Page, bài đăng, cấu hình và phiên
+bản nội dung lúc nhận gửi.
+
+Nếu kết quả chưa rõ, hàng gửi chuyển `UNCERTAIN`. Quản trị viên có thể nhập
+ID comment để đối chiếu comment cấp đầu thuộc đúng bài, đúng Page, nội dung
+và thời điểm. Workflow chỉ gửi mục `PENDING`. Khi chuyển chế độ hoặc sửa nội
+dung, mục chưa gửi mang phiên bản cũ mất hiệu lực.
+
+Release cần migration `20261201150000_pr_comment_delivery` trước khi cập nhật
+backend và publish workflow. Kiểm thử tập trung nằm ở `backend/test/pr-delivery.test.js`.

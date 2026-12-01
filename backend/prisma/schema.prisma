@@ -302,7 +302,10 @@ model PrOutbox {
   pageId          String
   contentId       String?
   contentSnapshot Json?
-  status          String   @default("PENDING") // PENDING | SENT | FAILED | UNCERTAIN
+  configVersion   Int?
+  confirmedBy     String?
+  attemptedAt     DateTime?
+  status          String   @default("PENDING") // WAITING_APPROVAL | PENDING | SENDING | SENT | FAILED | UNCERTAIN | CANCELLED
   externalId      String?
   error           String?  @db.Text
   createdAt       DateTime @default(now())
@@ -375,6 +378,9 @@ model PostSchedule {
   contentHash String
   target      String   @default("SIMULATOR")
   pageId      String?
+  prContentId String?
+  prContentVersion Int?
+  prConfigVersion Int?
   externalPostId String? @unique
   permalink   String?
   attemptedAt DateTime?

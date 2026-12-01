@@ -1,6 +1,7 @@
 import { HttpError, audit } from "../lib/errors.js";
 import { publicationHash, publishSchedule } from "./expansion.js";
 import { createFacebookClient, FacebookError } from "./facebook.js";
+import { queuePrForPublication } from "./prDelivery.js";
 
 export async function recoverFacebookSends(db, now = new Date()) {
   // A process crash cannot prove that Meta did not publish. Never auto-retry.
@@ -16,8 +17,9 @@ async function finish(db, id, outcome, actor = "SYSTEM") {
     if (s.post.status !== "PUBLISHING" || publicationHash(s.post) !== s.contentHash) throw new HttpError(409, "Bài đã thay đổi trong khi gửi; cần đối soát.");
     const now = new Date();
     await tx.post.update({ where: { id: s.postId }, data: { status: "PUBLISHED", publishedAt: now } });
-    await tx.postSchedule.update({ where: { id }, data: { ...outcome, status: "PUBLISHED", publishedAt: now, error: null } });
+    const published = await tx.postSchedule.update({ where: { id }, data: { ...outcome, status: "PUBLISHED", publishedAt: now, error: null } });
     await audit(tx, actor, "POST_PUBLISHED", s.postId, `Facebook ${s.pageId}; ${outcome.externalPostId}; lịch ${id}`);
+    await queuePrForPublication(tx, published);
     return { status: "PUBLISHED", id, postId: s.postId, ...outcome };
   });
 }
