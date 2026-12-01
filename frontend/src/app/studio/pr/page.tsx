@@ -89,12 +89,13 @@ function PrContentCard() {
   const [busy, setBusy] = useState(false);
   const [actionError, setError] = useState("");
   const [message, setMessage] = useState("");
-  async function act(path: string, body: unknown, okMessage: string) {
+  const [editing, setEditing] = useState<PrContent | null>(null);
+  async function act(path: string, body: unknown, okMessage: string, method: "POST" | "PATCH" = "POST") {
     setBusy(true);
     setError("");
     setMessage("");
     try {
-      await send(path, "POST", body);
+      await send(path, method, body);
       setMessage(okMessage);
       refresh();
       return true;
@@ -155,24 +156,54 @@ function PrContentCard() {
                 </div>
                 <small className="muted">{dateTime(c.createdAt)}</small>
               </div>
-              <p className="prose-content mt">{c.text || "—"}</p>
+              {editing?.id === c.id ? (
+                <form
+                  key={`${editing.id}:${editing.version}`}
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const text = new FormData(e.currentTarget).get("text");
+                    const saved = await act(
+                      `/pr/content/${editing.id}`,
+                      { text, expectedVersion: editing.version },
+                      "Đã lưu nội dung. Phiên bản có thay đổi cần được duyệt lại.",
+                      "PATCH",
+                    );
+                    if (saved) setEditing(null);
+                  }}
+                >
+                  <label htmlFor={`pr-edit-${c.id}`}>Sửa nội dung phiên bản {editing.version}</label>
+                  <textarea id={`pr-edit-${c.id}`} name="text" defaultValue={editing.text} rows={3} maxLength={2000} required disabled={busy} />
+                  <div className="actions">
+                    <button className="btn small" disabled={busy}>Lưu</button>
+                    <button className="btn secondary small" type="button" onClick={() => setEditing(null)} disabled={busy}>Hủy</button>
+                  </div>
+                </form>
+              ) : <p className="prose-content mt">{c.text || "—"}</p>}
               <p className="hint">
                 Người tạo: {c.createdBy || "—"} · Người duyệt: {c.reviewedBy || "—"}
               </p>
-              {c.status === "DRAFT" && (
-                <button
-                  className="btn small"
-                  disabled={!canApprove || busy}
-                  onClick={() =>
-                    void act(
-                      `/pr/content/${c.id}/approve`,
-                      {},
-                      "Đã duyệt nội dung PR.",
-                    )
-                  }
-                >
-                  Duyệt nội dung
-                </button>
+              {c.status !== "ARCHIVED" && editing?.id !== c.id && (
+                <div className="actions">
+                  {canCreate && (
+                    <button className="btn secondary small" type="button" disabled={busy} onClick={() => setEditing(c)}>
+                      Sửa nội dung
+                    </button>
+                  )}
+                  {canApprove && c.approvedVersion !== c.version && (
+                    <button
+                      className="btn small"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void act(
+                        `/pr/content/${c.id}/approve`,
+                        { expectedVersion: c.version },
+                        `Đã duyệt nội dung PR phiên bản ${c.version}.`,
+                      )}
+                    >
+                      Duyệt phiên bản {c.version}
+                    </button>
+                  )}
+                </div>
               )}
             </article>
           ))

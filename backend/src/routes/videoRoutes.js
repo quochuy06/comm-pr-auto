@@ -4,6 +4,7 @@ import { HttpError } from "../lib/errors.js";
 import { roles } from "../middleware/auth.js";
 import videoScriptRoutes from "./videoScriptRoutes.js";
 import { createVideoJob, syncVideoJob, getVideoState, listVideoJobs } from "../services/videoJobs.js";
+import { approveVideo } from "../services/videoApprovals.js";
 
 // Demo API for AI video generation (HOANG-API04). Generating is a provider
 // read/poll afterwards — GET syncs only while the job is PENDING and never
@@ -37,6 +38,15 @@ router.get("/jobs/:id", async (req, res) => {
 
 router.post("/jobs/:id/sync", async (req, res) => {
   res.json({ success: true, data: await syncVideoJob(prisma, idOf(req)) });
+});
+
+router.post("/jobs/:id/approve", roles("ADMIN", "REVIEWER"), async (req, res) => {
+  const id = idOf(req);
+  await approveVideo(prisma, id, {
+    expectedSha256: req.body?.expectedSha256,
+    reviewedBy: req.user.id,
+  });
+  res.json({ success: true, data: await getVideoState(prisma, id) });
 });
 
 export default router;
