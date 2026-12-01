@@ -2,10 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
+import path from "node:path";
 import prisma from "../src/prisma.js";
 import { app } from "../src/app.js";
 import { tokenHash } from "../src/lib/security.js";
 import { publicationHash } from "../src/services/expansion.js";
+import { mediaDir } from "../src/services/images.js";
 import { createFacebookClient, FacebookError, facebookMessage } from "../src/services/facebook.js";
 import { publishDueSchedule, recoverFacebookSends, reconcileFacebookPost } from "../src/services/facebookPublishing.js";
 
@@ -51,7 +54,7 @@ test("Facebook reconciliation rejects another Page or mismatched content", async
   await assert.rejects(client.verifyPost("999_456", schedule), /ID bài/);
 });
 
-test("Facebook durable publication prevents duplicate sends, locks edits and retains uncertain attempts", { skip: process.env.RUN_DB_TESTS !== "true" }, async () => {
+test("Facebook durable publication prevents duplicate sends, locks edits and retains uncertain attempts", { skip: process.env.RUN_DB_TESTS !== "true" }, async t => {
   const ids = [], users = [];
   let server;
   let sequence = Date.now();
@@ -118,6 +121,60 @@ test("Facebook durable publication prevents duplicate sends, locks edits and ret
     await recoverFacebookSends(prisma);
     assert.equal((await prisma.postSchedule.findUnique({ where: { id: crashed.id } })).status, "UNCERTAIN");
     assert.equal((await run(crashed)).status, "IGNORED");
+
+    const testEnv = {
+      N8N_CALLBACK_SECRET: randomUUID(),
+      FACEBOOK_PAGE_ID: config.pageId,
+      FACEBOOK_PAGE_ACCESS_TOKEN: config.token,
+      FACEBOOK_GRAPH_API_VERSION: config.version,
+    };
+    const previousEnv = Object.fromEntries(Object.keys(testEnv).map(key => [key, process.env[key]]));
+    Object.assign(process.env, testEnv);
+    t.after(() => {
+      for (const [key, value] of Object.entries(previousEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+    const filename = `${randomUUID()}.jpg`;
+    const mediaFile = path.join(mediaDir, filename);
+    const bytes = Buffer.alloc(256);
+    bytes.set([255, 216]);
+    await mkdir(mediaDir, { recursive: true });
+    await writeFile(mediaFile, bytes, { flag: "wx" });
+    t.after(() => unlink(mediaFile));
+    const due = await fixture({ bannerUrl: `/media/${filename}` });
+    const originalFetch = globalThis.fetch;
+    let attempts = 0;
+    t.mock.method(globalThis, "fetch", async (input, options) => {
+      assert.equal(typeof input, "string");
+      if (input.startsWith(base + "/")) return originalFetch(input, options);
+      if (input === `https://graph.facebook.com/${config.version}/me?fields=id,name`) return response({ id: config.pageId });
+      assert.equal(input, `https://graph.facebook.com/${config.version}/${config.pageId}/photos`);
+      attempts++;
+      throw new Error("timeout after upload");
+    });
+    const internal = (endpoint, body) => fetch(`${base}/workflow-internal/${endpoint}`, {
+      headers: { "content-type": "application/json", "x-comm-token": testEnv.N8N_CALLBACK_SECRET },
+      ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+    });
+    const publication = { id: due.id, expectedUpdatedAt: due.updatedAt.toISOString() };
+    const result = await internal("publish", publication);
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), { id: due.id, status: "FAILED", publicationStatus: "UNCERTAIN" });
+    assert.equal((await (await internal("publish", publication)).json()).publicationStatus, "IGNORED");
+    const batch = await (await internal("due")).json();
+    assert.ok(!batch.schedules.some(schedule => schedule.id === due.id));
+    assert.equal(attempts, 1);
+    const counts = { published: 0, failed: 0, ignored: 0, uncertain: 1 };
+    const auditStart = new Date();
+    assert.equal((await internal("publisher-log", counts)).status, 200);
+    const log = await prisma.auditLog.findFirstOrThrow({
+      where: { action: "PUBLISHER_TICK", createdAt: { gte: auditStart }, detail: JSON.stringify(counts) },
+    });
+    await prisma.auditLog.delete({ where: { id: log.id } });
+    assert.equal((await internal("publisher-log", { ...counts, uncertain: -1 })).status, 400);
+    assert.equal((await internal("publisher-log", { published: 0, failed: 0, ignored: 0 })).status, 200);
   } finally {
     if (server) await new Promise(r => server.close(r));
     await prisma.auditLog.deleteMany({ where: { entityId: { in: ids } } });

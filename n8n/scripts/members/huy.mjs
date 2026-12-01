@@ -125,9 +125,22 @@ export function build() {
   code('06 Expand due items',"return $json.schedules.map(s=>({json:s}));");
   code('07 Bind schedule revision',"return $input.all().map(item=>{const s=item.json;if(typeof s.id!=='string'||!s.updatedAt)throw new Error('Missing schedule revision');return {json:{id:s.id,expectedUpdatedAt:s.updatedAt}};});");
   http('08 Publish atomically','publish');
-  code('09 Check publication results',"return $input.all().map(i=>{if(!['PUBLISHED','FAILED','IGNORED','NOT_DUE'].includes(i.json.status))throw new Error('Unexpected publishing result');return i;});");
-  code('10 Summarize outcomes',"const rows=$input.all().map(i=>i.json);return {json:{published:rows.filter(x=>x.status==='PUBLISHED').length,failed:rows.filter(x=>x.status==='FAILED').length,ignored:rows.filter(x=>['IGNORED','NOT_DUE'].includes(x.status)).length}};");
-  code('11 Empty batch summary',"return {json:{published:0,failed:0,ignored:0}};");
+  code('09 Check publication results', `
+    return $input.all().map(item => {
+      const status = item.json.publicationStatus ?? item.json.status;
+      if (!["PUBLISHED", "FAILED", "UNCERTAIN", "IGNORED", "NOT_DUE"].includes(status)) {
+        throw new Error("Unexpected publishing result");
+      }
+      return { ...item, json: { ...item.json, status } };
+    });
+  `);
+  code('10 Summarize outcomes', `
+    const counts = { published: 0, failed: 0, uncertain: 0, ignored: 0 };
+    const counters = { PUBLISHED: "published", FAILED: "failed", UNCERTAIN: "uncertain", IGNORED: "ignored", NOT_DUE: "ignored" };
+    for (const { json } of $input.all()) counts[counters[json.status]]++;
+    return { json: counts };
+  `);
+  code('11 Empty batch summary', "return { json: { published: 0, failed: 0, uncertain: 0, ignored: 0 } };");
   http('12 Record execution summary','publisher-log');
   link(nodes[0].name,nodes[2].name);link(nodes[1].name,nodes[2].name);
   for(let i=2;i<9;i++)link(nodes[i].name,nodes[i+1].name);

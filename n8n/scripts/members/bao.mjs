@@ -1,4 +1,5 @@
 import { buildWorkflow, writeWorkflow } from "../workflow-builder.mjs";
+import { summarizeReplyEffectiveness } from "../../../backend/src/services/replyEffectivenessMetrics.js";
 export function build() {
   const definitions = {
     repurpose: { file: 'bao-01-repurpose.json', name:'Bảo · 01 · Chuyển thể đa nền tảng',webhook:'repurpose-content',
@@ -19,4 +20,62 @@ export function build() {
     }
     writeWorkflow(s.file,w);
   }
+  buildReplyEffectiveness();
+}
+
+function buildReplyEffectiveness() {
+  const credential = { id: "comm-pr-callback", name: "Comm PR Internal Token" };
+  const nodes = [];
+  const connections = {};
+  const add = (name, type, typeVersion, parameters, extra = {}) => {
+    const previous = nodes.at(-1);
+    if (previous) connections[previous.name] = { main: [[{ node: name, type: "main", index: 0 }]] };
+    nodes.push({
+      id: `bao-reply-effectiveness-${nodes.length + 1}`,
+      name, type: `n8n-nodes-base.${type}`, typeVersion,
+      position: [nodes.length * 260, 0], parameters, ...extra,
+    });
+  };
+  add("01 Receive report job", "webhook", 2, {
+    httpMethod: "POST", path: "reply-effectiveness-report", authentication: "headerAuth",
+    responseMode: "lastNode", options: {},
+  }, { webhookId: "comm-pr-reply-effectiveness", credentials: { httpHeaderAuth: credential } });
+  add("02 Validate snapshot", "code", 2, { jsCode: String.raw`
+const { jobId, entityId, context } = $input.first().json.body ?? {};
+const outcomes = ["SENT_AUTO", "SENT_REVIEWED", "SENT_OTHER", "FAILED", "UNCERTAIN", "TRANSFERRED",
+  "REJECTED", "SKIPPED", "PENDING_REVIEW", "QUEUED", "PROCESSING"];
+const channels = ["COMMENT", "MESSENGER"];
+const modes = ["OFF", "SEMI_AUTO", "AUTO"];
+const isCount = value => Number.isSafeInteger(value) && value >= 0;
+if (![jobId, entityId, context?.pageId].every(id => typeof id === "string" && id.length > 0 && id.length <= 128) ||
+    !["ALL", ...channels].includes(context.channel) ||
+    ![context.capturedAt, context.period?.from, context.period?.to].every(value => typeof value === "string" && Number.isFinite(Date.parse(value))) ||
+    !Array.isArray(context.rows) || context.rows.length > channels.length * modes.length * outcomes.length) {
+  throw new Error("Snapshot hiệu quả phản hồi không hợp lệ.");
+}
+const groups = new Set();
+for (const row of context.rows) {
+  if (!row || !channels.includes(row.channel) || (context.channel !== "ALL" && row.channel !== context.channel) ||
+      !modes.includes(row.mode) || !outcomes.includes(row.outcome) ||
+      ![row.count, row.responseSamples, row.responseMs].every(isCount) || row.responseSamples > row.count) {
+    throw new Error("Nhóm dữ liệu hiệu quả phản hồi không hợp lệ.");
+  }
+  const group = [row.channel, row.mode, row.outcome].join(":");
+  if (groups.has(group)) throw new Error("Nhóm dữ liệu hiệu quả phản hồi bị trùng.");
+  groups.add(group);
+}
+return [{ json: { jobId, entityId, context } }];` });
+  add("03 Calculate rates and durations", "code", 2, { jsCode: `
+${summarizeReplyEffectiveness.toString()}
+const { jobId, entityId, context } = $input.first().json;
+return [{ json: { jobId, entityId, result: summarizeReplyEffectiveness(context) } }];` });
+  add("04 Save report", "httpRequest", 4.2, {
+    method: "POST", url: "http://172.17.0.1:5000/api/workflow-internal/reply-effectiveness-reports/callback",
+    authentication: "genericCredentialType", genericAuthType: "httpHeaderAuth", sendBody: true,
+    specifyBody: "json", jsonBody: "={{ JSON.stringify($json) }}", options: { timeout: 30000 },
+  }, { credentials: { httpHeaderAuth: credential } });
+  writeWorkflow("bao-04-reply-effectiveness.json", {
+    name: "Bảo · 04 · Hiệu quả phản hồi", nodes, connections,
+    settings: { executionOrder: "v1", executionTimeout: 60, timezone: "Asia/Ho_Chi_Minh" }, active: false,
+  });
 }
