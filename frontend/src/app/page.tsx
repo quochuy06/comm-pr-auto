@@ -11,6 +11,7 @@ import { useResource } from "@/lib/api";
 import type { Dashboard } from "@/lib/types";
 import { PageTitle, Badge, Notice, dateTime, Empty } from "@/components/ui";
 import { useAuth } from "@/components/shell";
+import WorkDigestCard from "./work-digest";
 export default function Home() {
   const { data, error, loading } = useResource<Dashboard>("/dashboard", 8000);
   const user = useAuth();
@@ -70,6 +71,7 @@ export default function Home() {
                 Mở hàng đợi
               </Link>
             </div>
+            <WorkDigestCard />
             <div className="grid two">
               <section className="card">
                 <h2>Hoạt động 7 ngày</h2>
