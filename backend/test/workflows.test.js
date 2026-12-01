@@ -100,6 +100,29 @@ for (const file of fs
     }
     if (w.nodes.some(n => n.name === "08 Publish atomically")) {
       assert.ok(w.nodes.some(n => n.parameters.url?.endsWith("/publish")));
+      const run = (name, statuses = []) => {
+        const { jsCode } = w.nodes.find(node => node.name === name).parameters;
+        return vm.runInNewContext(`(function(){${jsCode}})()`, {
+          $input: { all: () => statuses },
+        });
+      };
+      const normalize = rows => run("09 Check publication results", rows.map(json => ({ json })));
+      const outcomes = normalize([
+        { id: "published", status: "PUBLISHED" },
+        { id: "ambiguous", status: "FAILED", publicationStatus: "UNCERTAIN" },
+        { id: "failed", status: "FAILED", publicationStatus: "FAILED" },
+        { id: "ignored", status: "IGNORED" },
+        { id: "future", status: "NOT_DUE" },
+      ]);
+      assert.equal(outcomes[1].json.status, "UNCERTAIN");
+      assert.deepEqual({ ...run("10 Summarize outcomes", outcomes).json }, {
+        published: 1, failed: 1, uncertain: 1, ignored: 2,
+      });
+      assert.deepEqual({ ...run("11 Empty batch summary").json }, {
+        published: 0, failed: 0, uncertain: 0, ignored: 0,
+      });
+      assert.throws(() => normalize([{ status: "PUBLISHED", publicationStatus: "UNKNOWN" }]), /Unexpected publishing result/);
+      assert.equal(w.connections["10 Summarize outcomes"].main[0][0].node, "12 Record execution summary");
       return;
     }
     if (w.nodes.some((n) => n.name.endsWith("Persist contract callback"))) {
