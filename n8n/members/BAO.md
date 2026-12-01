@@ -19,3 +19,10 @@ Mã triển khai với hỗ trợ Codex theo yêu cầu nhóm; phân công thể
 - ADMIN/EDITOR tạo báo cáo qua `POST /api/reply-effectiveness-reports`. Body mẫu `{"from":"2026-11-01T00:00:00+07:00","to":"2026-11-02T00:00:00+07:00","channel":"ALL"}`. Kênh nhận `ALL`, `COMMENT` hoặc `MESSENGER`. Tài khoản đã đăng nhập đọc danh sách và kết quả qua `GET /api/reply-effectiveness-reports` và `GET /api/reply-effectiveness-reports/:id`.
 - Kỳ gồm thời điểm nhận từ mốc bắt đầu đến trước mốc kết thúc. Báo cáo dùng trạng thái tại lúc chụp của tác vụ tư vấn G2 của Page cấu hình. Lời chào mẫu và phản hồi ngoài luồng G2 nằm ngoài phạm vi. Tỷ lệ gửi, lỗi và chuyển người có mẫu số là tác vụ trong mẫu. Tỷ trọng tự động/qua duyệt có mẫu số là phản hồi được xác nhận gửi. Thời gian trung bình tính từ lúc nhận đến lúc bắt đầu lần gửi đã được xác nhận thành công, và trả `null` khi thiếu mẫu.
 - Nếu job ở `FAILED`, ADMIN/EDITOR dùng `POST /api/reply-effectiveness-reports/:id/retry` để xử lý lại cùng snapshot. Tạo báo cáo mới để chụp trạng thái mới cho cùng kỳ.
+
+## BAO-WF07 · Bản tin công việc nội bộ
+
+- Workflow `bao-07-work-digest.json` chạy lúc 08:15 hằng ngày theo giờ Việt Nam. Webhook `POST /webhook/refresh-work-digest` dùng xác thực nội bộ để chạy theo yêu cầu.
+- Backend chụp số lượng công việc đang mở. n8n ưu tiên thông cáo chờ duyệt và cảnh báo khủng hoảng, sau đó đến phản hồi đã chuyển cấp, phản hồi đang chờ, bài viết và tri thức chờ duyệt. Tác vụ đã chuyển cấp dựa trên `escalatedAt` do PHUC-WF07 ghi nhận.
+- Mỗi Page có một bản tin cho mỗi ngày Việt Nam. Chạy lại cập nhật cùng bản ghi. Callback trùng hoặc cũ giữ nguyên kết quả đã lưu. Dashboard hiển thị lần cập nhật gần nhất và liên kết tới hàng đợi tương ứng.
+- Bản tin chỉ chứa số lượng theo nhóm. Nội dung phản hồi và bằng chứng khủng hoảng nằm ở hàng đợi gốc. Bản tin được hiển thị trong ứng dụng và không gửi ra email hoặc chat.
