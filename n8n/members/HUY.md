@@ -15,3 +15,14 @@ Kiểm tra ở bản nền v2: 20/20 backend/API/DB tests; frontend lint/build �
 Phần web/API/schema đi kèm được phân theo workflow phụ trách. Mã triển khai với hỗ trợ Codex theo yêu cầu nhóm.
 
 Hợp đồng, ca kiểm thử và kịch bản HUY-WF01 xem tại [bàn giao lập kế hoạch](../../backend/docs/HUY-WF01.md).
+
+## HUY-WF02 · Kết quả gửi chưa rõ
+
+Workflow đọc `publicationStatus` và ghi riêng số lịch `UNCERTAIN` trong nhật ký
+`PUBLISHER_TICK`. Backend vẫn chấp nhận bản workflow cũ gửi thống kê không có
+trường `uncertain`. Lịch `UNCERTAIN` rời hàng chờ và phải được đối soát trước
+khi xử lý tiếp.
+
+Kiểm tra trong n8n và PostgreSQL cô lập với Facebook giả lập timeout sau khi
+nhận yêu cầu đăng. Sau hai lần gọi webhook `publish-due`, nhật ký ghi nhận một
+lịch `UNCERTAIN` và bộ giả lập chỉ nhận một lần gửi.
