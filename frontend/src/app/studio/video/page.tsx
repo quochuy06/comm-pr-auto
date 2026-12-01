@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { api, send, errorMessage } from "@/lib/api";
+import { api, send, errorMessage, useResource } from "@/lib/api";
 import type { VideoJob } from "@/lib/types";
 import { PageTitle, Notice, Empty, dateTime } from "@/components/ui";
 import { useAuth } from "@/components/shell";
@@ -24,17 +24,32 @@ function VideoStatusBadge({ status }: { status: string }) {
     </span>
   );
 }
-type DemoFlags = { approved: boolean; scheduled: boolean };
-const noDemo: DemoFlags = { approved: false, scheduled: false };
+type Schedule = {
+  id: string;
+  videoJobId: string;
+  scheduledAt: string;
+  status: string;
+  approvalCurrent: boolean;
+};
 
 function JobDetail({
   job,
-  demo,
-  onToggleDemo,
+  schedule,
+  canApprove,
+  canSchedule,
+  busy,
+  onApprove,
+  onSchedule,
+  onCancelSchedule,
 }: {
   job: VideoJob;
-  demo: DemoFlags;
-  onToggleDemo: (kind: keyof DemoFlags) => void;
+  schedule?: Schedule;
+  canApprove: boolean;
+  canSchedule: boolean;
+  busy: boolean;
+  onApprove: () => void;
+  onSchedule: (date: string) => void;
+  onCancelSchedule: (id: string) => void;
 }) {
   return (
     <div className="stack">
@@ -69,7 +84,7 @@ function JobDetail({
               job.result.verification}
           </p>
           <p className="hint">
-            SHA-256: {job.result.sha256.slice(0, 16)}… · MIME:{" "}
+            SHA-256: {job.result.sha256?.slice(0, 16) || "—"} · MIME:{" "}
             {job.result.mimeType}
           </p>
         </>
@@ -78,36 +93,44 @@ function JobDetail({
         Mã yêu cầu: {job.jobId} · Mã tài nguyên: {job.assetId || "chưa có"} ·
         Cập nhật lần cuối: {dateTime(job.updatedAt)}
       </p>
-      {job.status === "SUCCEEDED" && (
+      {job.result && (
         <>
           <div className="row wrap">
-            {demo.approved && (
-              <span className="badge good">Đã duyệt (GIẢ LẬP)</span>
+            {job.approval ? (
+              <span className="badge good">Đã duyệt · {dateTime(job.approval.reviewedAt)}</span>
+            ) : (
+              <span className="badge">Chờ duyệt video</span>
             )}
-            {demo.scheduled && (
-              <span className="badge">Đã đặt lịch (GIẢ LẬP)</span>
+            {canApprove && !job.approval && job.result.sha256 && (
+              <button className="btn" type="button" onClick={onApprove} disabled={busy}>
+                Duyệt bản video này
+              </button>
             )}
           </div>
-          <div className="actions">
-            <button
-              className="btn"
-              type="button"
-              onClick={() => onToggleDemo("approved")}
-            >
-              Duyệt
-            </button>
-            <button
-              className="btn secondary"
-              type="button"
-              onClick={() => onToggleDemo("scheduled")}
-            >
-              Đặt lịch đăng
-            </button>
-          </div>
-          <p className="hint">
-            Hai nút trên chỉ mô phỏng trạng thái trong trình duyệt (GIẢ LẬP),
-            không gửi dữ liệu lên máy chủ.
-          </p>
+          {schedule ? (
+            <div className="actions">
+              <span className="badge">
+                {schedule.status} · {dateTime(schedule.scheduledAt)}
+              </span>
+              {schedule.status === "PENDING" && !schedule.approvalCurrent && (
+                <span className="hint">Lịch chưa gắn với bản video đã duyệt. Hãy hủy và đặt lại lịch sau khi duyệt.</span>
+              )}
+              {schedule.status === "PENDING" && canSchedule && (
+                <button className="btn secondary" type="button" disabled={busy} onClick={() => onCancelSchedule(schedule.id)}>
+                  Hủy lịch
+                </button>
+              )}
+            </div>
+          ) : canSchedule && job.approval ? (
+            <form onSubmit={(e) => {
+              e.preventDefault();
+              onSchedule(String(new FormData(e.currentTarget).get("scheduledAt")));
+            }}>
+              <label htmlFor={`video-schedule-${job.jobId}`}>Giờ đăng theo múi giờ trên thiết bị</label>
+              <input id={`video-schedule-${job.jobId}`} name="scheduledAt" type="datetime-local" required disabled={busy} />
+              <button className="btn secondary mt" disabled={busy}>Đặt lịch video</button>
+            </form>
+          ) : null}
         </>
       )}
     </div>
@@ -117,13 +140,14 @@ function JobDetail({
 export default function VideoStudioPage() {
   const user = useAuth();
   const writable = user?.role === "ADMIN" || user?.role === "EDITOR";
+  const canApprove = user?.role === "ADMIN" || user?.role === "REVIEWER";
   const [jobs, setJobs] = useState<VideoJob[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [expanded, setExpanded] = useState("");
-  const [demo, setDemo] = useState<Record<string, DemoFlags>>({});
+  const { data: schedules, error: scheduleError, refresh: refreshSchedules } = useResource<Schedule[]>("/video/schedules");
 
   const [revision, setRevision] = useState(0);
   useEffect(() => {
@@ -168,11 +192,21 @@ export default function VideoStudioPage() {
     return () => clearInterval(timer);
   }, [pendingKey]);
 
-  function toggleDemo(jobId: string, kind: keyof DemoFlags) {
-    setDemo((prev) => {
-      const current = prev[jobId] || noDemo;
-      return { ...prev, [jobId]: { ...current, [kind]: !current[kind] } };
-    });
+  async function applyVideoAction(url: string, body: object, message: string) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await send(url, "POST", body);
+      setNotice(message);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setRevision((value) => value + 1);
+      refreshSchedules();
+      setBusy(false);
+    }
   }
 
   async function create(e: React.FormEvent<HTMLFormElement>) {
@@ -209,10 +243,9 @@ export default function VideoStudioPage() {
         description="Tạo video PR bằng AI, theo dõi tiến độ sinh video và xem trước kết quả trước khi đưa vào kịch bản đăng bài."
       />
       <p className="notice info">
-        Chức năng duyệt/đặt lịch là GIẢ LẬP cho demo — pipeline đăng thật
-        (HUY-WF03) chưa kết nối.
+        Lịch đã lưu sẽ dùng khi kết nối workflow đăng video lên Facebook (HUY-WF03).
       </p>
-      <Notice error={error || loadError} />
+      <Notice error={error || loadError || scheduleError} />
       {notice && (
         <p role="status" className="notice success">
           {notice}
@@ -224,8 +257,7 @@ export default function VideoStudioPage() {
           <h2>Tạo video mới</h2>
           {!writable && (
             <p className="notice">
-              Tài khoản người duyệt chỉ xem được kết quả. Tạo video cần tài
-              khoản biên tập viên hoặc quản trị viên.
+              Tạo video cần tài khoản biên tập viên hoặc quản trị viên.
             </p>
           )}
           <form onSubmit={create}>
@@ -308,7 +340,7 @@ export default function VideoStudioPage() {
           ) : (
             <>
               {jobs.map((job) => {
-                const flags = demo[job.jobId] || noDemo;
+                const schedule = schedules?.find((item) => item.videoJobId === job.jobId && item.status !== "CANCELLED");
                 return (
                   <article className="card" key={job.jobId}>
                     <div className="row between wrap">
@@ -340,8 +372,21 @@ export default function VideoStudioPage() {
                     {expanded === job.jobId && (
                       <JobDetail
                         job={job}
-                        demo={flags}
-                        onToggleDemo={(kind) => toggleDemo(job.jobId, kind)}
+                        schedule={schedule}
+                        canApprove={canApprove}
+                        canSchedule={writable}
+                        busy={busy}
+                        onApprove={() => void applyVideoAction(
+                          `/video/jobs/${job.jobId}/approve`,
+                          { expectedSha256: job.result?.sha256 },
+                          "Đã duyệt bản video này.",
+                        )}
+                        onSchedule={(date) => void applyVideoAction(
+                          "/video/schedules",
+                          { videoJobId: job.jobId, scheduledAt: new Date(date).toISOString(), expectedSha256: job.approval?.sha256 },
+                          "Đã lưu lịch đăng video.",
+                        )}
+                        onCancelSchedule={(id) => void applyVideoAction(`/video/schedules/${id}/cancel`, {}, "Đã hủy lịch đăng video.")}
                       />
                     )}
                   </article>
