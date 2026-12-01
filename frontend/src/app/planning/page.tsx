@@ -29,6 +29,7 @@ export default function PlanningPage() {
   const posts = useResource<Post[]>("/posts?status=APPROVED", 5000);
   const schedules = useResource<Schedule[]>("/schedules", 5000);
   const facebook = useResource<{ connected: boolean; pageId?: string; pageName?: string; error?: string }>("/facebook/connection");
+  const { data: pageHealth } = useResource<{ status: string; message: string; checkedAt: string }>("/facebook/connection/status", 60000);
   const [target, setTarget] = useState("SIMULATOR");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -58,6 +59,9 @@ export default function PlanningPage() {
       }}>
         <div className="field"><label htmlFor="schedule-target">Nơi xuất bản</label><select id="schedule-target" value={target} onChange={e => setTarget(e.target.value)}><option value="SIMULATOR">Feed mô phỏng</option><option value="FACEBOOK" disabled={!facebook.data?.connected}>Facebook Page{facebook.data?.pageName ? ` — ${facebook.data.pageName}` : ""}</option></select></div>
         <p className="muted">{facebook.loading ? "Đang kiểm tra kết nối Facebook…" : facebook.data?.connected ? `Đã kết nối ${facebook.data.pageName} · Page ${facebook.data.pageId}` : facebook.data?.error || facebook.error || "Facebook chưa kết nối."}</p>
+        {pageHealth && <p className={pageHealth.status === "OK" ? "muted" : "notice error"}>
+          Kiểm tra định kỳ lúc {dateTime(pageHealth.checkedAt)}. {pageHealth.message}
+        </p>}
         <button type="button" className="btn secondary small" onClick={facebook.refresh}>Kiểm tra lại kết nối</button>
         <div className="field"><label htmlFor="schedule-post">Bài đã duyệt</label><select id="schedule-post" name="postId" required><option value="">Chọn bài</option>{posts.data?.filter(p => target !== "FACEBOOK" || p.platform === "Facebook").map(p => <option key={p.id} value={p.id}>{p.headline || p.topic}</option>)}</select></div>
         <div className="field"><label htmlFor="schedule-time">Ngày giờ đăng</label><input id="schedule-time" name="scheduledAt" type="datetime-local" required /></div>

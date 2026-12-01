@@ -41,6 +41,8 @@ ids={'content':current['id'],'image':'commPRImage01','planning':'commPRPlanning0
 files={'content':'hoang-01-content.json','image':'hoang-02-image.json','planning':'huy-01-planning.json','publishing':'huy-02-publishing.json','repurpose':'bao-01-repurpose.json','report':'bao-02-report.json','community':'phuc-01-community.json','crisis':'phuc-02-crisis.json','ingest':'hoang-03-document-ingest.json','knowledgeCheck':'hoang-04-knowledge-check.json','answerDraft':'hoang-05-answer-draft.json'}
 ids['videoScript'] = 'commPRVideoScript01'
 files['videoScript'] = 'hoang-06-video-script.json'
+ids['pageHealth'] = 'commPRPageHealth05'
+files['pageHealth'] = 'huy-05-page-health.json'
 for number, stage in [('03', 'messenger'), ('04', 'rules'), ('05', 'review'), ('06', 'send'), ('07', 'sla')]:
     kind = f'advice-{stage}'
     ids[kind] = f'commPRAdvice{number}'
