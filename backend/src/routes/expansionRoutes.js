@@ -124,8 +124,7 @@ expansionInternal.post("/publish", async (req, res) => {
   const id = text(req.body.id, "Lịch", 100);
   const expected = dateInput(req.body.expectedUpdatedAt, "Phiên bản lịch").toISOString();
   const result = await publishDueSchedule(prisma, id, expected);
-  // Preserve the installed n8n summary contract; DB/UI retain UNCERTAIN and
-  // require reconciliation. FAILED here is a tick outcome, not a retry request.
+  // New workflows use publicationStatus. Keep status compatible with installed workflows.
   res.json({ ...result, publicationStatus: result.status, status: result.status === "UNCERTAIN" ? "FAILED" : result.status });
 });
 expansionInternal.post("/publisher-log", async (req, res) => {
@@ -133,7 +132,12 @@ expansionInternal.post("/publisher-log", async (req, res) => {
   for (const k of ["published", "failed", "ignored"]) {
     const n = req.body[k]; if (!Number.isInteger(n) || n < 0 || n > 50) throw new HttpError(400, "Thống kê không hợp lệ."); counts[k] = n;
   }
-  if (counts.published + counts.failed + counts.ignored) await audit(prisma, "SYSTEM", "PUBLISHER_TICK", "scheduler", JSON.stringify(counts));
+  if (Object.hasOwn(req.body, "uncertain")) {
+    const uncertain = req.body.uncertain;
+    if (!Number.isInteger(uncertain) || uncertain < 0 || uncertain > 50) throw new HttpError(400, "Thống kê không hợp lệ.");
+    counts.uncertain = uncertain;
+  }
+  if (Object.values(counts).some(count => count > 0)) await audit(prisma, "SYSTEM", "PUBLISHER_TICK", "scheduler", JSON.stringify(counts));
   res.json({ success: true });
 });
 expansionInternal.post("/callback/:kind", async (req, res) => {

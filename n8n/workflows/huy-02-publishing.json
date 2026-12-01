@@ -181,7 +181,7 @@
         440
       ],
       "parameters": {
-        "jsCode": "return $input.all().map(i=>{if(!['PUBLISHED','FAILED','IGNORED','NOT_DUE'].includes(i.json.status))throw new Error('Unexpected publishing result');return i;});"
+        "jsCode": "\n    return $input.all().map(item => {\n      const status = item.json.publicationStatus ?? item.json.status;\n      if (![\"PUBLISHED\", \"FAILED\", \"UNCERTAIN\", \"IGNORED\", \"NOT_DUE\"].includes(status)) {\n        throw new Error(\"Unexpected publishing result\");\n      }\n      return { ...item, json: { ...item.json, status } };\n    });\n  "
       }
     },
     {
@@ -194,7 +194,7 @@
         440
       ],
       "parameters": {
-        "jsCode": "const rows=$input.all().map(i=>i.json);return {json:{published:rows.filter(x=>x.status==='PUBLISHED').length,failed:rows.filter(x=>x.status==='FAILED').length,ignored:rows.filter(x=>['IGNORED','NOT_DUE'].includes(x.status)).length}};"
+        "jsCode": "\n    const counts = { published: 0, failed: 0, uncertain: 0, ignored: 0 };\n    const counters = { PUBLISHED: \"published\", FAILED: \"failed\", UNCERTAIN: \"uncertain\", IGNORED: \"ignored\", NOT_DUE: \"ignored\" };\n    for (const { json } of $input.all()) counts[counters[json.status]]++;\n    return { json: counts };\n  "
       }
     },
     {
@@ -207,7 +207,7 @@
         440
       ],
       "parameters": {
-        "jsCode": "return {json:{published:0,failed:0,ignored:0}};"
+        "jsCode": "return { json: { published: 0, failed: 0, uncertain: 0, ignored: 0 } };"
       }
     },
     {
