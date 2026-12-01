@@ -1,0 +1,172 @@
+{
+  "name": "Huy · 05 · Kiểm tra kết nối Facebook Page",
+  "nodes": [
+    {
+      "name": "01 Check every morning",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 7,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "page-health-1",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "02 Run authenticated check",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "comm-pr-page-health",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "check-page-connection",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "page-health-2",
+      "position": [
+        0,
+        160
+      ]
+    },
+    {
+      "name": "03 Read Page capabilities",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/page-health/probe",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "page-health-3",
+      "position": [
+        260,
+        80
+      ]
+    },
+    {
+      "name": "04 Classify Page connection",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nfunction classifyPageHealth({ identity, readPosts, messengerGrant }) {\n  if (identity !== \"OK\") return identity;\n  for (const status of [\"AUTH_REQUIRED\", \"PERMISSION_REQUIRED\", \"UNAVAILABLE\"]) {\n    if (readPosts === status || messengerGrant === status) return status;\n  }\n  return \"OK\";\n}\nconst snapshot = $input.first().json;\nreturn { json: { ...snapshot, status: classifyPageHealth(snapshot.checks) } };"
+      },
+      "id": "page-health-4",
+      "position": [
+        520,
+        80
+      ]
+    },
+    {
+      "name": "05 Record status and deduplicate alerts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/page-health/result",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}"
+      },
+      "id": "page-health-5",
+      "position": [
+        780,
+        80
+      ]
+    }
+  ],
+  "connections": {
+    "01 Check every morning": {
+      "main": [
+        [
+          {
+            "node": "03 Read Page capabilities",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 Run authenticated check": {
+      "main": [
+        [
+          {
+            "node": "03 Read Page capabilities",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 Read Page capabilities": {
+      "main": [
+        [
+          {
+            "node": "04 Classify Page connection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 Classify Page connection": {
+      "main": [
+        [
+          {
+            "node": "05 Record status and deduplicate alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 90,
+    "timezone": "Asia/Ho_Chi_Minh",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false
+  }
+}
