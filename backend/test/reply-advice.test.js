@@ -17,6 +17,7 @@ const pageId = "900064120", senderId = "900064121";
 const channel = "MESSENGER";
 const configKey = { pageId_channel: { pageId, channel } };
 const now = new Date();
+const messengerWindowMs = 24 * 60 * 60 * 1000;
 const message = (text = "Giờ mở cửa của quán?") => ({
   id: randomUUID(), from: { id: senderId }, to: { data: [{ id: pageId }] },
   created_time: now.toISOString(), message: text,
@@ -48,7 +49,9 @@ test("G2 full advice pipeline, safety rechecks and exactly-once sends with mocke
     } });
     await db.knowledgeDocument.update({ where: { id: doc.id }, data: { activeVersionId: version.id } });
 
-    const draft = async (inboundMessage, { classification = lowRisk, aiPassed = true } = {}) => {
+    const draft = async (inboundMessage, {
+      classification = lowRisk, answerStatus = "SUFFICIENT", gateAt = () => now,
+    } = {}) => {
       await Promise.all([1, 2].map(() => ingestInboxMessage(db, inboundMessage, pageId, now)));
       const rows = await db.adviceInbound.findMany({ where: { pageId, remoteId: inboundMessage.id } });
       assert.equal(rows.length, 1);
@@ -57,20 +60,20 @@ test("G2 full advice pipeline, safety rechecks and exactly-once sends with mocke
       await routeAdvice(db, id, async (_db, jobId) => {
         jobs.push(jobId);
         const { envelope } = await claimContractJob(db, jobId, "qa");
-        const result = {
+        if (answerStatus === "TIMEOUT") return;
+        if (answerStatus === "FAILED") return finalizeContractJob(db, {
+          ...envelope, status: "FAILED",
+          error: { code: "QA_AI_FAIL", message: "QA synthetic failure" }, sources: [],
+        });
+        const sources = answerStatus === "SUFFICIENT" ? [{ id: version.id, version: 1, pageId }] : [];
+        const result = answerStatus === "SUFFICIENT" ? {
           status: "SUFFICIENT", reply: "Quán mở cửa lúc 7 giờ.",
           review: { grounded: true, reason: "QA approved version" },
           sourceVersions: [{ id: version.id, version: 1 }],
-        };
-        return finalizeContractJob(db, {
-          ...envelope,
-          status: aiPassed ? "SUCCEEDED" : "FAILED",
-          ...(aiPassed ? { result, sources: [{ id: version.id, version: 1, pageId }] } : {
-            error: { code: "QA_AI_FAIL", message: "QA synthetic failure" }, sources: [],
-          }),
-        });
+        } : { status: answerStatus, reason: "QA synthetic source gap" };
+        return finalizeContractJob(db, { ...envelope, status: "SUCCEEDED", result, sources });
       });
-      const decision = await gateAdvice(db, id, now);
+      const decision = await gateAdvice(db, id, gateAt());
       ids.push(decision.id);
       assert.equal(await gateAdvice(db, id, now), null);
       return decision;
@@ -110,9 +113,20 @@ test("G2 full advice pipeline, safety rechecks and exactly-once sends with mocke
     assert.equal((await execute(ready, automatically)).status, "IGNORED");
     assert.equal(sent, 2);
 
-    const failed = await draft(message(), { aiPassed: false });
-    assert.equal(failed.decision, "NEEDS_HUMAN");
-    assert.equal(failed.sendStatus, null);
+    for (const [answerStatus, reason] of [
+      ["FAILED", "AI_NOT_PASSED"], ["TIMEOUT", "AI_NOT_PASSED"],
+      ["INSUFFICIENT", "MISSING_APPROVED_SOURCES"], ["CONFLICT", "KNOWLEDGE_CONFLICT"],
+    ]) {
+      const inbound = message();
+      const blocked = await draft(inbound, answerStatus === "TIMEOUT"
+        ? { answerStatus, gateAt: () => new Date(Date.now() + 180000) }
+        : { answerStatus });
+      assert.equal(blocked.decision, "NEEDS_HUMAN", answerStatus);
+      assert.equal(blocked.reason, reason);
+      assert.equal(blocked.sendStatus, null);
+      assert.equal(blocked.replyText, null);
+      assert.equal((await execute(blocked, inbound)).status, "IGNORED");
+    }
     const sensitive = await draft(message("Ca ngộ độc cần gấp."), { classification: human });
     assert.equal(sensitive.decision, "NEEDS_HUMAN");
     assert.equal(sensitive.sendStatus, null);
@@ -120,6 +134,23 @@ test("G2 full advice pipeline, safety rechecks and exactly-once sends with mocke
     assert.equal((await escalateAdvice(db, sensitive.id)).escalated, false);
     const attempts = await Promise.all([escalateAdvice(db, sensitive.id, future), escalateAdvice(db, sensitive.id, future)]);
     assert.equal(attempts.filter(result => result.escalated).length, 1);
+
+    const windowEnd = new Date(+now + messengerWindowMs);
+    const tooLateForGate = await draft(message(), { gateAt: () => windowEnd });
+    assert.equal(tooLateForGate.decision, "SKIPPED");
+    assert.equal(tooLateForGate.reason, "MESSENGER_WINDOW_CLOSED");
+    const tooLateForSend = await draft(message());
+    assert.equal(tooLateForSend.sendStatus, "PENDING");
+    assert.equal((await sendAdvice(db, tooLateForSend.id, {
+      now: () => windowEnd, clientFactory: () => assert.fail("Should not look up Meta at 24 hours"),
+    })).status, "IGNORED");
+    assert.equal((await db.replyDecision.findUniqueOrThrow({ where: { id: tooLateForSend.id } })).sendStatus, "SKIPPED");
+
+    const changedTimestamp = message();
+    const needsVerification = await draft(changedTimestamp);
+    const expiredRemote = { ...changedTimestamp, created_time: new Date(+now - messengerWindowMs).toISOString() };
+    assert.equal((await execute(needsVerification, expiredRemote)).status, "FAILED");
+    assert.equal((await db.replyDecision.findUniqueOrThrow({ where: { id: needsVerification.id } })).externalReplyId, null);
 
     const approved = await draft(message());
     await db.knowledgeDocument.update({ where: { id: doc.id }, data: { archivedAt: now, activeVersionId: null } });
@@ -163,14 +194,12 @@ test("G2 verifies top-level comments, routes linked knowledge by Page and rechec
       id: commentId, from: { id: "7", name: "QA" },
       parent: { id: postId }, message: "cà phê mở cửa", created_time: time.toISOString(),
     };
-    const mockMeta = {
-      pageId: page,
-      comments: async () => ({ complete: true, comments: [
-        remote,
-        { ...remote, id: postId + "322", from: { id: page } },
-        { ...remote, id: postId + "323", parent: { id: "another" } },
-      ] }),
-    };
+    const feedback = [
+      remote,
+      { ...remote, id: postId + "322", from: { id: page } },
+      { ...remote, id: postId + "323", parent: { id: "another" } },
+    ];
+    const mockMeta = { pageId: page, comments: async () => ({ complete: true, comments: feedback }) };
     const deps = { client: mockMeta, dispatchJob: () => {}, crisis: async () => {} };
     assert.equal((await syncFacebookComments(db, schedule.id, deps)).imported, 1);
     assert.equal((await syncFacebookComments(db, schedule.id, deps)).imported, 0);
@@ -201,7 +230,7 @@ test("G2 verifies top-level comments, routes linked knowledge by Page and rechec
     const context = await answerContext(db, { pageId: page, question: remote.message, documentId: doc.id });
     assert.equal(context.status, "SUFFICIENT");
     assert.equal(context.sources[0].documentId, doc.id);
-    await routeAdvice(db, candidate.id, async (_db, jobId) => {
+    const answerLinkedSource = async (_db, jobId) => {
       jobs.push(jobId);
       const { envelope } = await claimContractJob(db, jobId, "qa-comment");
       assert.equal(envelope.context.documentId, doc.id);
@@ -211,13 +240,61 @@ test("G2 verifies top-level comments, routes linked knowledge by Page and rechec
         result: { status: "SUFFICIENT", reply: "Quán mở cửa 7 giờ.", sourceVersions: [sourceVersion],
           review: { grounded: true, reason: "QA" } },
       });
-    });
+    };
+    await routeAdvice(db, candidate.id, answerLinkedSource);
     const decision = await gateAdvice(db, candidate.id);
     assert.equal(decision.ruleId, rule.id);
     assert.equal(decision.sendStatus, "PENDING");
     await db.automationChannel.update({ where: config, data: { mode: "OFF", version: { increment: 1 } } });
     assert.equal((await sendAdvice(db, decision.id, { clientFactory: () => assert.fail("Mode changed before claim") })).status, "IGNORED");
     assert.equal((await db.replyDecision.findUnique({ where: { id: decision.id } })).sendStatus, "SKIPPED");
+
+    const ingestComment = async suffix => {
+      const remoteId = postId + suffix;
+      feedback.push({ ...remote, id: remoteId, created_time: new Date().toISOString() });
+      assert.equal((await syncFacebookComments(db, schedule.id, deps)).imported, 1);
+      return db.adviceInbound.findUnique({ where: { pageId_channel_remoteId: { pageId: page, channel: "COMMENT", remoteId } } });
+    };
+    assert.equal(await ingestComment("324"), null, "OFF imports the source but queues no advice");
+    await db.automationChannel.update({ where: config, data: {
+      mode: "SEMI_AUTO", version: { increment: 1 }, updatedAt: new Date(time - 1000),
+    } });
+    const triageAsSafe = async inbound => {
+      assert.ok(inbound);
+      await db.comment.update({ where: { id: inbound.commentId }, data: {
+        analysisStatus: "DONE", risk: "LOW", autoReplyEligible: true,
+      } });
+      await stageCommentAdvice(db, inbound.id);
+    };
+    const semiAuto = await ingestComment("325");
+    await triageAsSafe(semiAuto);
+    await routeAdvice(db, semiAuto.id, answerLinkedSource);
+    const pending = await gateAdvice(db, semiAuto.id);
+    assert.equal(pending.decision, "PENDING_APPROVAL");
+    assert.equal(pending.reason, "MODE_REQUIRES_REVIEW");
+    assert.equal(pending.sendStatus, null);
+
+    await db.keywordRule.create({ data: {
+      pageId: page, channel: "COMMENT", keyword: "ca phe", keywordRaw: "cà phê", replyText: "Giờ khác",
+    } });
+    const conflicting = await ingestComment("326");
+    await triageAsSafe(conflicting);
+    let conflictDispatches = 0;
+    await routeAdvice(db, conflicting.id, async (_db, jobId) => { conflictDispatches++; jobs.push(jobId); });
+    assert.equal(conflictDispatches, 0);
+    const conflict = await gateAdvice(db, conflicting.id);
+    assert.equal(conflict.decision, "NEEDS_HUMAN");
+    assert.equal(conflict.reason, "KEYWORD_CONFLICT");
+    assert.equal(conflict.sendStatus, null);
+
+    const noTriageCallback = await ingestComment("327");
+    assert.ok(noTriageCallback);
+    await stageCommentAdvice(db, noTriageCallback.id, new Date(+noTriageCallback.createdAt + 180000));
+    await routeAdvice(db, noTriageCallback.id, async (_db, jobId) => { jobs.push(jobId); });
+    const needsHuman = await gateAdvice(db, noTriageCallback.id);
+    assert.equal(needsHuman.decision, "NEEDS_HUMAN");
+    assert.equal(needsHuman.reason, "HUMAN_REVIEW_REQUIRED");
+    assert.equal(needsHuman.sendStatus, null);
   } finally {
     if (previous === undefined) delete process.env.REPLY_ADVICE_ENABLED;
     else process.env.REPLY_ADVICE_ENABLED = previous;

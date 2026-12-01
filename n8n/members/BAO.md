@@ -12,3 +12,10 @@ Nhánh `feat/bao-repurpose-reporting-v2`, dựa trên `feat/huy-planning-publish
 Kiểm tra tại commit: 24/24 backend/API/DB tests, frontend lint/build đạt. Tests kiểm tra vai trò, callback lặp, nguồn thay đổi, số liệu bất biến, giới hạn X và CSV.
 
 Mã triển khai với hỗ trợ Codex theo yêu cầu nhóm; phân công thể hiện phần bàn giao.
+
+## BAO-WF04 · Hiệu quả phản hồi
+
+- `bao-04-reply-effectiveness.json` nhận `reply-effectiveness-report` qua token nội bộ. Backend chụp số liệu nhóm từ PostgreSQL. n8n kiểm tra snapshot, tính tỷ lệ và thời gian bình quân, rồi gửi kết quả về lưu vào `WorkflowArtifact`. Workflow chỉ nhận số đếm và tổng thời gian, không nhận nội dung khách hàng.
+- ADMIN/EDITOR tạo báo cáo qua `POST /api/reply-effectiveness-reports`. Body mẫu `{"from":"2026-11-01T00:00:00+07:00","to":"2026-11-02T00:00:00+07:00","channel":"ALL"}`. Kênh nhận `ALL`, `COMMENT` hoặc `MESSENGER`. Tài khoản đã đăng nhập đọc danh sách và kết quả qua `GET /api/reply-effectiveness-reports` và `GET /api/reply-effectiveness-reports/:id`.
+- Kỳ gồm thời điểm nhận từ mốc bắt đầu đến trước mốc kết thúc. Báo cáo dùng trạng thái tại lúc chụp của tác vụ tư vấn G2 của Page cấu hình. Lời chào mẫu và phản hồi ngoài luồng G2 nằm ngoài phạm vi. Tỷ lệ gửi, lỗi và chuyển người có mẫu số là tác vụ trong mẫu. Tỷ trọng tự động/qua duyệt có mẫu số là phản hồi được xác nhận gửi. Thời gian trung bình tính từ lúc nhận đến lúc bắt đầu lần gửi đã được xác nhận thành công, và trả `null` khi thiếu mẫu.
+- Nếu job ở `FAILED`, ADMIN/EDITOR dùng `POST /api/reply-effectiveness-reports/:id/retry` để xử lý lại cùng snapshot. Tạo báo cáo mới để chụp trạng thái mới cho cùng kỳ.

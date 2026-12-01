@@ -4,6 +4,7 @@ import { api, send, errorMessage } from "@/lib/api";
 import type { VideoJob } from "@/lib/types";
 import { PageTitle, Notice, Empty, dateTime } from "@/components/ui";
 import { useAuth } from "@/components/shell";
+import VideoScriptPanel from "./script-panel";
 
 const statusLabel: Record<string, string> = {
   PENDING: "Đang sinh",
@@ -217,6 +218,7 @@ export default function VideoStudioPage() {
           {notice}
         </p>
       )}
+      <VideoScriptPanel />
       <div className="grid two">
         <section className="card">
           <h2>Tạo video mới</h2>

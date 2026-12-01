@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { HttpError } from "../lib/errors.js";
 import { validateWorkflowEnvelope, validateWorkflowCallback } from "../lib/workflowContract.js";
+import {
+  VIDEO_SCRIPT_KIND, checkVideoScriptContext, checkVideoScriptResult, persistVideoScript,
+} from "./videoScripts.js";
 
 const conflict = () => new HttpError(409, "STALE_ATTEMPT: tác vụ, phiên bản hoặc lease đã thay đổi.");
 const ownerValid = owner => typeof owner === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(owner);
@@ -28,6 +31,10 @@ const array = (value, label, max) => {
 // keys and result shape so a workflow cannot smuggle extra data through the
 // contract. Results carry data only — no secrets, internal paths or tokens.
 const businessKinds = {
+  [VIDEO_SCRIPT_KIND]: {
+    checkContext: checkVideoScriptContext,
+    checkResult: checkVideoScriptResult,
+  },
   // WF03 document ingestion: reports the DRAFT version saved from a parse.
   "knowledge.ingest": {
     checkContext(ctx) {
@@ -177,6 +184,8 @@ export async function renewContractLease(db, jobId, attemptId, owner, providerJo
 }
 export async function finalizeContractJob(db, payload) {
   validateWorkflowCallback(payload);
+  if (payload.kind === VIDEO_SCRIPT_KIND && payload.status === "PARTIAL")
+    throw new HttpError(400, "Kịch bản phải có kết quả kiểm tra đầy đủ.");
   // Diagnostic output is deliberately bounded and contains no user text.
   const isDiagnostic = payload.kind === DIAGNOSTIC_KIND;
   if (isDiagnostic && (payload.sources.length || Object.keys(payload.context).length ||
@@ -196,7 +205,16 @@ export async function finalizeContractJob(db, payload) {
       if (!kind) throw new HttpError(400, "Loại workflow hợp đồng chưa được hỗ trợ.");
       if (["SUCCEEDED", "PARTIAL"].includes(payload.status))
         kind.checkResult(payload.result, snapshot.context);
-      await recheckSources(tx, payload.sources);
+      if (payload.kind === VIDEO_SCRIPT_KIND && payload.status === "SUCCEEDED") {
+        try {
+          await persistVideoScript(tx, job, payload);
+        } catch (e) {
+          if (!(e instanceof HttpError) || e.status !== 409) throw e;
+          payload = { ...payload, status: "FAILED", sources: [], error: { code: "VIDEO_SCRIPT_SOURCE_CHANGED" } };
+        }
+      } else {
+        await recheckSources(tx, payload.sources);
+      }
     }
     const receipt={jobId:job.id,attemptId:attempt.id,status:payload.status,
       ...(payload.status==="SUCCEEDED"||payload.status==="PARTIAL" ? {result:payload.result} : {}),
