@@ -7,6 +7,7 @@ import path from "node:path";
 import { HttpError } from "../lib/errors.js";
 import { mediaDir } from "./images.js";
 import { getVideoProvider } from "./video/provider.js";
+import { videoApproval } from "./videoApprovals.js";
 
 const run = promisify(execFile);
 export const videoDir = path.join(mediaDir, "videos");
@@ -65,6 +66,7 @@ export async function getVideoState(db, jobId) {
     provider: asset.provider,
     prompt: asset.prompt,
     params: asset.params,
+    approval: videoApproval(asset),
     result:
       asset.status === "SUCCEEDED"
         ? {
@@ -205,21 +207,26 @@ export async function syncVideoJob(db, jobId, { provider = getVideoProvider() } 
   await mkdir(videoDir, { recursive: true });
   const filename = `${randomUUID()}.mp4`;
   await writeFile(path.join(videoDir, filename), fetched.bytes);
-  return finalize(db, asset, "SUCCEEDED", {
-    filePath: `/media/videos/${filename}`,
+  const filePath = `/media/videos/${filename}`;
+  const result = await finalize(db, asset, "SUCCEEDED", {
+    filePath,
     sha256: createHash("sha256").update(fetched.bytes).digest("hex"),
     mimeType: "video/mp4",
     ...probe,
   });
+  if (result.result?.url !== filePath)
+    await rm(path.join(videoDir, filename), { force: true });
+  return result;
 }
 
 async function finalize(db, asset, status, fields = {}) {
   const { jobError, error, ...assetFields } = fields;
   await db.$transaction(async (tx) => {
-    await tx.videoAsset.update({
-      where: { id: asset.id },
+    const updated = await tx.videoAsset.updateMany({
+      where: { id: asset.id, status: "PENDING" },
       data: { status, error: error || null, ...assetFields },
     });
+    if (!updated.count) return;
     await tx.workflowJob.update({
       where: { id: asset.jobId },
       data: { status, error: jobError || null },
