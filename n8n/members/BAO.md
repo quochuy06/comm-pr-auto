@@ -26,3 +26,12 @@ Mã triển khai với hỗ trợ Codex theo yêu cầu nhóm; phân công thể
 - Backend chụp số lượng công việc đang mở. n8n ưu tiên thông cáo chờ duyệt và cảnh báo khủng hoảng, sau đó đến phản hồi đã chuyển cấp, phản hồi đang chờ, bài viết và tri thức chờ duyệt. Tác vụ đã chuyển cấp dựa trên `escalatedAt` do PHUC-WF07 ghi nhận.
 - Mỗi Page có một bản tin cho mỗi ngày Việt Nam. Chạy lại cập nhật cùng bản ghi. Callback trùng hoặc cũ giữ nguyên kết quả đã lưu. Dashboard hiển thị lần cập nhật gần nhất và liên kết tới hàng đợi tương ứng.
 - Bản tin chỉ chứa số lượng theo nhóm. Nội dung phản hồi và bằng chứng khủng hoảng nằm ở hàng đợi gốc. Bản tin được hiển thị trong ứng dụng và không gửi ra email hoặc chat.
+
+
+## BAO-WF03 · Đồng bộ số liệu Facebook
+
+Workflow chạy mỗi 15 phút hoặc qua webhook nội bộ `sync-facebook-metrics`.
+Chọn bài hệ thống đã xuất bản, đọc adapter Facebook và phân loại kết quả
+thành công, thiếu Insights, lỗi quyền, quota hoặc dịch vụ. Chỉ số thiếu giữ
+null. Transaction kiểm tra freshness và khóa theo publication khi lưu để
+chặn snapshot trùng từ các lượt chạy đồng thời.

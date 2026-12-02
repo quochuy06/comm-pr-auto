@@ -53,6 +53,8 @@ ids['replyEffectiveness'] = 'commPRReplyMetrics04'
 files['replyEffectiveness'] = 'bao-04-reply-effectiveness.json'
 ids['workDigest'] = 'commPRWorkDigest07'
 files['workDigest'] = 'bao-07-work-digest.json'
+ids.update({'metricSync': 'commPRMetrics03'})
+files.update({'metricSync': 'bao-03-facebook-metrics.json'})
 bundle=[]
 for kind,filename in files.items():
     w=json.loads((ROOT/'n8n/workflows'/filename).read_text());w['id']=ids[kind]
