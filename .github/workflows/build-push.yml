@@ -128,9 +128,9 @@ jobs:
             docker pull "$image"
             docker tag "$image" "comm-pr-$service:$GITHUB_SHA"
           done
-          python3 deploy/release_manifest.py --sha "$GITHUB_SHA" --output "$RUNNER_TEMP/commpr-release/manifest.json"
+          python3 deploy/release_manifest.py --sha "$GITHUB_SHA" --output "$RUNNER_TEMP/commpr-release/manifest.json" --workflows-output "$RUNNER_TEMP/commpr-release/workflows.json"
           docker save "comm-pr-backend:$GITHUB_SHA" "comm-pr-frontend:$GITHUB_SHA" -o "$RUNNER_TEMP/commpr-release/images.tar"
-          tar -C "$RUNNER_TEMP/commpr-release" -czf "$RUNNER_TEMP/commpr-release.tar.gz" images.tar manifest.json
+          tar -C "$RUNNER_TEMP/commpr-release" -czf "$RUNNER_TEMP/commpr-release.tar.gz" images.tar manifest.json workflows.json
           ssh_dir="$RUNNER_TEMP/commpr-ssh"
           mkdir -m 700 "$ssh_dir"
           trap 'rm -rf "$ssh_dir"' EXIT
@@ -140,15 +140,26 @@ jobs:
           options=(-i "$ssh_dir/key" -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o ServerAliveInterval=15 -o ServerAliveCountMax=20)
           ssh "${options[@]}" "commpr-deploy@$VPS_HOST" "upload $GITHUB_SHA" < "$RUNNER_TEMP/commpr-release.tar.gz"
           ssh "${options[@]}" "commpr-deploy@$VPS_HOST" "deploy $GITHUB_SHA"
-      - name: Health check
+      - name: Verify public domains
         run: |
           set -euo pipefail
-          for path in /health /login; do
-            code=000
-            for _ in 20; do
-              code=$(curl -s -o /dev/null -w '%{http_code}' "https://top2lowcode.io.vn$path" || true)
-              [ "$code" = 200 ] && break
-              sleep 5
-            done
-            [ "$code" = 200 ] || { echo "health check failed: $path -> $code"; exit 1; }
+          urls=(
+            https://top2lowcode.io.vn/health
+            https://top2lowcode.io.vn/login
+            https://www.top2lowcode.io.vn/health
+            https://www.top2lowcode.io.vn/login
+            https://n8n.top2lowcode.io.vn/healthz/readiness
+            https://docker.top2lowcode.io.vn/api/status
+          )
+          for url in "${urls[@]}"; do
+            result=$(curl --silent --show-error --fail --retry 5 --retry-all-errors \
+              --retry-max-time 60 --max-time 15 --location --max-redirs 3 --proto '=https' \
+              --proto-redir '=https' --output /dev/null --write-out '%{http_code} %{url_effective}' "$url")
+            read -r status effective <<< "$result"
+            expected="${url/https:\/\/www./https:\/\/}"
+            if [[ "$status" != 200 || ( "$effective" != "$url" && "$effective" != "$expected" ) ]]; then
+              echo "Health check failed for $url ($status at $effective)"
+              exit 1
+            fi
+            echo "Healthy: $url"
           done

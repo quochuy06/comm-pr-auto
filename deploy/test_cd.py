@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import io
 import json
@@ -74,6 +75,39 @@ class CodeDeployment(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 cd.unpack_release(archive, root, SHA, "schema")
             self.assertFalse((root / "images.tar").exists())
+
+    def test_workflow_bundle_requires_matching_checksum(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            payload = b'[{"id":"commPRContent01"}]'
+            manifest = {"commit": SHA, "prismaFingerprint": "schema", "images": IMAGES,
+                        "workflowsSha256": hashlib.sha256(payload).hexdigest()}
+            archive = root / "release.tar.gz"
+            for data in (payload, b"tampered"):
+                with tarfile.open(archive, "w:gz") as tar:
+                    for name, value in (("manifest.json", json.dumps(manifest).encode()), ("images.tar", b"image"), ("workflows.json", data)):
+                        entry = tarfile.TarInfo(name)
+                        entry.size = len(value)
+                        tar.addfile(entry, io.BytesIO(value))
+                if data == payload:
+                    self.assertEqual(cd.unpack_release(archive, root, SHA, "schema"), IMAGES)
+                    self.assertEqual((root / "workflows.json").read_bytes(), payload)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "checksum mismatch"):
+                        cd.unpack_release(archive, root, SHA, "schema")
+
+    def test_workflow_sync_preserves_content_id_and_skips_matching_release(self):
+        sync = load("sync_n8n")
+        node = {"type": "n8n-nodes-base.webhook", "parameters": {"path": "generate-post", "httpMethod": "POST"}}
+        node_with_url = {"type": "n8n-nodes-base.httpRequest", "parameters": {"url": "http://backend:5000/api"}}
+        workflow = {"id": "commPRContent01", "name": "Content", "nodes": [node, node_with_url], "settings": {}, "connections": {}}
+        prior = {"id": "existingId", "name": "Content", "nodes": json.dumps(workflow["nodes"]), "settings": "{}", "connections": "{}",
+                 "active": 1, "isArchived": 0, "versionId": "published", "activeVersionId": "published"}
+        node_with_url["parameters"]["url"] = "http://172.17.0.1:5000/api"
+        changed, ids, hooks = sync.desired_workflows([workflow], [prior], set(), "")
+        self.assertEqual(changed, [])
+        self.assertEqual(ids, {"existingId"})
+        self.assertEqual(hooks, {("existingId", "POST", "generate-post")})
 
     def test_healthy_release_enables_workers_only_after_first_health_check(self):
         with tempfile.TemporaryDirectory() as temp:
