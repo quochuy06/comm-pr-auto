@@ -7,12 +7,13 @@ for (const file of fs
   .filter((f) => f.endsWith(".json"))) {
   const w = JSON.parse(fs.readFileSync("../n8n/workflows/" + file));
   test(`${file}: connected nodes, credentials, code syntax and failure branch`, () => {
+    const g3Minimum = { "bao-03-facebook-metrics.json": 6, "bao-05-knowledge-gaps.json": 4, "huy-06-reconciliation.json": 8 }[file];
     const advice = /^phuc-0[3-7]-/.test(file);
     const replyEffectiveness = file === "bao-04-reply-effectiveness.json";
     const workDigest = file === "bao-07-work-digest.json";
     const pageHealth = file === "huy-05-page-health.json";
     const prDelivery = file === "huy-04-pr-delivery.json";
-    assert.ok(w.nodes.length >= (prDelivery ? 6 : workDigest || pageHealth ? 5 : replyEffectiveness ? 4 : advice ? 9 : 12));
+    assert.ok(w.nodes.length >= (g3Minimum ?? (prDelivery ? 6 : workDigest || pageHealth ? 5 : replyEffectiveness ? 4 : advice ? 9 : 12)));
     const names = new Set(w.nodes.map((n) => n.name));
     assert.equal(names.size, w.nodes.length);
     for (const [source, conn] of Object.entries(w.connections)) {
@@ -25,6 +26,19 @@ for (const file of fs
         new vm.Script(`(function(){${n.parameters.jsCode}\n})`);
       if (n.type === "n8n-nodes-base.httpRequest")
         assert.ok(n.credentials?.httpHeaderAuth);
+    }
+    if (g3Minimum) {
+      assert.equal(w.settings.saveDataErrorExecution, "none");
+      assert.equal(w.settings.saveDataSuccessExecution, "none");
+      for (const node of w.nodes) {
+        if (node.type.endsWith("webhook")) assert.equal(node.parameters.authentication, "headerAuth");
+        assert.equal(node.retryOnFail, undefined);
+      }
+      if (file === "huy-06-reconciliation.json") {
+        assert.equal(w.connections["06 Has unique verified match"].main.length, 2);
+        assert.ok(w.nodes.every(node => !/send$|publish$/.test(node.parameters.url || "")));
+      }
+      return;
     }
     if (prDelivery) {
       const [schedule, webhook, candidates, select, send, summary] = w.nodes;

@@ -60,3 +60,13 @@ dung, mục chưa gửi mang phiên bản cũ mất hiệu lực.
 
 Release cần migration `20261201150000_pr_comment_delivery` trước khi cập nhật
 backend và publish workflow. Kiểm thử tập trung nằm ở `backend/test/pr-delivery.test.js`.
+
+## HUY-WF06 · Đối soát lượt gửi chưa rõ
+
+`huy-06-reconciliation.json` kiểm tra mỗi năm phút hoặc qua webhook nội bộ
+`reconcile-uncertain-sends`. Workflow lấy tham chiếu theo Page, đọc bằng chứng,
+phân nhánh khớp duy nhất hoặc chờ người kiểm tra, rồi xác minh lại trước xác nhận.
+Không có node gửi lại. Bài, PR và phản hồi comment có thể được xác nhận tự động
+khi bằng chứng đầy đủ. Messenger giữ yêu cầu xử lý trong hộp thư. Các lượt chưa
+khớp xoay vòng trong hàng giới hạn. ADMIN kiểm tra thủ công tại trang Báo cáo.
+Chi tiết và giới hạn nghiệm thu tại `backend/docs/G3_STATUS_2026-12-03.md`.
