@@ -109,6 +109,12 @@ export function createFacebookClient(config = facebookConfig(), fetchImpl = fetc
       }
       return { comments, complete: false };
     },
+    async replies(id) {
+      if (!/^\d+_\d+$/.test(id)) throw new FacebookError("ID bình luận không hợp lệ.");
+      const data = await request(`${id}/comments?fields=id,message,from,created_time,parent&limit=100`);
+      if (!Array.isArray(data.data)) throw new FacebookError("Chưa đọc được phản hồi.");
+      return { comments: data.data, complete: !data.paging?.next };
+    },
     async comment(id) {
       if (!/^\d+_\d+$/.test(id)) throw new FacebookError("ID bình luận không hợp lệ.");
       return request(`${id}?fields=id,message,from,created_time,parent`);

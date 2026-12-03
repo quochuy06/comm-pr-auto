@@ -1,0 +1,273 @@
+{
+  "name": "Huy · 06 · Đối soát lượt gửi chưa rõ",
+  "nodes": [
+    {
+      "id": "reconcile-tick",
+      "name": "01 Every five minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "reconcile-manual",
+      "name": "02 Reconcile on demand",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        180
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "reconcile-uncertain-sends",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "webhookId": "comm-pr-reconcile-uncertain-sends"
+    },
+    {
+      "id": "reconcile-list",
+      "name": "03 Select uncertain deliveries",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/reconciliation/candidates",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      }
+    },
+    {
+      "id": "reconcile-select",
+      "name": "04 Validate delivery references",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst { candidates } = $input.first().json;\nif (!Array.isArray(candidates) || candidates.length > 25) throw new Error(\"Invalid candidate batch\");\nreturn candidates.map(row => {\n  if (!row || typeof row.id !== \"string\" || !/^[a-f0-9-]{36}$/i.test(row.id)) throw new Error(\"Invalid candidate ID\");\n  if (![\"POST\", \"PR\", \"REPLY\", \"ADVICE\", \"GREETING\"].includes(row.type)) throw new Error(\"Invalid send type\");\n  return { json: { type: row.type, id: row.id } };\n});"
+      }
+    },
+    {
+      "id": "reconcile-evidence",
+      "name": "05 Read remote evidence",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/reconciliation/evidence",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      }
+    },
+    {
+      "id": "reconcile-match",
+      "name": "06 Has unique verified match",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "unique-match",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "MATCHED",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "reconcile-confirm",
+      "name": "07 Recheck evidence and confirm",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/reconciliation/confirm",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      }
+    },
+    {
+      "id": "reconcile-human",
+      "name": "08 Keep unresolved for human review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({ json }) => ({ json: { id: json.id, type: json.type, status: json.status, requiresHuman: json.status !== \"IGNORED\" } }));"
+      }
+    }
+  ],
+  "connections": {
+    "01 Every five minutes": {
+      "main": [
+        [
+          {
+            "node": "03 Select uncertain deliveries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 Reconcile on demand": {
+      "main": [
+        [
+          {
+            "node": "03 Select uncertain deliveries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 Select uncertain deliveries": {
+      "main": [
+        [
+          {
+            "node": "04 Validate delivery references",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 Validate delivery references": {
+      "main": [
+        [
+          {
+            "node": "05 Read remote evidence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 Read remote evidence": {
+      "main": [
+        [
+          {
+            "node": "06 Has unique verified match",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 Has unique verified match": {
+      "main": [
+        [
+          {
+            "node": "07 Recheck evidence and confirm",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "08 Keep unresolved for human review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 600,
+    "timezone": "Asia/Ho_Chi_Minh",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false
+  }
+}
