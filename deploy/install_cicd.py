@@ -62,7 +62,7 @@ def main():
     except KeyError:
         subprocess.run(["useradd", "--system", "--create-home", "--home-dir", "/home/commpr-deploy", "--shell", "/bin/sh", "--user-group", "commpr-deploy"], check=True)
         user = pwd.getpwnam("commpr-deploy")
-    for source, destination in [("cd_receiver.py", "/usr/local/sbin/commpr-cd"), ("ci_ssh.py", "/usr/local/bin/commpr-ci-ssh")]:
+    for source, destination in [("cd_receiver.py", "/usr/local/sbin/commpr-cd"), ("ci_ssh.py", "/usr/local/bin/commpr-ci-ssh"), ("sync_n8n.py", "/usr/local/sbin/sync_n8n.py")]:
         shutil.copyfile(HERE / source, destination)
         os.chown(destination, 0, 0)
         os.chmod(destination, 0o755)

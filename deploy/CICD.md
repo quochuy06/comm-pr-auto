@@ -9,10 +9,10 @@ Production hiện tại: `https://top2lowcode.io.vn`, VPS `160.250.180.238`.
 
 - Pull request vào main: chỉ chạy kiểm thử, không lấy SSH secrets hay triển khai.
 - Push/merge main hoặc Run workflow trên main: kiểm thử PostgreSQL rỗng, backend/API, Python deployment tests, frontend lint/build; sau đó GitHub build Docker image và chuyển qua SSH.
-- VPS giữ nguyên Compose project, PostgreSQL volume, media, cấu hình HTTPS/cookie, Facebook token và n8n database/credentials. Không chạy seed, reset hay import workflow.
+- VPS giữ nguyên Compose project, PostgreSQL volume, media, cấu hình HTTPS/cookie, Facebook token và n8n database/credentials. Workflow n8n đi cùng gói release và được đối chiếu theo commit sau khi ứng dụng qua health check. Receiver sao lưu SQLite n8n trước khi cài workflow thay đổi, giữ ID, credential và lịch sử.
 - Source Git không cần được clone trên VPS. Image mới chứa code mới; thư mục snapshot cũ tiếp tục giữ dữ liệu/runtime.
 - Schema hoặc migration thay đổi: chặn triển khai tự động trước khi đổi dịch vụ. Cần quy trình migration thủ công và cập nhật baseline đã duyệt. Không dùng audit fix --force hoặc migrate reset để vượt kiểm tra.
-- Thay đổi file cấu hình runtime/Compose/nginx/receiver hoặc workflow n8n không được tự áp dụng chỉ bằng push. Đây là các cập nhật vận hành riêng.
+- Thay đổi file cấu hình runtime/Compose/nginx/receiver không được tự áp dụng chỉ bằng push. Đây là các cập nhật vận hành riêng.
 - Main được tuần tự hóa và không hủy một deployment đang chạy. Receiver có thêm file lock.
 - VPS đợi job/sending hoàn thành tối đa 2 phút, sao lưu PostgreSQL, giữ image cũ rồi cập nhật web/backend. Candidate backend được kiểm tra với worker tắt; chỉ bật lại theo cấu hình cũ khi health đạt.
 - Nếu health lỗi, tự chuyển lại image trước đó. Không tự restore database cũ: việc quay lùi DB có thể làm gửi lại outbox đã gửi thành công. Rollback code không hoàn tác bài/phản hồi Facebook đã gửi.
@@ -71,10 +71,10 @@ Chỉ báo CI/CD đã hoạt động sau khi job verify/deploy đều xanh, log 
 
 1. Sửa và test local. Không bật backend/n8n local với dữ liệu production cùng lúc VPS đang xử lý Facebook.
 2. Push nhánh tính năng/PR để test. Merge main khi đạt.
-3. Actions build trên GitHub; VPS chỉ load image và restart web/backend. Có thể gián đoạn ngắn khi thay container; đây không phải blue-green zero-downtime.
+3. Actions build trên GitHub; VPS load image, cập nhật web/backend và publish phần workflow n8n thay đổi. Portainer hiển thị container mới từ Docker trên VPS. Pipeline kiểm tra ứng dụng qua tên miền chính và www, n8n và Portainer. Có thể gián đoạn ngắn khi thay container; đây không phải blue-green zero-downtime.
 4. PostgreSQL/media/token/n8n ở VPS không bị thay bằng snapshot local cũ.
 
-Nếu backend bắt đầu dùng biến môi trường mới, cập nhật cấu hình production thủ công trước. Với schema/n8n/deploy config, báo thay đổi cụ thể để làm bước vận hành riêng.
+Nếu backend bắt đầu dùng biến môi trường mới, cập nhật cấu hình production thủ công trước. Với schema, phiên bản phần mềm nền hoặc deploy config, báo thay đổi cụ thể để làm bước vận hành riêng.
 
 ## Xem trạng thái và lỗi trên VPS
 
@@ -113,3 +113,21 @@ health và đọc lại danh tính qua cấu hình thực trong container. File 
 không đưa lên Git/chat. Nếu lỗi sau khi ghi, cần kiểm tra riêng backup và health;
 không restore DB. Worker giữ cấu hình hiện có và tiếp tục xử lý bình thường sau
 khi backend chạy lại; helper không chủ động gọi API gửi bài/tin.
+
+## Đồng bộ workflow trong mỗi lần deploy
+
+Receiver hỗ trợ gói release cũ có hai image và gói mới có thêm bundle workflow kèm checksum. Cài phiên bản receiver mới và `sync_n8n.py` lên VPS trước khi merge pipeline mới. Lệnh SSH giới hạn vẫn dùng hai thao tác upload và deploy. Cập nhật ID trong `n8n/deployment-ids.json` khi thêm workflow. Tên file, ID và webhook trùng được kiểm tra trước khi import.
+
+Nếu dữ liệu workflow khớp phiên bản đang active, receiver kiểm tra readiness và webhook mà không khởi động lại n8n. Nếu có delta, receiver đợi execution kết thúc, sao lưu SQLite vào thư mục backup của release và publish bằng phiên bản n8n đang chạy. Lỗi import trước khi kích hoạt sẽ khôi phục bản SQLite. Lỗi đồng bộ làm job deploy thất bại để có thể chạy lại. Image ứng dụng đã qua kiểm tra được giữ để tương thích với workflow đã kích hoạt. Chỉ ghi nhận release hoàn tất sau khi kiểm tra workflow thành công.
+
+Pipeline kiểm tra `top2lowcode.io.vn` và `www.top2lowcode.io.vn`, readiness của `n8n.top2lowcode.io.vn` và API trạng thái `docker.top2lowcode.io.vn`. Nâng phiên bản Docker Engine, image n8n hoặc image Portainer có lịch riêng.
+
+`www.top2lowcode.io.vn` cần một site HTTPS trong Caddy. DNS CNAME trỏ về
+domain chính vẫn cần chứng chỉ cho hostname www. Nếu chưa có site www,
+thêm block dưới đây vào Caddyfile trên VPS, validate rồi reload Caddy.
+
+```caddyfile
+www.top2lowcode.io.vn {
+    redir https://top2lowcode.io.vn{uri} permanent
+}
+```
