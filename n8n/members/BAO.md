@@ -35,3 +35,10 @@ Chọn bài hệ thống đã xuất bản, đọc adapter Facebook và phân lo
 thành công, thiếu Insights, lỗi quyền, quota hoặc dịch vụ. Chỉ số thiếu giữ
 null. Transaction kiểm tra freshness và khóa theo publication khi lưu để
 chặn snapshot trùng từ các lượt chạy đồng thời.
+
+## BAO-WF05 · Hiệu quả luật và khoảng trống tri thức
+
+Nhận job tại `knowledge-gap-report`, kiểm tra snapshot đúng Page/kỳ/kênh,
+tính tỷ lệ có mẫu số và đề xuất FAQ nháp theo nhóm nguyên nhân. Chỉ chuyển
+số tổng hợp sang n8n. Callback xác minh lại snapshot, bỏ qua replay và hỗ trợ
+thử lại job lỗi. API báo cáo chuyên đề có CSV và kiểm tra role.

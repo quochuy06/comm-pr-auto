@@ -5,7 +5,7 @@ import { summarizeReplyEffectiveness } from "./replyEffectivenessMetrics.js";
 export const replyEffectivenessKind = "reply-effectiveness";
 const day = 24 * 60 * 60 * 1000;
 
-function periodDate(value, label) {
+export function periodDate(value, label) {
   const pattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
   if (typeof value !== "string" || !pattern.test(value))
     throw new HttpError(400, `${label} cần dùng ISO 8601 có múi giờ.`);
