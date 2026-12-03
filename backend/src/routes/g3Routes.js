@@ -8,6 +8,7 @@ import { createJob, dispatch } from "../services/workflows.js";
 import { captureKnowledgeGaps, saveKnowledgeGapReport, knowledgeGapKind } from "../services/knowledgeGapReports.js";
 import { specialtyReportCsv } from "../services/reportCsv.js";
 import { metricSyncCandidates, syncFacebookMetrics } from "../services/facebookMetricSync.js";
+import { reconciliationCandidates, inspectUncertainSend, confirmUncertainSend } from "../services/sendingReconciliation.js";
 
 export const g3Internal = Router();
 const router = Router();
@@ -21,6 +22,17 @@ g3Internal.get("/metric-sync/candidates", async (req, res) => {
 });
 g3Internal.post("/metric-sync/collect", async (req, res) => {
   res.json(await syncFacebookMetrics(prisma, id(req), knowledgeScope()));
+});
+g3Internal.get("/reconciliation/candidates", async (req, res) => {
+  res.json({ candidates: await reconciliationCandidates(prisma, knowledgeScope()) });
+});
+g3Internal.post("/reconciliation/evidence", async (req, res) => {
+  id(req);
+  res.json(await inspectUncertainSend(prisma, knowledgeScope(), req.body));
+});
+g3Internal.post("/reconciliation/confirm", async (req, res) => {
+  id(req);
+  res.json(await confirmUncertainSend(prisma, knowledgeScope(), req.body));
 });
 g3Internal.post("/knowledge-gap-reports/callback", async (req, res) => {
   res.json({ success: true, ignored: !await saveKnowledgeGapReport(prisma, req.body) });
@@ -52,5 +64,14 @@ router.post("/specialty-reports/:id/retry", roles("ADMIN", "EDITOR"), async (req
   });
   dispatch(job);
   res.json({ success: true, data: { id: job.entityId } });
+});
+router.get("/reconciliation", roles("ADMIN"), async (req, res) => {
+  res.json({ success: true, data: await reconciliationCandidates(prisma, knowledgeScope()) });
+});
+router.post("/reconciliation/check", roles("ADMIN"), async (req, res) => {
+  id(req);
+  const evidence = await inspectUncertainSend(prisma, knowledgeScope(), req.body);
+  const result = evidence.status === "MATCHED" ? await confirmUncertainSend(prisma, knowledgeScope(), evidence) : evidence;
+  res.json({ success: true, data: result });
 });
 export default router;

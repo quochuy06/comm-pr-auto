@@ -53,6 +53,22 @@ for (const { json } of $input.all()) {
 return [{ json: { source: "FACEBOOK", counts, requiresAttention: counts.ACCESS_ERROR + counts.QUOTA + counts.SERVICE_ERROR > 0 } }];`),
   ];
   save("bao-03-facebook-metrics.json", "Bảo · 03 · Đồng bộ số liệu Facebook", metrics, [[0,2],[1,2],[2,3],[3,4],[4,5]]);
+  const reconciliation = [
+    node("reconcile-tick", "01 Every five minutes", "scheduleTrigger", { rule: { interval: [{ field: "minutes", minutesInterval: 5 }] } }),
+    webhook("reconcile-manual", "02 Reconcile on demand", "reconcile-uncertain-sends"),
+    request("reconcile-list", "03 Select uncertain deliveries", "/reconciliation/candidates"),
+    code("reconcile-select", "04 Validate delivery references", candidates(25, ["type", "id"])),
+    request("reconcile-evidence", "05 Read remote evidence", "/reconciliation/evidence", "POST"),
+    node("reconcile-match", "06 Has unique verified match", "if", {
+      conditions: { options: { caseSensitive: true, leftValue: "", typeValidation: "strict", version: 2 },
+        conditions: [{ id: "unique-match", leftValue: "={{ $json.status }}", rightValue: "MATCHED", operator: { type: "string", operation: "equals" } }], combinator: "and" },
+      options: {},
+    }),
+    request("reconcile-confirm", "07 Recheck evidence and confirm", "/reconciliation/confirm", "POST"),
+    code("reconcile-human", "08 Keep unresolved for human review", `return $input.all().map(({ json }) => ({ json: { id: json.id, type: json.type, status: json.status, requiresHuman: json.status !== "IGNORED" } }));`),
+  ];
+  save("huy-06-reconciliation.json", "Huy · 06 · Đối soát lượt gửi chưa rõ", reconciliation,
+    [[0,2],[1,2],[2,3],[3,4],[4,5],[5,6,0],[5,7,1]]);
   const gaps = [
     webhook("gap-job", "01 Receive report snapshot", "knowledge-gap-report"),
     code("gap-validate", "02 Validate aggregate snapshot", `
