@@ -1,4 +1,5 @@
 import { writeWorkflow } from "../workflow-builder.mjs";
+import { summarizeKnowledgeGaps } from "../../../backend/src/services/knowledgeGapMetrics.js";
 
 export function buildG3Workflows() {
   const token = { httpHeaderAuth: { id: "comm-pr-callback", name: "Comm PR Internal Token" } };
@@ -52,4 +53,29 @@ for (const { json } of $input.all()) {
 return [{ json: { source: "FACEBOOK", counts, requiresAttention: counts.ACCESS_ERROR + counts.QUOTA + counts.SERVICE_ERROR > 0 } }];`),
   ];
   save("bao-03-facebook-metrics.json", "Bảo · 03 · Đồng bộ số liệu Facebook", metrics, [[0,2],[1,2],[2,3],[3,4],[4,5]]);
+  const gaps = [
+    webhook("gap-job", "01 Receive report snapshot", "knowledge-gap-report"),
+    code("gap-validate", "02 Validate aggregate snapshot", `
+const { jobId, entityId, context } = $input.first().json.body ?? {};
+const reasons = ["KEYWORD_CONFLICT", "KNOWLEDGE_CONFLICT", "MISSING_APPROVED_SOURCES", "AI_NOT_PASSED", "SENT", "UNCERTAIN", "FAILED", "SKIPPED", "REJECTED", "NEEDS_HUMAN", "PENDING_APPROVAL", "PROCESSING"];
+if (![jobId, entityId, context?.pageId].every(value => typeof value === "string" && value.length > 0 && value.length <= 128) ||
+  !["ALL", "COMMENT", "MESSENGER"].includes(context.channel) || !Array.isArray(context.rows) || context.rows.length > 500 ||
+  ![context.period?.from, context.period?.to, context.capturedAt].every(value => typeof value === "string" && Number.isFinite(Date.parse(value)))) throw new Error("Invalid report snapshot");
+const groups = new Set();
+for (const row of context.rows) {
+  const key = JSON.stringify([row.channel, row.ruleId, row.reason]);
+  if (!["COMMENT", "MESSENGER"].includes(row.channel) || (context.channel !== "ALL" && row.channel !== context.channel) ||
+    !(row.ruleId === null || (typeof row.ruleId === "string" && row.ruleId.length <= 128)) || !reasons.includes(row.reason) ||
+    !Number.isSafeInteger(row.count) || row.count < 1 || groups.has(key)) throw new Error("Invalid report group");
+  groups.add(key);
+}
+return [{ json: { jobId, entityId, context } }];`),
+    code("gap-aggregate", "03 Group rule outcomes and propose draft FAQs", `
+${summarizeKnowledgeGaps.toString()}
+const { jobId, entityId, context } = $input.first().json;
+return [{ json: { jobId, entityId, result: summarizeKnowledgeGaps(context) } }];`),
+    request("gap-save", "04 Save report and draft suggestions", "/knowledge-gap-reports/callback", "POST"),
+  ];
+  gaps[0].parameters.responseMode = "lastNode";
+  save("bao-05-knowledge-gaps.json", "Bảo · 05 · Hiệu quả luật và khoảng trống tri thức", gaps, [[0,1],[1,2],[2,3]]);
 }
