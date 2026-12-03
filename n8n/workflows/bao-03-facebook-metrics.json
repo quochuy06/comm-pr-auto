@@ -1,0 +1,194 @@
+{
+  "name": "Bảo · 03 · Đồng bộ số liệu Facebook",
+  "nodes": [
+    {
+      "id": "metrics-tick",
+      "name": "01 Every fifteen minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "metrics-manual",
+      "name": "02 Sync on demand",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        180
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "sync-facebook-metrics",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "webhookId": "comm-pr-sync-facebook-metrics"
+    },
+    {
+      "id": "metrics-list",
+      "name": "03 Select published posts missing fresh metrics",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/metric-sync/candidates",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      }
+    },
+    {
+      "id": "metrics-select",
+      "name": "04 Validate publication IDs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst { candidates } = $input.first().json;\nif (!Array.isArray(candidates) || candidates.length > 10) throw new Error(\"Invalid candidate batch\");\nreturn candidates.map(row => {\n  if (!row || typeof row.id !== \"string\" || !/^[a-f0-9-]{36}$/i.test(row.id)) throw new Error(\"Invalid candidate ID\");\n  \n  return { json: { id: row.id } };\n});"
+      }
+    },
+    {
+      "id": "metrics-fetch",
+      "name": "05 Read and save adapter metrics",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/metric-sync/collect",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      }
+    },
+    {
+      "id": "metrics-result",
+      "name": "06 Classify sync outcomes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst allowed = [\"SYNCED\", \"PARTIAL\", \"FRESH\", \"IGNORED\", \"ACCESS_ERROR\", \"QUOTA\", \"SERVICE_ERROR\"];\nconst counts = Object.fromEntries(allowed.map(key => [key, 0]));\nfor (const { json } of $input.all()) {\n  if (!allowed.includes(json.status)) throw new Error(\"Invalid metrics outcome\");\n  counts[json.status]++;\n}\nreturn [{ json: { source: \"FACEBOOK\", counts, requiresAttention: counts.ACCESS_ERROR + counts.QUOTA + counts.SERVICE_ERROR > 0 } }];"
+      }
+    }
+  ],
+  "connections": {
+    "01 Every fifteen minutes": {
+      "main": [
+        [
+          {
+            "node": "03 Select published posts missing fresh metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 Sync on demand": {
+      "main": [
+        [
+          {
+            "node": "03 Select published posts missing fresh metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 Select published posts missing fresh metrics": {
+      "main": [
+        [
+          {
+            "node": "04 Validate publication IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 Validate publication IDs": {
+      "main": [
+        [
+          {
+            "node": "05 Read and save adapter metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 Read and save adapter metrics": {
+      "main": [
+        [
+          {
+            "node": "06 Classify sync outcomes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 600,
+    "timezone": "Asia/Ho_Chi_Minh",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false
+  }
+}

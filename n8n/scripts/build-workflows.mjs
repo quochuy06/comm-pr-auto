@@ -9,3 +9,6 @@ for (const member of ["huy", "bao", "phuc"]) {
   const file = new URL(`./members/${member}.mjs`, import.meta.url);
   if (fs.existsSync(file)) (await import(file.href)).build();
 }
+
+import { buildG3Workflows } from "./members/g3-workflows.mjs";
+buildG3Workflows();
