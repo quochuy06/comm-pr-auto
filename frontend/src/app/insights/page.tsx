@@ -5,6 +5,7 @@ import { useResource, send, errorMessage } from "@/lib/api";
 import { useAuth } from "@/components/shell";
 import { PageTitle, Notice, Badge, Empty, dateTime } from "@/components/ui";
 import type { Campaign, Post } from "@/lib/types";
+import SpecialtyReports from "./specialty-reports";
 type Artifact = { id: string; kind: string; status: string; campaign?: Campaign; job?: { error?: string }; createdPosts?: Record<string,string>; input: { period?: { from: string; to: string }; metrics?: Record<string,number|null>; definitions?: string }; result?: { summary?: string; recommendations?: string[]; review?: { reason: string }; variants?: { platform: string; headline: string; content: string }[] } };
 const labels: Record<string,string> = {createdPosts:"Bài tạo trong kỳ",publishedPosts:"Bài đăng trong kỳ",rejectedPosts:"Bài tạo trong kỳ hiện bị từ chối",comments:"Bình luận trong kỳ",analyzedComments:"Bình luận đã phân tích",negativeComments:"Bình luận tiêu cực/nghiêm trọng",negativeRate:"Tỷ lệ tiêu cực (%)",alerts:"Cảnh báo trong kỳ"};
 export default function InsightsPage() {
@@ -35,5 +36,6 @@ export default function InsightsPage() {
       <div className="grid two">{Object.entries(a.input.metrics||{}).map(([k,v])=><div className="comment" key={k}><small>{labels[k]||k}</small><strong className="block">{v??"Chưa đủ dữ liệu"}</strong></div>)}</div>
       <p className="hint">{a.input.definitions}</p>{a.job?.error&&<p className="notice error">{a.job.error}</p>}<h4>Nhận xét AI — cần người duyệt kiểm tra</h4><p className="prose-content">{a.result?.summary||"Đang chờ nhận xét. Số liệu phía trên đã được lưu."}</p>{a.result?.recommendations?.map((r,i)=><p key={i}>{i+1}. {r}</p>)}{controls(a)}<a className="btn secondary small mt" href={`/api/artifacts/${a.id}/csv`}>Tải số liệu CSV</a>
     </article>)}</section>
+    <SpecialtyReports />
   </>;
 }
