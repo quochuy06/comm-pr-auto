@@ -26,3 +26,20 @@ Mã triển khai với hỗ trợ Codex theo yêu cầu nhóm; phân công thể
 - Backend chụp số lượng công việc đang mở. n8n ưu tiên thông cáo chờ duyệt và cảnh báo khủng hoảng, sau đó đến phản hồi đã chuyển cấp, phản hồi đang chờ, bài viết và tri thức chờ duyệt. Tác vụ đã chuyển cấp dựa trên `escalatedAt` do PHUC-WF07 ghi nhận.
 - Mỗi Page có một bản tin cho mỗi ngày Việt Nam. Chạy lại cập nhật cùng bản ghi. Callback trùng hoặc cũ giữ nguyên kết quả đã lưu. Dashboard hiển thị lần cập nhật gần nhất và liên kết tới hàng đợi tương ứng.
 - Bản tin chỉ chứa số lượng theo nhóm. Nội dung phản hồi và bằng chứng khủng hoảng nằm ở hàng đợi gốc. Bản tin được hiển thị trong ứng dụng và không gửi ra email hoặc chat.
+
+## BAO-WF03, BAO-WF05 và BAO-UI06 · Báo cáo G3
+
+`bao-03-facebook-metrics.json` chạy mỗi 15 phút hoặc qua webhook nội bộ
+`sync-facebook-metrics`. Chọn bài hệ thống đã xuất bản, dùng adapter Facebook
+để đọc số liệu, giữ null và phân loại lỗi quyền/quota/dịch vụ. Lượt đồng thời
+được kiểm tra freshness trước lưu snapshot.
+
+`bao-05-knowledge-gaps.json` nhận job tại `knowledge-gap-report`, kiểm tra
+snapshot tổng hợp, tính tỷ lệ theo mẫu số và tạo đề xuất FAQ nháp theo nhóm
+nguyên nhân. Không đưa nội dung hay định danh khách vào execution. Callback
+xác minh kết quả so với snapshot. Mọi đề xuất cần người bổ sung câu hỏi/nguồn.
+
+Trang Chuyển thể & báo cáo có bộ lọc kỳ/kênh, báo cáo phản hồi, báo cáo luật và
+tri thức, trạng thái lỗi/thử lại và CSV. ADMIN/EDITOR tạo báo cáo, REVIEWER xem.
+Xem `backend/docs/G3_STATUS_2026-12-03.md` để phân biệt kiểm thử local và nghiệm
+thu production còn chờ.
