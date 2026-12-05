@@ -17,7 +17,7 @@ if not key.exists():
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "commpr-github-actions", "-f", str(key)], check=True)
 key.chmod(0o600)
 with tarfile.open(private / "setup.tar.gz", "w:gz") as tar:
-    for name in ["install_cicd.py", "cd_receiver.py", "ci_ssh.py", "CICD.md"]:
+    for name in ["install_cicd.py", "cd_receiver.py", "ci_ssh.py", "sync_n8n.py", "CICD.md"]:
         tar.add(ROOT / "deploy" / name, arcname=name)
     tar.add(public, arcname="ci-deploy.pub")
 print("READY: .local/cicd/setup.tar.gz (only setup code and the public key).")

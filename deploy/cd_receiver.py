@@ -72,8 +72,9 @@ def prisma_fingerprint(root):
 def unpack_release(archive, directory, sha, expected_schema):
     with tarfile.open(archive) as tar:
         members = tar.getmembers()
-        if sorted(x.name for x in members) != ["images.tar", "manifest.json"] or not all(x.isfile() for x in members):
-            raise RuntimeError("Release must contain only images.tar and manifest.json")
+        names = sorted(member.name for member in members)
+        if names not in (["images.tar", "manifest.json"], ["images.tar", "manifest.json", "workflows.json"]) or not all(member.isfile() for member in members):
+            raise RuntimeError("Unexpected release archive members")
         manifest_info = tar.getmember("manifest.json")
         if manifest_info.size > 16384:
             raise RuntimeError("Oversized release manifest")
@@ -83,6 +84,16 @@ def unpack_release(archive, directory, sha, expected_schema):
             raise RuntimeError("Image/commit mismatch")
         if manifest.get("prismaFingerprint") != expected_schema:
             raise RuntimeError("Schema/migration changed. Apply a reviewed database migration and update the VPS schema baseline before code deployment.")
+        if "workflows.json" in names:
+            workflows = tar.getmember("workflows.json")
+            if workflows.size > 8 * 1024**2:
+                raise RuntimeError("Oversized workflow bundle")
+            data = tar.extractfile(workflows).read()
+            if hashlib.sha256(data).hexdigest() != manifest.get("workflowsSha256"):
+                raise RuntimeError("Workflow bundle checksum mismatch")
+            (directory / "workflows.json").write_bytes(data)
+        elif "workflowsSha256" in manifest:
+            raise RuntimeError("Missing workflow bundle")
         image = tar.getmember("images.tar")
         if image.size > MAX_UPLOAD:
             raise RuntimeError("Oversized image archive")
@@ -222,7 +233,16 @@ def apply_release(sha):
                 source = app / "deploy/runtime" / name
                 if source.exists():
                     shutil.copy2(source, backup / name)
+            workflow_path = Path(folder) / "workflows.json"
+            synchronize = None
+            if workflow_path.exists():
+                from sync_n8n import sync
+                synchronize = sync
             switch_release(app, images, old, background, config["origin"])
+            # A workflow can execute as soon as n8n is started. Keep the matching
+            # app images available on a retry rather than rolling back a live workflow.
+            if synchronize:
+                synchronize(app, workflow_path, backup, compose, run)
             atomic_json(STORE / "current.json", {"commit": sha, "images": images, "previousImages": old, "backup": str(backup), "deployedAt": stamp})
             archive.unlink()
             print("DEPLOYED " + sha)
