@@ -10,7 +10,9 @@ import {
   getVideoState,
   validateVideoInput,
   videoDir,
+  pollDueVideoJobs,
 } from "../src/services/videoJobs.js";
+import { recoverJobs } from "../src/services/workflows.js";
 import { mockProvider } from "../src/services/video/mock.js";
 import { makeAgnesProvider } from "../src/services/video/agnes.js";
 
@@ -29,7 +31,7 @@ test("validateVideoInput: rejects invalid prompt/duration/ratio", () => {
     { prompt: "" },
     { prompt: "x".repeat(2001) },
     { prompt: "ok", duration: 2 },
-    { prompt: "ok", duration: 16 },
+    { prompt: "ok", duration: 31 },
     { prompt: "ok", duration: 5.5 },
     { prompt: "ok", aspectRatio: "4:3" },
   ])
@@ -199,5 +201,90 @@ test("Video job: invalid MP4 result finalizes FAILED", { skip }, async () => {
     assert.match(state.error, /MP4|ftyp/);
   } finally {
     await cleanup(jobId);
+  }
+});
+
+test("Wan queue: paid submit gate, retryable poll, queue, processing and result, unsigned media fetch", async (t) => {
+  const { makeFalProvider } = await import("../src/services/video/fal.js");
+  const originalKey = process.env.FAL_KEY;
+  const originalGate = process.env.FAL_ENABLE_PAID_VIDEO;
+  t.after(() => {
+    for (const [key, value] of [["FAL_KEY", originalKey], ["FAL_ENABLE_PAID_VIDEO", originalGate]]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const states = [jsonResponse({}, 429), jsonResponse({ status: "IN_QUEUE" }),
+    jsonResponse({ status: "IN_PROGRESS" }), jsonResponse({ status: "COMPLETED" })];
+  const calls = [];
+  const provider = makeFalProvider(async (url, options) => {
+    calls.push(url);
+    if (url === "https://v3.fal.media/clip.mp4") {
+      assert.equal(options.headers, undefined);
+      return new Response("asset");
+    }
+    assert.equal(options.headers.Authorization, "Key test-only");
+    if (url.endsWith("/text-to-video")) {
+      assert.deepEqual(JSON.parse(options.body), { prompt: "test", duration: 30, aspect_ratio: "9:16", resolution: "720p" });
+      return jsonResponse({ request_id: "test-1" });
+    }
+    if (url.endsWith("/requests/test-1/status")) return states.shift();
+    assert.ok(url.endsWith("/requests/test-1"));
+    return jsonResponse({ video: { url: "https://v3.fal.media/clip.mp4" } });
+  });
+  process.env.FAL_KEY = "test-only";
+  process.env.FAL_ENABLE_PAID_VIDEO = "false";
+  await assert.rejects(provider.createJob({}), /chưa bật/);
+  assert.equal(calls.length, 0);
+  process.env.FAL_ENABLE_PAID_VIDEO = "true";
+  const { providerJobId } = await provider.createJob({ prompt: "test", duration: 30, aspectRatio: "9:16" });
+  process.env.FAL_ENABLE_PAID_VIDEO = "false";
+  await assert.rejects(provider.getJob(providerJobId), /429/);
+  assert.equal((await provider.getJob(providerJobId)).status, "QUEUED");
+  assert.equal((await provider.getJob(providerJobId)).status, "RUNNING");
+  const result = await provider.getJob(providerJobId);
+  assert.equal(result.status, "SUCCEEDED");
+  assert.equal((await provider.fetchVideo(result.videoUrl)).bytes.toString(), "asset");
+  await assert.rejects(provider.fetchVideo("https://elsewhere.invalid/clip"), /CDN/);
+});
+
+test("Wan: concurrent replays submit once, a long queue survives the deadline and preserves the request", { skip }, async () => {
+  const input = { requestId: randomUUID(), prompt: "Hiên Cà Phê", aspectRatio: "9:16", duration: 30 };
+  let submits = 0;
+  let status = "QUEUED";
+  const provider = {
+    name: "fal",
+    async createJob() { submits++; return { providerJobId: "wan-test" }; },
+    async getJob(id) { assert.equal(id, "wan-test"); return { status }; },
+  };
+  try {
+    await Promise.all([createVideoJob(db, input, { provider }), createVideoJob(db, input, { provider })]);
+    assert.equal(submits, 1);
+    await assert.rejects(createVideoJob(db, { ...input, prompt: "khác" }, { provider }), /đã dùng/);
+    await db.videoAsset.update({ where: { jobId: input.requestId }, data: { createdAt: new Date(0) } });
+    assert.equal((await syncVideoJob(db, input.requestId, { provider })).params.phase, "QUEUED");
+    status = "RUNNING";
+    assert.equal((await syncVideoJob(db, input.requestId, { provider })).params.phase, "RUNNING");
+    status = "FAILED";
+    assert.equal((await syncVideoJob(db, input.requestId, { provider })).status, "FAILED");
+    assert.equal(submits, 1);
+  } finally {
+    await cleanup(input.requestId);
+  }
+});
+
+test("Pending mock job resumes with its stored provider while the default is fal", { skip }, async () => {
+  const input = { requestId: randomUUID(), prompt: "Cà phê", duration: 3, aspectRatio: "9:16" };
+  let state;
+  try {
+    await createVideoJob(db, input, { provider: mockProvider });
+    await recoverJobs();
+    assert.equal((await db.workflowJob.findUniqueOrThrow({ where: { id: input.requestId } })).status, "RUNNING");
+    await pollDueVideoJobs(db);
+    state = await getVideoState(db, input.requestId);
+    assert.equal(state.status, "SUCCEEDED");
+    if (state.result.verification === "FFPROBE") assert.equal(state.result.height, 1280);
+  } finally {
+    await cleanup(input.requestId, state);
   }
 });
