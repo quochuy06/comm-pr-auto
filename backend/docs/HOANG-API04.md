@@ -1,4 +1,26 @@
-# HOANG-API04 — Adapter video AI (bản demo free), 12/11/2026
+# HOANG-API04 và BAO-UI05 · Wan 3 trong Video Studio
+
+Studio tạo clip mới với `VIDEO_PROVIDER=fal`, dùng endpoint `alibaba/wan-3.0/text-to-video` ở 720p. Mặc định là clip dọc 9:16 dài 5 giây. Studio cho chọn 3–30 giây. Backend đọc nhà cung cấp đã lưu khi theo dõi các tác vụ cũ.
+
+## Thử sandbox
+
+Mở [Wan 3 trong fal Sandbox](https://fal.ai/sandbox?models=d9ohpgcregj2ncqltp7g&op=video.text_to_video), đăng nhập và kiểm tra lượt miễn phí ngay trên model. Chọn 720p, 5 giây, 9:16. Prompt demo:
+
+> Hiên Cà Phê, quán cà phê giả lập. Một cú máy dọc cận cảnh trong ánh sáng sớm. Cà phê nhỏ từ phin xuống ly thủy tinh. Một bàn tay nhấc phin lên, hơi nước cuộn qua khung hình. Tiếng giọt cà phê và tiếng chạm ly nhẹ.
+
+## Nghiệm thu local ngày 07/12/2026
+
+fal Sandbox báo giá ước tính 2 USD cho Wan 3, 5 giây, 9:16 trên tài khoản thử. Nhóm dùng một lượt miễn phí trên FreeGenVideo để tạo clip Hiên Cà Phê. Clip nhập vào Studio có hình H.264 450×800 và âm thanh AAC, dài 5 giây. Người dùng đã xem trước, duyệt và lưu lịch. Mã SHA-256 trên lịch khớp với bản đã duyệt. Lịch ở trạng thái `PENDING`; phần đăng lên Facebook thuộc HUY-WF03.
+
+Bộ kiểm thử backend đạt 131/131 với PostgreSQL riêng. Các ca hàng đợi Wan dùng phản hồi fal giả lập. Chưa có kết quả sinh clip thật qua API Wan 3 trong lượt nghiệm thu này.
+
+## Cấu hình backend
+
+Dùng `VIDEO_PROVIDER=fal` khi chuyển môi trường đang đặt rõ `agnes`. Giữ credential Agnes đến khi các tác vụ cũ kết thúc. API fal tính phí riêng với sandbox. Sau khi chốt ngân sách, người quản trị đặt `FAL_KEY` và `FAL_ENABLE_PAID_VIDEO=true` trong môi trường backend. Cơ sở dữ liệu dùng schema hiện có. Image backend cần ffprobe (được cài cùng ffmpeg).
+
+Studio lưu mã yêu cầu trước khi submit. Khi đã có mã fal, lần đọc sau hoặc khởi động lại tiếp tục poll đúng mã. Với yêu cầu chưa nhận được mã vì gián đoạn, kiểm tra lịch sử fal trước khi tạo lượt mới. Worker tiếp tục theo dõi tác vụ sau khi backend khởi động lại, kể cả khi đã đóng Studio. Worker dùng cấu hình BACKGROUND_JOBS_ENABLED hiện có. Backend xác minh MP4 bằng ffprobe và lưu SHA-256 trước khi hiển thị bản xem trước và cho phép duyệt.
+
+## Ghi nhận trước đây · Agnes, 12/11/2026
 
 Phần triển khai adapter sinh video AI theo hợp đồng G0/G4: lưu provider job ID
 trước khi poll, poll có deadline, không sinh lại khi poll, kiểm tra MP4 bằng

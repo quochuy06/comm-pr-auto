@@ -20,16 +20,17 @@ const deadlineMs = () => {
   return Number.isSafeInteger(raw) && raw >= 60000 ? raw : DEFAULT_DEADLINE_MS;
 };
 
-export function validateVideoInput(input = {}) {
+export function validateVideoInput(input = {}, providerName = "fal") {
   const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
   if (!prompt || prompt.length > 2000)
     throw new HttpError(400, "Prompt video phải từ 1 đến 2000 ký tự.");
   const duration = input.duration === undefined ? 5 : Number(input.duration);
-  if (!Number.isInteger(duration) || duration < 3 || duration > 15)
-    throw new HttpError(400, "Thời lượng video phải từ 3 đến 15 giây.");
+  const limit = providerName === "agnes" ? 15 : 30;
+  if (!Number.isInteger(duration) || duration < 3 || duration > limit)
+    throw new HttpError(400, `Thời lượng video phải từ 3 đến ${limit} giây.`);
   const aspectRatio = input.aspectRatio || "16:9";
   const dims = RATIOS[aspectRatio];
-  if (!dims) throw new HttpError(400, "Tỷ lệ khung hình phải là 16:9, 9:16 hoặc 1:1.");
+  if (!Object.hasOwn(RATIOS, aspectRatio)) throw new HttpError(400, "Tỷ lệ khung hình phải là 16:9, 9:16 hoặc 1:1.");
   return {
     prompt,
     duration,
@@ -93,67 +94,90 @@ export async function createVideoJob(
   input,
   { provider = getVideoProvider(), pageId = "default", entityId, requestedBy = "system" } = {},
 ) {
-  const params = validateVideoInput(input);
-  let created;
-  try {
-    created = await provider.createJob(params);
-  } catch (e) {
-    if (e instanceof HttpError) throw e;
-    throw new HttpError(502, "Không khởi tạo được tác vụ video phía nhà cung cấp.");
-  }
-  if (!created?.providerJobId || typeof created.providerJobId !== "string")
-    throw new HttpError(502, "Nhà cung cấp video không trả về provider job ID.");
-  const jobId = randomUUID();
+  const params = validateVideoInput(input, provider.name);
+  const jobId = input.requestId ?? randomUUID();
+  if (typeof jobId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(jobId))
+    throw new HttpError(400, "Mã yêu cầu video không hợp lệ.");
+  const attemptId = randomUUID();
   const assetId = randomUUID();
-  await db.$transaction(async (tx) => {
-    await tx.workflowJob.create({
-      data: {
-        id: jobId,
-        kind: "video.generate",
-        mode: "VIDEO_V1",
-        entityId: entityId || assetId,
-        status: "RUNNING",
-        contractSnapshot: {
+  try {
+    await db.$transaction(async (tx) => {
+      await tx.workflowJob.create({
+        data: {
+          id: jobId,
           kind: "video.generate",
-          pageId,
-          params,
-          requestedBy,
+          mode: "VIDEO_V1",
+          entityId: entityId || assetId,
+          status: "RUNNING",
+          contractSnapshot: {
+            kind: "video.generate",
+            pageId,
+            params,
+            requestedBy,
+            provider: provider.name,
+          },
+        },
+      });
+      await tx.workflowAttempt.create({
+        data: {
+          id: attemptId,
+          jobId,
+          leaseOwner: "video-api",
+          leaseUntil: new Date(Date.now() + deadlineMs()),
+        },
+      });
+      await tx.videoAsset.create({
+        data: {
+          id: assetId,
+          jobId,
           provider: provider.name,
-          providerJobId: created.providerJobId,
+          prompt: params.prompt,
+          params: {
+            duration: params.duration,
+            aspectRatio: params.aspectRatio,
+            width: params.width,
+            height: params.height,
+            scriptVersion: params.scriptVersion,
+            ...(provider.name === "fal" && { phase: "QUEUED" }),
+          },
         },
-      },
+      });
     });
-    await tx.workflowAttempt.create({
-      data: {
-        id: randomUUID(),
-        jobId,
-        leaseOwner: "video-api",
-        leaseUntil: new Date(Date.now() + deadlineMs()),
-        providerJobId: created.providerJobId,
-      },
-    });
-    await tx.videoAsset.create({
-      data: {
-        id: assetId,
-        jobId,
-        provider: provider.name,
-        prompt: params.prompt,
-        params: {
-          duration: params.duration,
-          aspectRatio: params.aspectRatio,
-          width: params.width,
-          height: params.height,
-          scriptVersion: params.scriptVersion,
-        },
-      },
-    });
-  });
+  } catch (err) {
+    if (err.code !== "P2002" || !input.requestId) throw err;
+    const prior = await db.workflowJob.findUnique({ where: { id: jobId } });
+    const snapshot = prior?.contractSnapshot;
+    if (prior?.kind !== "video.generate" || snapshot?.requestedBy !== requestedBy ||
+        snapshot.pageId !== pageId || snapshot.params.prompt !== params.prompt ||
+        snapshot.params.duration !== params.duration || snapshot.params.aspectRatio !== params.aspectRatio ||
+        snapshot.params.scriptVersion !== params.scriptVersion)
+      throw new HttpError(409, "Mã yêu cầu đã dùng cho tác vụ khác.");
+    return getVideoState(db, jobId);
+  }
+  let providerJobId;
+  try {
+    ({ providerJobId } = await provider.createJob(params));
+    if (!providerJobId || typeof providerJobId !== "string")
+      throw new HttpError(502, "Nhà cung cấp chưa xác nhận mã tác vụ.");
+  } catch (err) {
+    const asset = await db.videoAsset.findUniqueOrThrow({ where: { jobId }, include: { job: { include: { attempts: true } } } });
+    const message = err instanceof HttpError ? err.message : "Chưa rõ kết quả gửi. Kiểm tra lịch sử nhà cung cấp trước khi tạo lại.";
+    await finalize(db, asset, "FAILED", { error: message, jobError: "SUBMIT_FAILED" });
+    throw new HttpError(err instanceof HttpError ? err.status : 502, message);
+  }
+  await db.$transaction([
+    db.workflowAttempt.update({ where: { id: attemptId }, data: { providerJobId, leaseUntil: new Date() } }),
+    db.workflowJob.update({
+      where: { id: jobId },
+      data: { contractSnapshot: { kind: "video.generate", pageId, params, requestedBy, provider: provider.name, providerJobId } },
+    }),
+  ]);
   return getVideoState(db, jobId);
 }
 
 // Polls the EXISTING provider job once. Never calls provider.createJob: a
 // timeout or unknown result is reconciled later, not silently re-generated.
-export async function syncVideoJob(db, jobId, { provider = getVideoProvider() } = {}) {
+export async function syncVideoJob(db, jobId, { provider } = {}) {
   const asset = await db.videoAsset.findUnique({
     where: { jobId },
     include: { job: { include: { attempts: true } } },
@@ -161,6 +185,7 @@ export async function syncVideoJob(db, jobId, { provider = getVideoProvider() } 
   if (!asset) throw new HttpError(404, "Không tìm thấy tác vụ video.");
   if (asset.status !== "PENDING") return getVideoState(db, jobId);
   const attempt = asset.job.attempts.find((a) => a.providerJobId) || asset.job.attempts[0];
+  if (!attempt?.providerJobId && attempt?.leaseUntil > new Date()) return getVideoState(db, jobId);
   if (!attempt?.providerJobId)
     return finalize(db, asset, "FAILED", {
       error: "Thiếu provider job ID; không tự sinh lại.",
@@ -168,13 +193,19 @@ export async function syncVideoJob(db, jobId, { provider = getVideoProvider() } 
     });
   let state;
   try {
+    provider ??= getVideoProvider(asset.provider);
     state = await provider.getJob(attempt.providerJobId);
   } catch (e) {
     // Transient provider error: keep PENDING and let the caller retry later.
     if (e instanceof HttpError) throw e;
     throw new HttpError(502, "Không kiểm tra được tác vụ video phía nhà cung cấp.");
   }
-  if (state.status === "RUNNING") {
+  if (state.status === "RUNNING" || state.status === "QUEUED") {
+    if (asset.provider === "fal") {
+      if (state.status === "RUNNING" && asset.params.phase !== "RUNNING")
+        await db.videoAsset.updateMany({ where: { id: asset.id, status: "PENDING" }, data: { params: { ...asset.params, phase: "RUNNING" } } });
+      return getVideoState(db, jobId);
+    }
     if (Date.now() - asset.createdAt.getTime() > deadlineMs())
       return finalize(db, asset, "FAILED", {
         error:
@@ -198,6 +229,8 @@ export async function syncVideoJob(db, jobId, { provider = getVideoProvider() } 
   let probe;
   try {
     probe = await verifyVideo(fetched.bytes);
+    if (asset.provider === "fal" && probe.verification !== "FFPROBE")
+      throw new Error("Cần ffprobe để xác minh MP4 Wan 3.");
   } catch (e) {
     return finalize(db, asset, "FAILED", {
       error: e.message || "MP4 kết quả không hợp lệ.",
@@ -217,6 +250,49 @@ export async function syncVideoJob(db, jobId, { provider = getVideoProvider() } 
   if (result.result?.url !== filePath)
     await rm(path.join(videoDir, filename), { force: true });
   return result;
+}
+
+// Lease only existing provider requests. Busy queues rotate to the back of
+// the batch, and a restarted worker can reclaim an expired lease.
+export async function pollDueVideoJobs(db) {
+  const now = new Date();
+  const due = await db.workflowAttempt.findMany({
+    where: {
+      leaseOwner: "video-api", leaseUntil: { lte: now },
+      job: { mode: "VIDEO_V1", videoAsset: { status: "PENDING" } },
+    },
+    select: { id: true, jobId: true, providerJobId: true },
+    orderBy: { leaseUntil: "asc" }, take: 5,
+  });
+  for (const attempt of due) {
+    if (attempt.providerJobId) {
+      const claim = await db.workflowAttempt.updateMany({
+        where: { id: attempt.id, leaseUntil: { lte: now } },
+        data: { leaseUntil: new Date(Date.now() + 30_000) },
+      });
+      if (!claim.count) continue;
+    }
+    try {
+      await syncVideoJob(db, attempt.jobId);
+    } catch (err) {
+      console.error("Video poll:", attempt.jobId, err.status || err.name);
+    }
+  }
+}
+
+export function startVideoWorker(db) {
+  let stopped = false;
+  let timer;
+  async function tick() {
+    try { await pollDueVideoJobs(db); }
+    catch (err) { console.error("Video worker:", err.code || err.name); }
+    if (!stopped) {
+      timer = setTimeout(tick, 15_000);
+      timer.unref();
+    }
+  }
+  void tick();
+  return () => { stopped = true; clearTimeout(timer); };
 }
 
 async function finalize(db, asset, status, fields = {}) {

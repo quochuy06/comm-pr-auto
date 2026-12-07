@@ -2,6 +2,7 @@ import { Router } from "express";
 import prisma from "../prisma.js";
 import { HttpError } from "../lib/errors.js";
 import { roles } from "../middleware/auth.js";
+import { videoGenerationOptions } from "../services/video/provider.js";
 import videoScriptRoutes from "./videoScriptRoutes.js";
 import { createVideoJob, syncVideoJob, getVideoState, listVideoJobs } from "../services/videoJobs.js";
 import { approveVideo } from "../services/videoApprovals.js";
@@ -17,6 +18,8 @@ const idOf = (req) => {
     throw new HttpError(400, "ID tác vụ video không hợp lệ.");
   return req.params.id;
 };
+
+router.get("/options", (_req, res) => res.json({ success: true, data: videoGenerationOptions() }));
 
 router.get("/jobs", async (req, res) => {
   res.json({ success: true, data: await listVideoJobs(prisma, { limit: req.query.limit }) });
