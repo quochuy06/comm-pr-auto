@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, send, errorMessage, useResource } from "@/lib/api";
 import type { VideoJob } from "@/lib/types";
 import { PageTitle, Notice, Empty, dateTime } from "@/components/ui";
@@ -7,6 +7,7 @@ import { useAuth } from "@/components/shell";
 import VideoScriptPanel from "./script-panel";
 
 const statusLabel: Record<string, string> = {
+  QUEUED: "Đang chờ trong hàng đợi",
   PENDING: "Đang sinh",
   SUCCEEDED: "Hoàn tất",
   FAILED: "Thất bại",
@@ -55,7 +56,7 @@ function JobDetail({
     <div className="stack">
       {job.status === "PENDING" && (
         <p className="notice info">
-          Video đang được sinh. Trang tự cập nhật trạng thái mỗi 10 giây cho
+          {job.params.phase === "QUEUED" ? "fal đã nhận yêu cầu và đang xếp hàng." : "Video đang được sinh."} Trang tự cập nhật trạng thái mỗi 10 giây cho
           đến khi hoàn tất.
         </p>
       )}
@@ -138,6 +139,7 @@ function JobDetail({
 }
 
 export default function VideoStudioPage() {
+  const submission = useRef<{ signature: string; id: string } | null>(null);
   const user = useAuth();
   const writable = user?.role === "ADMIN" || user?.role === "EDITOR";
   const canApprove = user?.role === "ADMIN" || user?.role === "REVIEWER";
@@ -149,6 +151,7 @@ export default function VideoStudioPage() {
   const [expanded, setExpanded] = useState("");
   const { data: schedules, error: scheduleError, refresh: refreshSchedules } = useResource<Schedule[]>("/video/schedules");
 
+  const { data: options, error: optionsError } = useResource<{ provider: string; enabled: boolean; maxDuration: number }>("/video/options");
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     let active = true;
@@ -179,14 +182,15 @@ export default function VideoStudioPage() {
       if (document.hidden) return;
       ids.forEach((jobId) => {
         api<VideoJob>(`/video/jobs/${jobId}`)
-          .then((state) =>
+          .then((state) => {
+            setLoadError("");
             setJobs((prev) =>
               prev
                 ? prev.map((job) => (job.jobId === jobId ? state : job))
                 : prev,
-            ),
-          )
-          .catch(() => undefined); // sẽ thử lại ở chu kỳ sau
+            );
+          })
+          .catch((err: unknown) => setLoadError(errorMessage(err)));
       });
     }, 10000);
     return () => clearInterval(timer);
@@ -218,16 +222,22 @@ export default function VideoStudioPage() {
     setError("");
     setNotice("");
     try {
-      const job = await send<VideoJob>("/video/jobs", "POST", {
+      const input = {
         prompt: f.get("prompt"),
         duration: Number(f.get("duration")),
         aspectRatio: f.get("aspectRatio"),
-      });
+      };
+      const signature = JSON.stringify(input);
+      if (submission.current?.signature !== signature)
+        submission.current = { signature, id: crypto.randomUUID() };
+      const job = await send<VideoJob>("/video/jobs", "POST", { ...input, requestId: submission.current.id });
+      submission.current = null;
       setJobs((prev) =>
         prev ? [job, ...prev.filter((j) => j.jobId !== job.jobId)] : [job],
       );
       setExpanded(job.jobId);
-      setNotice("Đã gửi yêu cầu tạo video. Trạng thái sẽ tự cập nhật.");
+      if (job.status === "FAILED") setError(job.error || "Tác vụ video thất bại.");
+      else setNotice("Đã ghi nhận yêu cầu tạo video.");
       form.reset();
     } catch (err) {
       setError(errorMessage(err));
@@ -245,7 +255,7 @@ export default function VideoStudioPage() {
       <p className="notice info">
         Lịch đã lưu sẽ dùng khi kết nối workflow đăng video lên Facebook (HUY-WF03).
       </p>
-      <Notice error={error || loadError || scheduleError} />
+      <Notice error={error || loadError || scheduleError || optionsError} />
       {notice && (
         <p role="status" className="notice success">
           {notice}
@@ -255,6 +265,12 @@ export default function VideoStudioPage() {
       <div className="grid two">
         <section className="card">
           <h2>Tạo video mới</h2>
+          {options?.provider === "fal" && (
+            <p className="notice info">
+              Wan 3 · 720p. {options.enabled ? "Tạo từ Studio dùng API tính phí theo thời lượng." : "API tính phí đang tắt."}{" "}
+              <a href="https://fal.ai/sandbox?models=d9ohpgcregj2ncqltp7g&op=video.text_to_video" target="_blank" rel="noreferrer">Mở fal Sandbox</a> để kiểm tra lượt miễn phí.
+            </p>
+          )}
           {!writable && (
             <p className="notice">
               Tạo video cần tài khoản biên tập viên hoặc quản trị viên.
@@ -262,7 +278,7 @@ export default function VideoStudioPage() {
           )}
           <form onSubmit={create}>
             <fieldset
-              disabled={busy || !writable}
+              disabled={busy || !writable || !options?.enabled}
               style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
             >
               <div className="field">
@@ -283,22 +299,18 @@ export default function VideoStudioPage() {
               <div className="grid two">
                 <div className="field">
                   <label htmlFor="video-duration">Thời lượng</label>
-                  <select
+                  <input type="number" required min={3} max={options?.maxDuration ?? 30}
                     id="video-duration"
                     name="duration"
-                    defaultValue="8"
-                  >
-                    <option value="5">5 giây</option>
-                    <option value="8">8 giây</option>
-                    <option value="10">10 giây</option>
-                  </select>
+                    defaultValue="5"
+                  />
                 </div>
                 <div className="field">
                   <label htmlFor="video-aspect">Tỷ lệ khung hình</label>
                   <select
                     id="video-aspect"
                     name="aspectRatio"
-                    defaultValue="16:9"
+                    defaultValue="9:16"
                   >
                     <option value="16:9">16:9 — ngang</option>
                     <option value="9:16">9:16 — dọc</option>
@@ -306,7 +318,7 @@ export default function VideoStudioPage() {
                   </select>
                 </div>
               </div>
-              <button disabled={busy || !writable} className="btn full">
+              <button disabled={busy || !writable || !options?.enabled} className="btn full">
                 {busy ? "Đang gửi yêu cầu…" : "Tạo video"}
               </button>
             </fieldset>
@@ -345,7 +357,7 @@ export default function VideoStudioPage() {
                   <article className="card" key={job.jobId}>
                     <div className="row between wrap">
                       <div className="row wrap">
-                        <VideoStatusBadge status={job.status} />
+                        <VideoStatusBadge status={job.status === "PENDING" && job.params.phase === "QUEUED" ? "QUEUED" : job.status} />
                         <span className="muted">
                           Nhà cung cấp: {job.provider}
                         </span>
