@@ -7,6 +7,7 @@ import { captureKnowledgeGaps, saveKnowledgeGapReport } from "../src/services/kn
 import { summarizeKnowledgeGaps } from "../src/services/knowledgeGapMetrics.js";
 import { createArtifact } from "../src/services/expansion.js";
 import { syncFacebookMetrics, metricSyncCandidates } from "../src/services/facebookMetricSync.js";
+import { collectFacebookMetrics, discoverFacebookPosts } from "../src/services/facebookCommunity.js";
 import { reconciliationCandidates, inspectUncertainSend, confirmUncertainSend } from "../src/services/sendingReconciliation.js";
 import { publicationHash } from "../src/services/expansion.js";
 import { createFacebookClient, FacebookError } from "../src/services/facebook.js";
@@ -25,6 +26,50 @@ test("G3 adapter replies bind to parent and classify quota without returning pro
   const denied = createFacebookClient({ pageId: "123", token: "synthetic", version: "v26.0" }, async () => ({ ok: false, status: 429,
     json: async () => ({ error: { code: 613, message: "SENSITIVE_PROVIDER_TEXT" } }) }));
   await assert.rejects(denied.identity(), error => error.metadata.graphCode === 613 && !error.message.includes("SENSITIVE"));
+});
+
+test("G3 metrics skip imported posts and deduplicate an overlapping manual refresh", { skip: process.env.RUN_DB_TESTS !== "true", timeout: 10000 }, async () => {
+  const pageId = "99812345013";
+  const now = new Date();
+  const posts = [];
+  const importedId = `${pageId}_123`;
+  const metrics = { reactions: 0, comments: 1, shares: null, views: null };
+  try {
+    const post = await db.post.create({ data: { topic: "Metrics", headline: "Test", content: "Test", status: "PUBLISHED" } });
+    posts.push(post.id);
+    const schedule = await db.postSchedule.create({ data: { postId: post.id, pageId, target: "FACEBOOK", status: "PUBLISHED",
+      scheduledAt: now, publishedAt: now, attemptedAt: now, externalPostId: `${pageId}_456`, contentHash: "fixture" } });
+    const client = { pageId, identity: async () => ({ pageId }), metrics: async () => metrics,
+      publishedPosts: async () => ({ complete: true, posts: [{ id: importedId, from: { id: pageId }, created_time: now.toISOString() }] }) };
+    await discoverFacebookPosts(db, client);
+    const imported = await db.postSchedule.findUniqueOrThrow({ where: { externalPostId: importedId } });
+    posts.push(imported.postId);
+    assert.deepEqual(await metricSyncCandidates(db, pageId), [{ id: schedule.id }]);
+    assert.equal((await syncFacebookMetrics(db, imported.id, pageId, { clientFactory: () => assert.fail("Imported post reached Meta") })).status, "IGNORED");
+
+    // Both callers finish their external read before either one can save.
+    let reads = 0;
+    const ready = Promise.withResolvers();
+    const concurrentClient = { ...client, metrics: async () => {
+      if (++reads === 2) ready.resolve();
+      await ready.promise;
+      return metrics;
+    } };
+    const [workflow, manual] = await Promise.all([
+      syncFacebookMetrics(db, schedule.id, pageId, { clientFactory: () => concurrentClient }),
+      collectFacebookMetrics(db, schedule.id, concurrentClient),
+    ]);
+    assert.ok(["SYNCED", "FRESH"].includes(workflow.status));
+    assert.equal(await db.facebookMetricSnapshot.count({ where: { scheduleId: schedule.id } }), 1);
+    assert.deepEqual(manual.metrics, metrics);
+
+    const justBeforeManual = new Date(Date.now() - 1000);
+    await db.facebookMetricSnapshot.update({ where: { id: manual.id }, data: { capturedAt: justBeforeManual } });
+    assert.notEqual((await collectFacebookMetrics(db, schedule.id, client)).id, manual.id);
+    assert.deepEqual((await collectFacebookMetrics(db, imported.id, client)).metrics, metrics);
+  } finally {
+    await db.post.deleteMany({ where: { id: { in: posts } } });
+  }
 });
 
 test("G3 DB: report isolation, replay, metrics dedupe and evidence-only reconciliation", { skip: process.env.RUN_DB_TESTS !== "true" }, async () => {
