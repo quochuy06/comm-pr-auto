@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
+import { publicationHash } from '../backend/src/services/expansion.js';
 const require=createRequire(new URL('../backend/package.json',import.meta.url));
 require('dotenv').config({path:'backend/.env',quiet:true});
 const {PrismaClient}=require('@prisma/client');const db=new PrismaClient();
@@ -29,7 +30,7 @@ try {
   const login=await fetch('http://localhost:5000/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:account.email,password:account.password})});if(!login.ok)throw Error('Login failed');cookie=login.headers.get('set-cookie').split(';')[0];
   campaign=await api('/campaigns','POST',{name:tag,description:'Chiến dịch kiểm thử: khuyến khích sinh viên đọc sách. Không có ưu đãi hoặc lịch sự kiện thực tế.'});ids.push(campaign.id);
   const source=await db.post.create({data:{campaignId:campaign.id,topic:tag,headline:'Cùng đọc sách mỗi ngày',content:'Dành thời gian đọc sách mỗi ngày là một gợi ý để khám phá kiến thức. Hãy chọn cuốn sách bạn yêu thích và chia sẻ cảm nhận với bạn bè.',status:'APPROVED',approvedBy:'TEST_FIXTURE',bannerUrl:'https://example.invalid/fixture.jpg',imageStatus:'MANUAL',imagePrompt:'An open book on a wooden desk'}});ids.push(source.id);
-  const schedule=await api(`/posts/${source.id}/schedule`,'POST',{scheduledAt:new Date().toISOString()});ids.push(schedule.id);
+  const schedule=await db.postSchedule.create({data:{postId:source.id,target:'SIMULATOR',scheduledAt:new Date(),contentHash:publicationHash(source)}});ids.push(schedule.id);
   const tick=await fetch('http://localhost:5678/webhook/publish-due',{method:'POST',headers:{'x-comm-token':process.env.N8N_CALLBACK_SECRET,'content-type':'application/json'},body:'{}'});
   if(!tick.ok)throw Error('Publisher webhook '+tick.status);
   for(let i=0;i<40;i++){if((await db.post.findUnique({where:{id:source.id}})).status==='PUBLISHED')break;await new Promise(r=>setTimeout(r,500));}

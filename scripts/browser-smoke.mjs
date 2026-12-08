@@ -22,7 +22,6 @@ for (const [route, title] of [
   ["/planning", "Kế hoạch & lịch đăng"],
   ["/insights", "Chuyển thể & báo cáo"],
   ["/approval", "Hàng đợi duyệt"],
-  ["/simulator", "Feed & bình luận"],
   ["/alerts", "Cảnh báo rủi ro"],
   ["/settings", "Cài đặt xử lý"],
 ]) {
@@ -53,7 +52,6 @@ for (const route of [
   "/planning",
   "/insights",
   "/approval",
-  "/simulator",
   "/alerts",
   "/settings",
 ]) {

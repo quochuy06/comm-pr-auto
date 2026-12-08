@@ -95,7 +95,7 @@ function AlertCard({
               }}
             >
               <label htmlFor={`statement-${a.id}`} className="hint mb">
-                Kiểm tra dữ kiện và hiệu đính trước khi đăng.
+                Kiểm tra dữ kiện và hiệu đính trước khi duyệt nội bộ.
               </label>
               <textarea
                 id={`statement-${a.id}`}
@@ -112,7 +112,7 @@ function AlertCard({
               {a.status === "PENDING_APPROVAL" && canReview && (
                 <div className="row wrap mt">
                   <button className="btn" disabled={busy}>
-                    Duyệt và đăng phản hồi trên feed
+                    Duyệt thông cáo nội bộ
                   </button>
                   <button
                     type="button"
