@@ -19,7 +19,7 @@ type PlanResult = {
   groundedSources?: { id: string; version: number }[];
 };
 type Plan = { id: string; status: string; campaign?: Campaign; result?: PlanResult; createdPosts?: Record<string, string>; job?: { error?: string } };
-type Schedule = { id: string; status: string; scheduledAt: string; error?: string; target: string; pageId?: string; externalPostId?: string; permalink?: string; post: Post };
+type Schedule = { id: string; status: string; scheduledAt: string; error?: string; pageId?: string; permalink?: string; post: Post };
 export default function PlanningPage() {
   const user = useAuth();
   const editor = user?.role !== "REVIEWER";
@@ -27,13 +27,13 @@ export default function PlanningPage() {
   const campaigns = useResource<Campaign[]>("/campaigns");
   const plans = useResource<Plan[]>("/artifacts?kind=planning", 5000);
   const posts = useResource<Post[]>("/posts?status=APPROVED", 5000);
-  const schedules = useResource<Schedule[]>("/schedules", 5000);
+  const schedules = useResource<Schedule[]>("/schedules?target=FACEBOOK", 5000);
   const facebook = useResource<{ connected: boolean; pageId?: string; pageName?: string; error?: string }>("/facebook/connection");
   const prConfig = useResource<PrConfig>("/pr/config", 15000);
   const prContents = useResource<PrContent[]>("/pr/content?status=APPROVED", 15000);
   const approvedPr = prContents.data?.filter(item => item.pageId === facebook.data?.pageId && item.approvedVersion === item.version) ?? [];
   const { data: pageHealth } = useResource<{ status: string; message: string; checkedAt: string }>("/facebook/connection/status", 60000);
-  const [target, setTarget] = useState("SIMULATOR");
+  const connectedPage = facebook.data?.connected === true ? facebook.data : null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -44,7 +44,7 @@ export default function PlanningPage() {
     finally { setBusy(false); }
   }
   return <>
-    <PageTitle title="Kế hoạch & lịch đăng" description="Lập ý tưởng, duyệt kế hoạch và đặt giờ xuất bản lên feed mô phỏng hoặc Facebook Page." />
+    <PageTitle title="Kế hoạch & lịch đăng" description="Lập ý tưởng, duyệt kế hoạch và đặt giờ đăng bài lên Facebook Page." />
     <Notice error={error || campaigns.error || plans.error || schedules.error || posts.error} message={message} />
     <div className="grid two">
       {editor && <section className="card"><h2>Lập kế hoạch với AI</h2><form onSubmit={e => {
@@ -56,23 +56,24 @@ export default function PlanningPage() {
         <div className="field"><label htmlFor="plan-count">Số ý tưởng</label><input id="plan-count" name="count" type="number" min={1} max={20} defaultValue={5} required /></div>
         <button className="btn" disabled={busy}>Tạo kế hoạch</button>
       </form></section>}
-      <section className="card"><h2>Đặt lịch bài đã duyệt</h2><p className="muted">Giờ theo múi giờ thiết bị. Workflow kiểm tra mỗi phút. Lịch trễ quá 24 giờ cần đặt lại.</p><form onSubmit={e => {
-        e.preventDefault(); const f = new FormData(e.currentTarget); const value = String(f.get("scheduledAt"));
+      <section className="card"><h2>Đặt lịch đăng Facebook</h2><p className="muted">Giờ theo múi giờ thiết bị. Workflow kiểm tra mỗi phút. Lịch trễ quá 24 giờ cần đặt lại.</p><form onSubmit={e => {
+        e.preventDefault();
+        if (!connectedPage || busy) return;
+        const f = new FormData(e.currentTarget); const value = String(f.get("scheduledAt"));
         const [contentId, expectedVersion] = String(f.get("prContent") ?? "").split(":");
         void action(`/posts/${f.get("postId")}/schedule`, "POST", {
-          scheduledAt: new Date(value).toISOString(), target, confirmFacebook: f.get("confirmFacebook") === "on",
+          scheduledAt: new Date(value).toISOString(), target: "FACEBOOK", confirmFacebook: f.get("confirmFacebook") === "on",
           ...(contentId ? { pr: { contentId, expectedVersion: Number(expectedVersion) } } : {}),
         });
       }}>
-        <div className="field"><label htmlFor="schedule-target">Nơi xuất bản</label><select id="schedule-target" value={target} onChange={e => setTarget(e.target.value)}><option value="SIMULATOR">Feed mô phỏng</option><option value="FACEBOOK" disabled={!facebook.data?.connected}>Facebook Page{facebook.data?.pageName ? ` — ${facebook.data.pageName}` : ""}</option></select></div>
         <p className="muted">{facebook.loading ? "Đang kiểm tra kết nối Facebook…" : facebook.data?.connected ? `Đã kết nối ${facebook.data.pageName} · Page ${facebook.data.pageId}` : facebook.data?.error || facebook.error || "Facebook chưa kết nối."}</p>
         {pageHealth && <p className={pageHealth.status === "OK" ? "muted" : "notice error"}>
           Kiểm tra định kỳ lúc {dateTime(pageHealth.checkedAt)}. {pageHealth.message}
         </p>}
         <button type="button" className="btn secondary small" onClick={facebook.refresh}>Kiểm tra lại kết nối</button>
-        <div className="field"><label htmlFor="schedule-post">Bài đã duyệt</label><select id="schedule-post" name="postId" required><option value="">Chọn bài</option>{posts.data?.filter(p => target !== "FACEBOOK" || p.platform === "Facebook").map(p => <option key={p.id} value={p.id}>{p.headline || p.topic}</option>)}</select></div>
+        <div className="field"><label htmlFor="schedule-post">Bài đã duyệt</label><select id="schedule-post" name="postId" required><option value="">Chọn bài</option>{posts.data?.filter(p => p.platform === "Facebook").map(p => <option key={p.id} value={p.id}>{p.headline || p.topic}</option>)}</select></div>
         <div className="field"><label htmlFor="schedule-time">Ngày giờ đăng</label><input id="schedule-time" name="scheduledAt" type="datetime-local" required /></div>
-        {target === "FACEBOOK" && <div className="field">
+        <div className="field">
           <label htmlFor="schedule-pr">Comment PR sau khi bài đã đăng</label>
           <select id="schedule-pr" name="prContent" disabled={!prConfig.data || prConfig.data.mode === "OFF"}>
             <option value="">Không kèm comment PR</option>
@@ -87,9 +88,9 @@ export default function PlanningPage() {
             {" "}<Link href="/studio/pr">Mở Studio PR</Link>
           </p>
           <Notice error={prConfig.error || prContents.error} />
-        </div>}
-        {target === "FACEBOOK" && <div className="field"><label className="check-row"><input type="checkbox" name="confirmFacebook" required /> Tôi xác nhận đăng công khai nội dung và ảnh đã duyệt lên {facebook.data?.pageName} vào giờ đã chọn.</label></div>}
-        <button className="btn" disabled={busy || (target === "FACEBOOK" && !facebook.data?.connected)}>Lưu lịch đăng</button>
+        </div>
+        <div className="field"><label className="check-row"><input key={connectedPage?.pageId ?? "disconnected"} type="checkbox" name="confirmFacebook" disabled={!connectedPage} required /> Tôi xác nhận đăng công khai nội dung và ảnh đã duyệt lên {connectedPage?.pageName || "Facebook Page"} vào giờ đã chọn.</label></div>
+        <button className="btn" disabled={busy || !connectedPage}>Lưu lịch đăng</button>
       </form></section>
     </div>
     <section className="stack mt"><h2>Kế hoạch chiến dịch</h2>
@@ -111,10 +112,10 @@ export default function PlanningPage() {
         </div>)}
       </article>)}
     </section>
-    <section className="stack mt"><h2>Lịch xuất bản</h2>{!schedules.data?.length && <Empty>Chưa có lịch đăng.</Empty>}
+    <section id="publication-schedules" className="stack mt"><h2>Lịch đăng Facebook</h2>{!schedules.data?.length && <Empty>Chưa có lịch đăng.</Empty>}
       {schedules.data?.map(s => <article className="card" key={s.id}>
         <div className="row between wrap"><strong>{s.post.headline || s.post.topic}</strong><Badge value={s.status} /></div>
-        <p>{dateTime(s.scheduledAt)} · {s.target === "FACEBOOK" ? `Facebook Page ${s.pageId}` : "Feed mô phỏng"}</p>
+        <p>{dateTime(s.scheduledAt)}{s.pageId && ` · Facebook Page ${s.pageId}`}</p>
         {s.permalink && <a href={s.permalink} target="_blank" rel="noopener noreferrer" className="btn secondary small">Xem bài trên Facebook</a>}
         {s.error && <p className="notice error">{s.error}</p>}
         {s.status === "UNCERTAIN" && <p>Kiểm tra Page trước khi xử lý tiếp. Hệ thống giữ nguyên bài và không tự gửi lại.</p>}

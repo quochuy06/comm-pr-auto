@@ -99,8 +99,7 @@ export function ImageAssessment({
           <summary>Sửa hoặc kiểm tra lại ảnh</summary>
           {published && (
             <p className="hint mt">
-              Thao tác này đưa bài về chờ duyệt và tạm ẩn khỏi feed trong lúc
-              kiểm tra.
+              Thao tác này đưa bài về chờ duyệt để kiểm tra lại ảnh.
             </p>
           )}
           <form
