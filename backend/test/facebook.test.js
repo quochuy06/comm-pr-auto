@@ -58,6 +58,20 @@ test("Facebook durable publication prevents duplicate sends, locks edits and ret
   const ids = [], users = [];
   let server;
   let sequence = Date.now();
+  const testEnv = {
+    N8N_CALLBACK_SECRET: randomUUID(),
+    FACEBOOK_PAGE_ID: config.pageId,
+    FACEBOOK_PAGE_ACCESS_TOKEN: config.token,
+    FACEBOOK_GRAPH_API_VERSION: config.version,
+  };
+  const previousEnv = Object.fromEntries(Object.keys(testEnv).map(key => [key, process.env[key]]));
+  Object.assign(process.env, testEnv);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previousEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
   async function fixture(overrides = {}) {
     const p = await prisma.post.create({ data: { ...post, topic: "facebook-test", bannerUrl: "/media/abc.jpg", status: "APPROVED", approvedBy: "reviewer", ...overrides } });
     ids.push(p.id);
@@ -105,13 +119,28 @@ test("Facebook durable publication prevents duplicate sends, locks edits and ret
     await prisma.session.create({ data: { tokenHash: tokenHash(token), userId: u.id, expiresAt: new Date(Date.now() + 60000) } });
     const req = (path, body = {}, method = "POST", auth = true) => fetch(base + path, { method, headers: { "content-type": "application/json", ...(auth ? { cookie: `comm_session=${token}` } : {}) }, body: JSON.stringify(body) });
     assert.equal((await req(`/posts/${uncertain.postId}/review-image`)).status, 409);
-    assert.equal((await req(`/posts/${uncertain.postId}/schedule`, { scheduledAt: new Date().toISOString() })).status, 409);
+    const posting = { scheduledAt: new Date(Date.now() + 3600000).toISOString(), target: "FACEBOOK", confirmFacebook: true };
+    assert.equal((await req(`/posts/${uncertain.postId}/schedule`, posting)).status, 409);
     assert.equal((await req(`/schedules/${uncertain.id}`, {}, "DELETE")).status, 409);
     assert.equal((await req(`/schedules/${uncertain.id}/reconcile`, { externalPostId: "123_999" }, "POST", false)).status, 401);
     const fresh = await fixture();
-    assert.equal((await req(`/posts/${fresh.postId}/schedule`, { scheduledAt: new Date().toISOString(), target: "FACEBOOK" })).status, 400);
-    const simulator = await req(`/posts/${fresh.postId}/schedule`, { scheduledAt: new Date().toISOString() });
-    assert.equal(simulator.status, 200); assert.equal((await simulator.json()).data.target, "SIMULATOR");
+    const pathToSchedule = `/posts/${fresh.postId}/schedule`;
+    await prisma.postSchedule.update({ where: { id: fresh.id }, data: { target: "SIMULATOR", pageId: null } });
+    assert.equal((await req(pathToSchedule, { ...posting, target: "SIMULATOR" })).status, 400);
+    assert.equal((await req(pathToSchedule, { ...posting, target: undefined })).status, 400);
+    assert.equal((await req(pathToSchedule, { ...posting, confirmFacebook: false })).status, 400);
+    const onlyFacebook = await fetch(`${base}/schedules?target=FACEBOOK`, { headers: { cookie: `comm_session=${token}` } });
+    assert.equal(onlyFacebook.status, 200);
+    const { data: facebookSchedules } = await onlyFacebook.json();
+    assert.ok(facebookSchedules.some(row => row.id === saved.id));
+    assert.ok(facebookSchedules.every(row => row.target === "FACEBOOK"));
+    assert.equal((await prisma.postSchedule.findUnique({ where: { id: fresh.id } })).target, "SIMULATOR");
+    const scheduled = await req(pathToSchedule, posting);
+    assert.equal(scheduled.status, 200);
+    const { data: facebookSchedule } = await scheduled.json();
+    assert.equal(facebookSchedule.target, "FACEBOOK");
+    assert.equal(facebookSchedule.pageId, config.pageId);
+    assert.equal(facebookSchedule.status, "PENDING");
 
     const reconciled = await reconcileFacebookPost(prisma, uncertain.id, "123_999", "reviewer", { verifyPost: async () => ({ externalPostId: "123_999", permalink: "https://www.facebook.com/123_999" }) });
     assert.equal(reconciled.status, "PUBLISHED");
@@ -122,20 +151,6 @@ test("Facebook durable publication prevents duplicate sends, locks edits and ret
     assert.equal((await prisma.postSchedule.findUnique({ where: { id: crashed.id } })).status, "UNCERTAIN");
     assert.equal((await run(crashed)).status, "IGNORED");
 
-    const testEnv = {
-      N8N_CALLBACK_SECRET: randomUUID(),
-      FACEBOOK_PAGE_ID: config.pageId,
-      FACEBOOK_PAGE_ACCESS_TOKEN: config.token,
-      FACEBOOK_GRAPH_API_VERSION: config.version,
-    };
-    const previousEnv = Object.fromEntries(Object.keys(testEnv).map(key => [key, process.env[key]]));
-    Object.assign(process.env, testEnv);
-    t.after(() => {
-      for (const [key, value] of Object.entries(previousEnv)) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
-    });
     const filename = `${randomUUID()}.jpg`;
     const mediaFile = path.join(mediaDir, filename);
     const bytes = Buffer.alloc(256);

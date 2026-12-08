@@ -6,6 +6,7 @@ import { send, useResource, errorMessage } from "@/lib/api";
 import type { Campaign, Post } from "@/lib/types";
 import { PageTitle, Notice, Banner, Badge, Empty } from "@/components/ui";
 import { ImageAssessment } from "@/components/image-assessment";
+import { FacebookPostControls } from "@/components/facebook";
 import { useAuth } from "@/components/shell";
 function Preview({ id }: { id: string }) {
   const {
@@ -105,12 +106,14 @@ function Preview({ id }: { id: string }) {
             </button>
           </form>
         )}
-      <Link
-        className="btn secondary"
-        href={post.status === "APPROVED" ? "/planning" : ["PUBLISHED", "CRISIS_ALERT"].includes(post.status) ? "/simulator" : "/approval"}
-      >
-        {post.status === "APPROVED" ? "Đặt lịch đăng" : ["PUBLISHED", "CRISIS_ALERT"].includes(post.status) ? "Xem trên feed" : "Mở hàng đợi duyệt"}
-      </Link>
+      {["PUBLISHED", "CRISIS_ALERT"].includes(post.status) && post.schedule?.target === "FACEBOOK" && (
+        <FacebookPostControls post={post} refresh={refresh} />
+      )}
+      {post.status === "APPROVED" && <Link className="btn secondary" href="/planning">Đặt lịch đăng Facebook</Link>}
+      {post.status === "CRISIS_ALERT" && <Link className="btn secondary" href="/alerts">Xem cảnh báo</Link>}
+      {!["APPROVED", "PUBLISHED", "CRISIS_ALERT"].includes(post.status) && (
+        <Link className="btn secondary" href="/approval">Mở hàng đợi duyệt</Link>
+      )}
     </div>
   );
 }
@@ -125,7 +128,7 @@ export default function StudioPage() {
     <>
       <PageTitle
         title="Content Studio"
-        description="Từ ý tưởng đến bài PR: tạo nội dung, chọn hình ảnh và kiểm tra trước khi đưa lên feed."
+        description="Tạo nội dung và chọn hình ảnh trước khi duyệt đăng Facebook."
       >
         <Link className="btn secondary" href="/studio/pr">
           Bình luận PR (nội bộ)
