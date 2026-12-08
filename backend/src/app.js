@@ -21,7 +21,7 @@ import keywordRoutes from "./routes/keywordRoutes.js";
 import documentRoutes from "./routes/documentRoutes.js";
 import retrievalRoutes from "./routes/retrievalRoutes.js";
 import replyDecisionRoutes from "./routes/replyDecisionRoutes.js";
-import videoScheduleRoutes from "./routes/videoScheduleRoutes.js";
+import videoScheduleRoutes, { videoPublishInternal } from "./routes/videoScheduleRoutes.js";
 import prRoutes, { prInternal } from "./routes/prRoutes.js";
 import expansionRoutes, { expansionInternal } from "./routes/expansionRoutes.js";
 import adviceInternal from "./routes/adviceInternalRoutes.js";
@@ -69,6 +69,7 @@ app.use("/api/workflow-internal/knowledge", internalOnly, knowledgeInternal);
 app.use("/api/workflow-internal/video-script", internalOnly, videoScriptInternal);
 app.use("/api/workflow-internal/page-health", internalOnly, pageHealthInternal);
 app.use("/api/workflow-internal/pr-delivery", internalOnly, prInternal);
+app.use("/api/workflow-internal/video-publishing", internalOnly, videoPublishInternal);
 app.use("/api/workflow-internal/advice", internalOnly, adviceInternal);
 app.post("/api/webhooks/contract-v1", internalOnly, async (req,res) => {
   res.json({success:true,data:await finalizeContractJob(prisma,req.body)});

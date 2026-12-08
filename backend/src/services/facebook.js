@@ -26,8 +26,8 @@ export function facebookLink(postId, pageId) {
   if (!new RegExp(`^${pageId}_\\d+$`).test(postId)) throw new FacebookError("Facebook chưa trả ID bài hợp lệ; cần đối soát.", true);
   return `https://www.facebook.com/${postId}`;
 }
-export function createFacebookClient(config = facebookConfig(), fetchImpl = fetch, imageLoader = loadLocalImage) {
-  async function request(path, body, token = config.token) {
+export function createFacebookRequest(config, fetchImpl = fetch) {
+  return async function request(path, body, token = config.token) {
     let response, data;
     try {
       response = await fetchImpl(`https://graph.facebook.com/${config.version}/${path}`, {
@@ -44,7 +44,11 @@ export function createFacebookClient(config = facebookConfig(), fetchImpl = fetc
         { httpStatus: response.status, graphCode: Number.isFinite(code) ? code : undefined });
     }
     return data;
-  }
+  };
+}
+
+export function createFacebookClient(config = facebookConfig(), fetchImpl = fetch, imageLoader = loadLocalImage) {
+  const request = createFacebookRequest(config, fetchImpl);
   async function identity() {
     const page = await request("me?fields=id,name");
     if (typeof page?.id !== "string") throw new FacebookError("Facebook chưa trả định danh Page hợp lệ.");

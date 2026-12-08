@@ -40,6 +40,20 @@ for (const file of fs
       }
       return;
     }
+    if (file === "huy-03-video-publishing.json") {
+      const [timer, webhook, candidates, , , upload, , , publish, , wait, verify] = w.nodes;
+      assert.equal(timer.parameters.rule.interval[0].field, "seconds");
+      assert.equal(webhook.parameters.authentication, "headerAuth");
+      assert.match(candidates.parameters.url, /\/video-publishing\/candidates$/);
+      assert.match(upload.parameters.url, /\/video-publishing\/upload$/);
+      assert.match(publish.parameters.url, /\/video-publishing\/publish$/);
+      assert.equal(publish.retryOnFail, undefined);
+      assert.equal(wait.type, "n8n-nodes-base.wait");
+      assert.equal(w.connections[wait.name].main[0][0].node, verify.name);
+      assert.match(verify.parameters.url, /\/video-publishing\/verify$/);
+      assert.equal(w.settings.saveDataSuccessExecution, "none");
+      return;
+    }
     if (prDelivery) {
       const [schedule, webhook, candidates, select, send, summary] = w.nodes;
       assert.equal(schedule.type, "n8n-nodes-base.scheduleTrigger");

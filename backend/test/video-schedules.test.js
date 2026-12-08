@@ -18,13 +18,14 @@ import {
 } from "../src/services/videoSchedules.js";
 
 const skip = process.env.RUN_DB_TESTS !== "true";
+const pageId = "99812345678";
 
 test("VideoSchedule: đặt lịch cho asset hoàn tất, chặn trùng/quá khứ/chưa xong, hủy idempotent", { skip }, async () => {
   const jobIds = [];
   const files = [];
   try {
     // Tạo video thật qua mock provider
-    const job = await createVideoJob(db, { prompt: "lịch test", duration: 3 }, { provider: mockProvider, entityId: randomUUID() });
+    const job = await createVideoJob(db, { prompt: "lịch test", duration: 3, aspectRatio: "9:16" }, { provider: mockProvider, entityId: randomUUID() });
     jobIds.push(job.jobId);
     const done = await syncVideoJob(db, job.jobId, { provider: mockProvider });
     assert.equal(done.status, "SUCCEEDED");
@@ -38,26 +39,26 @@ test("VideoSchedule: đặt lịch cho asset hoàn tất, chặn trùng/quá kh�
     jobIds.push(pendingJob.jobId);
 
     await assert.rejects(
-      createVideoSchedule(db, { videoJobId: "khong-ton-tai", scheduledAt: new Date(Date.now() + 3600e3) }),
+      createVideoSchedule(db, { pageId, videoJobId: "khong-ton-tai", scheduledAt: new Date(Date.now() + 3600e3) }),
       (e) => e.status === 404,
     );
     await assert.rejects(
-      createVideoSchedule(db, { videoJobId: pendingJob.jobId, scheduledAt: new Date(Date.now() + 3600e3) }),
+      createVideoSchedule(db, { pageId, videoJobId: pendingJob.jobId, scheduledAt: new Date(Date.now() + 3600e3) }),
       (e) => e.status === 409,
     );
     await assert.rejects(
-      createVideoSchedule(db, { videoJobId: done.jobId, scheduledAt: new Date(Date.now() - 1000) }),
+      createVideoSchedule(db, { pageId, videoJobId: done.jobId, scheduledAt: new Date(Date.now() - 1000) }),
       (e) => e.status === 400,
     );
     await assert.rejects(
-      createVideoSchedule(db, { videoJobId: done.jobId, scheduledAt: new Date(Date.now() + 3600e3), target: "TIKTOK" }),
+      createVideoSchedule(db, { pageId, videoJobId: done.jobId, scheduledAt: new Date(Date.now() + 3600e3), target: "TIKTOK" }),
       (e) => e.status === 400,
     );
 
     const when = new Date(Date.now() + 2 * 3600e3);
-    await assert.rejects(createVideoSchedule(db, { videoJobId: done.jobId, scheduledAt: when }), (e) => e.status === 409);
+    await assert.rejects(createVideoSchedule(db, { pageId, videoJobId: done.jobId, scheduledAt: when }), (e) => e.status === 409);
     await approveVideo(db, done.jobId, { expectedSha256: done.result.sha256, reviewedBy: "video-schedule-test" });
-    const schedule = await createVideoSchedule(db, { videoJobId: done.jobId, scheduledAt: when, createdBy: "huy" });
+    const schedule = await createVideoSchedule(db, { pageId, videoJobId: done.jobId, scheduledAt: when, expectedSha256: done.result.sha256, createdBy: "huy" });
     assert.equal(schedule.status, "PENDING");
     assert.equal(schedule.target, "FACEBOOK_PAGE");
     assert.equal(schedule.video.status, "SUCCEEDED");
@@ -65,7 +66,7 @@ test("VideoSchedule: đặt lịch cho asset hoàn tất, chặn trùng/quá kh�
 
     // Trùng lịch → 409
     await assert.rejects(
-      createVideoSchedule(db, { videoJobId: done.jobId, scheduledAt: when }),
+      createVideoSchedule(db, { pageId, videoJobId: done.jobId, scheduledAt: when, expectedSha256: done.result.sha256 }),
       (e) => e.status === 409,
     );
 
@@ -75,7 +76,7 @@ test("VideoSchedule: đặt lịch cho asset hoàn tất, chặn trùng/quá kh�
     assert.equal((await cancelVideoSchedule(db, schedule.id)).status, "CANCELLED");
 
     // Đã hủy → đặt lịch mới được (slot đã nhả)
-    const rescheduled = await createVideoSchedule(db, { videoJobId: done.jobId, scheduledAt: when, createdBy: "huy" });
+    const rescheduled = await createVideoSchedule(db, { pageId, videoJobId: done.jobId, scheduledAt: when, expectedSha256: done.result.sha256, createdBy: "huy" });
     assert.equal(rescheduled.status, "PENDING");
 
     const all = await listVideoSchedules(db, { status: "PENDING" });
@@ -97,6 +98,10 @@ test("Video approval API allows one recorded review per version and fences stale
   const changedSha = "b".repeat(64);
   const userIds = [];
   let server;
+  const keys = ["FACEBOOK_PAGE_ID", "FACEBOOK_PAGE_ACCESS_TOKEN", "FACEBOOK_GRAPH_API_VERSION"];
+  const previous = keys.map((key) => process.env[key]);
+  [process.env.FACEBOOK_PAGE_ID, process.env.FACEBOOK_PAGE_ACCESS_TOKEN, process.env.FACEBOOK_GRAPH_API_VERSION] =
+    [pageId, "test-only-page-token", "v26.0"];
   try {
     await db.workflowJob.create({ data: {
       id: jobId, kind: "video.generate", entityId: jobId, status: "SUCCEEDED",
@@ -131,9 +136,16 @@ test("Video approval API allows one recorded review per version and fences stale
     assert.equal(states[0].approval.sha256, sha);
     assert.equal(await db.auditLog.count({ where: { entityId: jobId, action: "video_asset.approve" } }), 1);
     const options = { videoJobId: jobId, scheduledAt: new Date(Date.now() + 3600e3), expectedSha256: sha };
+    assert.equal((await call(editor, "/schedules", options)).status, 400);
+    assert.equal((await call(reviewer, "/schedules", { ...options, confirmFacebook: true })).status, 403);
+    options.confirmFacebook = true;
+    options.caption = "Caption QA";
     const created = await call(editor, "/schedules", options);
     assert.equal(created.status, 201);
     const schedule = (await created.json()).data;
+    assert.equal(schedule.pageId, pageId);
+    assert.equal(schedule.caption, options.caption);
+    assert.equal((await fetch(`http://127.0.0.1:${server.address().port}/api/workflow-internal/video-publishing/candidates`)).status, 401);
     await db.videoAsset.update({ where: { jobId }, data: { sha256: changedSha } });
     assert.equal((await getSchedule(db, schedule.id)).approvalCurrent, false);
     assert.equal((await call(reviewer, route, { expectedSha256: sha })).status, 409);
@@ -146,6 +158,10 @@ test("Video approval API allows one recorded review per version and fences stale
     assert.equal((await replacement.json()).data.approvalCurrent, true);
   } finally {
     if (server) await new Promise((resolve) => server.close(resolve));
+    keys.forEach((key, index) => {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
+    });
     const schedules = await db.videoSchedule.findMany({ where: { videoJobId: jobId } });
     await db.auditLog.deleteMany({ where: { entityId: { in: [jobId, ...schedules.map(({ id }) => id)] } } });
     await db.workflowJob.deleteMany({ where: { id: jobId } });

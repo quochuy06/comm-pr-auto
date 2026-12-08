@@ -319,7 +319,7 @@ async function finalize(db, asset, status, fields = {}) {
 
 // ffprobe check of container/codec/duration/dimensions (G4 profile). Falls back
 // to CONTAINER_ONLY when ffprobe is unavailable — recorded in the asset.
-export async function verifyVideo(bytes) {
+export async function verifyVideo(bytes, { forFacebook = false } = {}) {
   if (!Buffer.isBuffer(bytes) || bytes.length < 32)
     throw new Error("Video kết quả quá nhỏ hoặc rỗng.");
   if (bytes.length > MAX_BYTES)
@@ -335,7 +335,7 @@ export async function verifyVideo(bytes) {
       ({ stdout: raw } = await run(
         "ffprobe",
         ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", file],
-        { maxBuffer: 1 << 20 },
+        { maxBuffer: 1 << 20, timeout: 10_000 },
       ));
     } catch (e) {
       if (e.code === "ENOENT")
@@ -360,6 +360,12 @@ export async function verifyVideo(bytes) {
       throw new Error("Thời lượng video không hợp lệ (phải trong khoảng 0–30 giây).");
     if (!(width > 0 && height > 0) || width > 1920 || height > 1920)
       throw new Error("Kích thước video vượt giới hạn 1920px.");
+    if (forFacebook) {
+      const [frames, seconds] = String(stream.avg_frame_rate || "").split("/").map(Number);
+      const fps = frames / seconds;
+      if (duration < 3 || width < 540 || height < 960 || width * 16 !== height * 9 || !(fps >= 24 && fps <= 60))
+        throw new Error("Facebook Reels yêu cầu video dọc 9:16, từ 540 × 960, dài ít nhất 3 giây và 24–60 fps.");
+    }
     return { verification: "FFPROBE", duration, width, height, codec: stream.codec_name || null };
   } finally {
     await rm(dir, { recursive: true, force: true });
