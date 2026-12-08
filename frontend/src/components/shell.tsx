@@ -7,7 +7,6 @@ import {
   Sparkles,
   FolderOpen,
   CheckCheck,
-  MessageSquare,
   Reply,
   ShieldAlert,
   Settings,
@@ -32,7 +31,6 @@ const links = [
   { href: "/knowledge/documents", label: "Tài liệu", icon: FileText },
   { href: "/approval", label: "Hàng đợi duyệt", icon: CheckCheck },
   { href: "/replies", label: "Hàng duyệt trả lời", icon: Reply },
-  { href: "/simulator", label: "Feed & bình luận", icon: MessageSquare },
   { href: "/alerts", label: "Cảnh báo rủi ro", icon: ShieldAlert },
   { href: "/insights", label: "Chuyển thể & báo cáo", icon: LayoutDashboard },
   { href: "/settings", label: "Cài đặt", icon: Settings },
@@ -106,7 +104,6 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               <br />
               Người dùng kiểm soát quyết định
             </p>
-            <span className="badge">Feed & Facebook</span>
           </div>
         </aside>
         <div className="workspace">
@@ -148,7 +145,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             {children}
           </main>
           <footer className="footer">
-            PR Workspace · Bài viết xuất bản theo kênh đã chọn. Phản hồi theo mẫu được quản trị viên bật trước; trường hợp khác cần người duyệt.
+            PR Workspace · Bài viết lên Facebook theo lịch đã xác nhận. Phản hồi theo mẫu được quản trị viên bật trước; trường hợp khác cần người duyệt.
           </footer>
         </div>
       </div>

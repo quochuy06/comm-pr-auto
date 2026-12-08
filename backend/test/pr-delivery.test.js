@@ -6,6 +6,7 @@ import { app } from "../src/app.js";
 import db from "../src/prisma.js";
 import { tokenHash } from "../src/lib/security.js";
 import { publishDueSchedule, reconcileFacebookPost } from "../src/services/facebookPublishing.js";
+import { publicationHash } from "../src/services/expansion.js";
 import { createPrContent, approvePrContent } from "../src/services/pr.js";
 
 test("PR delivery connects confirmed publication, permission, one send, and reconciliation", {
@@ -65,12 +66,16 @@ test("PR delivery connects confirmed publication, permission, one send, and reco
     await approvePrContent(db, content.id, { expectedVersion: content.version, reviewedBy: "reviewer" });
     return { contentId: content.id, expectedVersion: content.version };
   }
-  async function schedule(auth, pr, target = "FACEBOOK", expected = 200) {
+  async function approvedPost() {
     const p = await db.post.create({ data: {
       topic: "PR delivery fixture", headline: "Bài đã duyệt", content: "Nội dung",
       approvedBy: "reviewer", bannerUrl: "/media/fabc.jpg", status: "APPROVED",
     } });
     postIds.push(p.id);
+    return p;
+  }
+  async function schedule(auth, pr, target = "FACEBOOK", expected = 200) {
+    const p = await approvedPost();
     const result = await call(`/posts/${p.id}/schedule`, {
       auth, method: "POST", body: { pr, target, confirmFacebook: true, scheduledAt: new Date(Date.now() - 1000).toISOString() },
     });
@@ -115,8 +120,11 @@ test("PR delivery connects confirmed publication, permission, one send, and reco
     await configure("AUTO");
     await schedule(editor, wrongPage, "FACEBOOK", 409);
     await schedule(editor, selection, "SIMULATOR", 400);
-    const simulator = await schedule(editor, undefined, "SIMULATOR");
-    assert.equal((await publish(simulator)).status, "PUBLISHED");
+    const legacyPost = await approvedPost();
+    const simulator = await db.postSchedule.create({ data: {
+      postId: legacyPost.id, target: "SIMULATOR", scheduledAt: new Date(), contentHash: publicationHash(legacyPost),
+    } });
+    assert.equal((await publish({ ...simulator, updatedAt: simulator.updatedAt.toISOString() })).status, "PUBLISHED");
     assert.equal(await queued(simulator.id), null);
     const noPr = await schedule(editor);
     await publish(noPr);
