@@ -9,7 +9,7 @@ export function FacebookPostControls({ post, refresh }: { post: Post; refresh: (
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const user = useAuth();
   const s = post.schedule;
-  if (s?.target !== "FACEBOOK") return <p className="hint">Bài trên feed mô phỏng</p>;
+  if (s?.target !== "FACEBOOK") return null;
   const snapshot = s.metricSnapshots?.[0];
   async function sync(kind: string) {
     setBusy(true); setError("");

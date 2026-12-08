@@ -71,7 +71,11 @@ router.post("/artifacts/:id/items/:index", editors, async (req, res) => {
   if (result.job) dispatch(result.job);
   res.json({ success: true, data: result.post });
 });
-router.get("/schedules", async (req, res) => res.json({ success: true, data: await prisma.postSchedule.findMany({ orderBy: { scheduledAt: "desc" }, take: 100, include: { post: true } }) }));
+router.get("/schedules", async (req, res) => {
+  const target = req.query.target === undefined ? undefined : choice(req.query.target, ["FACEBOOK", "SIMULATOR"], "Kênh xuất bản");
+  const data = await prisma.postSchedule.findMany({ where: { target }, orderBy: { scheduledAt: "desc" }, take: 100, include: { post: true } });
+  res.json({ success: true, data });
+});
 router.get("/facebook/connection", async (req, res) => {
   try { res.json({ success: true, data: { connected: true, ...await createFacebookClient().identity() } }); }
   catch (e) { res.json({ success: true, data: { connected: false, error: e instanceof FacebookError ? e.message : "Không kiểm tra được kết nối Facebook." } }); }
@@ -83,13 +87,12 @@ router.post("/schedules/:id/reconcile", roles("ADMIN"), async (req, res) => {
 });
 router.post("/posts/:id/schedule", roles("ADMIN", "EDITOR", "REVIEWER"), async (req, res) => {
   const scheduledAt = dateInput(req.body.scheduledAt, "Giờ đăng");
-  const target = choice(req.body.target ?? "SIMULATOR", ["SIMULATOR", "FACEBOOK"], "Kênh xuất bản");
-  let pageId = null;
-  if (target === "FACEBOOK") {
-    if (req.body.confirmFacebook !== true) throw new HttpError(400, "Cần xác nhận bài sẽ được đăng công khai lên Facebook.");
-    try { pageId = facebookConfig().pageId; }
-    catch (e) { throw new HttpError(400, e instanceof FacebookError ? e.message : "Chưa cấu hình Facebook."); }
-  }
+  const target = "FACEBOOK";
+  if (req.body.target !== target) throw new HttpError(400, "Chỉ hỗ trợ đặt lịch đăng Facebook.");
+  if (req.body.confirmFacebook !== true) throw new HttpError(400, "Cần xác nhận bài sẽ được đăng công khai lên Facebook.");
+  let pageId;
+  try { pageId = facebookConfig().pageId; }
+  catch (e) { throw new HttpError(400, e instanceof FacebookError ? e.message : "Chưa cấu hình Facebook."); }
   if (scheduledAt < new Date(Date.now() - 60000)) throw new HttpError(400, "Chọn giờ hiện tại hoặc tương lai.");
   const data = await prisma.$transaction(async db => {
     const p = await db.post.findUniqueOrThrow({ where: { id: req.params.id } });
@@ -100,7 +103,7 @@ router.post("/posts/:id/schedule", roles("ADMIN", "EDITOR", "REVIEWER"), async (
       const locked = await db.postSchedule.findUniqueOrThrow({ where: { id: existing.id } });
       if (["SENDING", "UNCERTAIN", "PUBLISHED"].includes(locked.status) || locked.externalPostId) throw new HttpError(409, "Lịch đã gửi hoặc đang đối soát; không thể đặt lại để tránh đăng trùng.");
     }
-    if (target === "FACEBOOK" && (p.platform !== "Facebook" || !/^\/media\/[a-f0-9-]+\.(png|jpg)$/.test(p.bannerUrl))) throw new HttpError(400, "Đăng Facebook cần bài cho Facebook và ảnh PNG/JPEG đã lưu nội bộ.");
+    if (p.platform !== "Facebook" || !/^\/media\/[a-f0-9-]+\.(png|jpg)$/.test(p.bannerUrl)) throw new HttpError(400, "Đăng Facebook cần bài cho Facebook và ảnh PNG/JPEG đã lưu nội bộ.");
     // Lock the article too: changes to approval/image must not race scheduling.
     const unchanged = await db.post.updateMany({ where: { id: p.id, status: "APPROVED", updatedAt: p.updatedAt }, data: { status: "APPROVED" } });
     if (!unchanged.count) throw new HttpError(409, "Bài vừa thay đổi.");
@@ -111,7 +114,7 @@ router.post("/posts/:id/schedule", roles("ADMIN", "EDITOR", "REVIEWER"), async (
       create: { postId: p.id, ...schedule },
       update: { ...schedule, status: "PENDING", error: null, publishedAt: null, attemptedAt: null },
     });
-    await audit(db, req.user.email, "POST_SCHEDULED", p.id, `${scheduledAt.toISOString()} · ${target}${pageId ? ` · Page ${pageId}` : ""}`);
+    await audit(db, req.user.email, "POST_SCHEDULED", p.id, `${scheduledAt.toISOString()} · ${target} · Page ${pageId}`);
     return data;
   }); res.json({ success: true, data });
 });

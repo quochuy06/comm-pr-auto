@@ -2,12 +2,12 @@
 
 Ứng dụng Next.js + Express + Prisma/PostgreSQL + n8n + Gemini. **8 workflow, mỗi thành viên phụ trách 2 luồng**: Hoàng (văn bản/ảnh), Huy (kế hoạch/lịch đăng), Bảo (chuyển thể/báo cáo), Phúc (cộng đồng/khủng hoảng). Xem [phân công và nhánh Git](n8n/WORKFLOW_OWNERSHIP.md).
 
-Website có feed mô phỏng và tùy chọn đăng bài đã duyệt lên Facebook Page theo lịch. Tài khoản, dữ liệu, AI và workflow chạy thật. Luồng Facebook cần cấu hình token riêng và nghiệm thu bằng một bài đã duyệt trên Page thật.
+Website hỗ trợ đặt lịch đăng bài đã duyệt lên Facebook Page. Tài khoản, dữ liệu, AI và workflow chạy thật. Luồng Facebook cần cấu hình token riêng và nghiệm thu bằng một bài đã duyệt trên Page thật.
 
 ## Đăng lên Facebook Page
 - Sau khi sao lưu database, chạy `npm run db:migrate` và `npm run db:generate` trong `backend/`.
 - Lưu `FACEBOOK_PAGE_ID`, `FACEBOOK_PAGE_ACCESS_TOKEN`, `FACEBOOK_GRAPH_API_VERSION` (ví dụ `v26.0`) trong `.local/facebook.env` ở root, hoặc biến môi trường backend. Dùng token Page, không dùng token tài khoản cá nhân. Không commit hoặc gửi token vào frontend/n8n.
-- Trong **Kế hoạch & lịch đăng**, kiểm tra đúng tên Page, chọn **Facebook Page**, bài đã duyệt, giờ đăng và xác nhận đăng công khai. Lịch cũ và mặc định vẫn lên feed mô phỏng.
+- Trong **Kế hoạch & lịch đăng**, kiểm tra đúng tên Page, chọn bài đã duyệt và giờ đăng, rồi xác nhận đăng công khai. Lịch mô phỏng cũ được giữ trong dữ liệu lịch sử.
 - Hỗ trợ bài Facebook với ảnh PNG/JPEG lưu nội bộ, tối đa 6 MB. Workflow n8n Publishing hiện có tiếp tục kiểm tra lịch mỗi phút. Khi thành công, lịch có ID và nút xem bài Facebook.
 - Token hết hạn/thiếu quyền: sửa cấu hình và đặt lại lịch lỗi. Khi trạng thái **Cần đối soát Facebook**, không gửi lại: quản trị viên kiểm tra Page rồi nhập ID `PageID_PostID` để xác minh bài đã có. Nếu chưa tìm thấy bài, giữ lịch để điều tra; không có tự động mở khóa/gửi lại khi kết quả chưa rõ.
 - Backend giữ khóa bài đang gửi, chặn callback/lịch lặp và không tự đăng lại khi mạng mất phản hồi. Thông cáo khủng hoảng vẫn cần người duyệt và chỉ hiển thị trong web.
@@ -16,9 +16,9 @@ Website có feed mô phỏng và tùy chọn đăng bài đã duyệt lên Faceb
 ### Bình luận, phản hồi và số liệu Facebook
 
 - Cấp đủ `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `pages_read_user_content`, `pages_manage_engagement`, `pages_manage_metadata`, `read_insights`. Trên ứng dụng chưa phát hành, quyền đọc người dùng bên ngoài có thể bị giới hạn bởi chế độ phát triển/App Review.
-- Tự khám phá bài đã xuất bản trên toàn Page đang kết nối, gồm bài đăng trực tiếp và bài cập nhật ảnh đại diện; nhập một lần để theo dõi, không đăng lại. Đồng bộ bình luận cấp đầu khoảng 15 giây/lượt (có thể lâu hơn khi nhiều bài), tối đa 5 bài và 2.000 bình luận/bài/lượt. Mỗi lượt khám phá đọc tối đa 10.000 bài; nếu chưa đầy đủ sẽ ghi cảnh báo trong log backend. Feed có nút đồng bộ thủ công và nhãn Facebook/Mô phỏng. Phân trang chưa đầy đủ được báo rõ; không suy luận bình luận bị xóa từ việc thiếu trong kết quả API.
+- Tự khám phá bài đã xuất bản trên toàn Page đang kết nối, gồm bài đăng trực tiếp và bài cập nhật ảnh đại diện; nhập một lần để theo dõi, không đăng lại. Đồng bộ bình luận cấp đầu khoảng 15 giây/lượt (có thể lâu hơn khi nhiều bài), tối đa 5 bài và 2.000 bình luận/bài/lượt. Mỗi lượt khám phá đọc tối đa 10.000 bài; nếu chưa đầy đủ sẽ ghi cảnh báo trong log backend. Nút đồng bộ thủ công nằm trong Content Studio khi xem bài Facebook. Phân trang chưa đầy đủ được báo rõ; không suy luận bình luận bị xóa từ việc thiếu trong kết quả API.
 - Phản hồi Facebook mặc định qua người duyệt hiệu đính, tích xác nhận công khai và bấm **Duyệt và gửi Facebook**. Có thể bật mẫu tự động theo quy tắc ở dưới. Hàng gửi bền vững được kiểm tra mỗi giây và gửi ngay sau lượt đồng bộ, kiểm tra lại bình luận gốc trước khi gửi, không tự gửi lại nếu kết quả chưa rõ. ADMIN có thể đối soát bằng ID phản hồi; chỉ phản hồi chắc chắn thất bại mới được thử lại.
-- Feed hiển thị snapshot reactions/comments/shares và Views (`post_media_view`, nếu khả dụng). Worker lấy snapshot khoảng 15 phút; có thể lấy ngay bằng nút trên bài. Chỉ số API không cung cấp là `null`, không biến thành 0. Báo cáo/CSV lưu nguồn bình luận và snapshot gần nhất thu thập trong kỳ; đó là số tích lũy của bài, không phải lượt tăng trong kỳ.
+- Content Studio hiển thị snapshot reactions/comments/shares và Views (`post_media_view`, nếu khả dụng) khi xem bài Facebook đã đăng. BAO-WF03 lấy snapshot bài do hệ thống đăng theo lịch 15 phút; cũng có thể lấy ngay bằng nút trên bài. Chỉ số API không cung cấp là `null`, không biến thành 0. Báo cáo/CSV lưu nguồn bình luận và snapshot gần nhất thu thập trong kỳ; đó là số tích lũy của bài, không phải lượt tăng trong kỳ.
 - Webhook `/api/facebook/webhook` hỗ trợ GET challenge và POST xác minh HMAC SHA256 trên body gốc; feed events được lưu, chống lặp và xử lý bằng worker. Cần URL HTTPS trỏ về backend, cấu hình callback trong Meta App, đăng ký trường `feed` và đăng ký Page với ứng dụng trước khi nhận được sự kiện thật. `FACEBOOK_WEBHOOK_VERIFY_TOKEN` và `FACEBOOK_APP_SECRET` chỉ ở máy chủ. Localhost dùng đồng bộ định kỳ; webhook chưa đăng ký không ảnh hưởng việc nhập bình luận.
 - Đổi token dài hạn: điền `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET`, `FACEBOOK_USER_ACCESS_TOKEN` mới cùng cấu hình Page trong `.local/facebook.env`, chạy `node backend/scripts/facebook-token.mjs` từ root. Script kiểm tra 7 quyền, đổi User Token, lấy token đúng Page, xác minh danh tính rồi ghi tệp atomically với quyền 0600; lỗi không thay token hiện có. Chỉ gửi credential tới `graph.facebook.com`, không in giá trị. Hạn User Token hiển thị ở **Cài đặt xử lý → Kết nối Facebook**; token Page vẫn có thể bị thu hồi, không tự gia hạn vô hạn.
 
@@ -95,7 +95,7 @@ Script cài đặt sao lưu trước khi thay đổi và restart n8n. Không ch�
 | REVIEWER | Duyệt/từ chối bài và phản hồi, ẩn bình luận, xử lý khủng hoảng |
 
 - Mặc định tự động có điều kiện, có thể đổi sang thủ công.
-- Bài PR: đủ nội dung, ảnh tải thật, Gemini kiểm tra ảnh thực tế đạt PASS, rủi ro thấp và kiểm tra văn bản đạt mới tự duyệt. **Duyệt không tự đăng**: vào Kế hoạch & lịch đăng để đặt giờ. Feed chỉ hiển thị PUBLISHED/CRISIS_ALERT. Bài APPROVED cũ giữ nguyên, cần đặt lịch để xuất bản.
+- Bài PR: đủ nội dung, ảnh tải thật, Gemini kiểm tra ảnh thực tế đạt PASS, rủi ro thấp và kiểm tra văn bản đạt mới tự duyệt. Sau khi duyệt, vào **Kế hoạch & lịch đăng** để xác nhận và đặt giờ xuất bản trên Facebook.
 - Bình luận: chỉ tự trả lời nội dung tích cực/trung tính, không nhạy cảm, qua kiểm tra.
 - Khủng hoảng: dấu hiệu nghiêm trọng hoặc ngưỡng tiêu cực trong cửa sổ theo dõi; thông cáo luôn chờ người duyệt.
 - Hết quota/lỗi AI: FAILED, không tự duyệt; người dùng thử lại ở Studio/Approval/Alerts.
