@@ -5,6 +5,7 @@ import { createJob, dispatch } from "./workflows.js";
 import { evaluateCrisis } from "./crisis.js";
 import { queueAdviceInbound } from "./replyAdvice.js";
 import { queueAutomaticComments, ingestInboxMessage, pollFacebookInbox, sendInboxReply, recoverInboxReplies } from "./facebookAutomation.js";
+import { facebookMetricFreshnessMs, saveFacebookMetricSnapshot } from "./facebookMetricSync.js";
 
 export const commentHash = value => createHash("sha256").update(value).digest("hex");
 const safeError = e => e instanceof FacebookError || e instanceof HttpError ? e.message : "Không hoàn tất đồng bộ Facebook.";
@@ -135,10 +136,14 @@ export async function recoverFacebookReplies(db, now = new Date()) {
   await db.facebookReply.updateMany({ where: { status: "SENDING", attemptedAt: { lt: new Date(now - 300000) } }, data: { status: "UNCERTAIN", error: "Chưa rõ kết quả gửi. Kiểm tra Page và đối soát ID; không tự gửi lại." } });
 }
 
-export async function collectFacebookMetrics(db, id, client = createFacebookClient()) {
+export async function collectFacebookMetrics(db, id, client = createFacebookClient(), { freshnessMs = 0 } = {}) {
+  const freshSince = new Date(Date.now() - freshnessMs);
   const s = await db.postSchedule.findUnique({ where: { id } });
   if (!s || s.target !== "FACEBOOK" || s.status !== "PUBLISHED" || s.pageId !== client.pageId || !s.externalPostId) throw new HttpError(409, "Bài chưa xuất bản lên Page đang kết nối.");
-  return db.facebookMetricSnapshot.create({ data: { scheduleId: id, metrics: await client.metrics(s.externalPostId) } });
+  const metrics = await client.metrics(s.externalPostId);
+  const saved = await saveFacebookMetricSnapshot(db, s, metrics, { freshSince });
+  if (!saved) throw new HttpError(409, "Lịch đăng Facebook đã thay đổi trong lúc đọc số liệu.");
+  return saved.snapshot;
 }
 
 export function validFacebookSignature(raw, signature, secret) {
@@ -241,8 +246,12 @@ export function startFacebookWorker(db) {
         for (const s of schedules) {
           if (stopped) break;
           try { await syncFacebookComments(db, s.id); await sendPending(); } catch { /* Sanitized error is stored on the schedule. */ }
-          if (!s.metricSnapshots[0] || Date.now() - s.metricSnapshots[0].capturedAt > 900000) {
-            try { await collectFacebookMetrics(db, s.id); } catch { /* Keep the previous timestamp visible rather than inventing a new snapshot. */ }
+          // Give BAO-WF03 the first refresh window for system publications. The worker
+          // still maintains imported posts and resumes collection if n8n falls behind.
+          const freshnessMs = s.attemptedAt ? 2 * facebookMetricFreshnessMs : facebookMetricFreshnessMs;
+          const lastRefresh = s.metricSnapshots[0]?.capturedAt ?? (s.attemptedAt && (s.publishedAt ?? s.attemptedAt));
+          if (!lastRefresh || Date.now() - lastRefresh > freshnessMs) {
+            try { await collectFacebookMetrics(db, s.id, undefined, { freshnessMs }); } catch { /* Keep the previous timestamp visible rather than inventing a new snapshot. */ }
           }
         }
       }
