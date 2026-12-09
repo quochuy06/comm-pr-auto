@@ -2,6 +2,13 @@ import { Router } from "express";
 import prisma from "../prisma.js";
 import { HttpError } from "../lib/errors.js";
 import { roles } from "../middleware/auth.js";
+import { facebookConfig, FacebookError } from "../services/facebook.js";
+import {
+  publishScheduledVideo,
+  uploadScheduledVideo,
+  verifyScheduledVideo,
+  videoPublishCandidates,
+} from "../services/videoPublishing.js";
 import {
   createVideoSchedule,
   cancelVideoSchedule,
@@ -9,14 +16,14 @@ import {
   listVideoSchedules,
 } from "../services/videoSchedules.js";
 
-// HUY-API01-A: đặt lịch video (chưa transport Meta — HUY-WF03 sẽ nối sau).
 const router = Router();
+export const videoPublishInternal = Router();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const idOf = (req) => {
-  if (!UUID.test(req.params.id || ""))
+function scheduleId(id) {
+  if (typeof id !== "string" || !UUID.test(id))
     throw new HttpError(400, "ID lịch không hợp lệ.");
-  return req.params.id;
-};
+  return id;
+}
 
 router.get("/video/schedules", async (req, res) => {
   res.json({
@@ -28,12 +35,22 @@ router.get("/video/schedules", async (req, res) => {
 });
 
 router.post("/video/schedules", roles("ADMIN", "EDITOR"), async (req, res) => {
+  if (req.body?.confirmFacebook !== true)
+    throw new HttpError(400, "Cần xác nhận đăng Reel công khai lên Facebook Page.");
+  let pageId;
+  try { pageId = facebookConfig().pageId; }
+  catch (error) {
+    if (!(error instanceof FacebookError)) throw error;
+    throw new HttpError(400, error.message);
+  }
   res.status(201).json({
     success: true,
     data: await createVideoSchedule(prisma, {
       videoJobId: req.body.videoJobId,
       scheduledAt: req.body.scheduledAt,
       target: req.body.target,
+      pageId,
+      caption: req.body.caption,
       expectedSha256: req.body.expectedSha256,
       createdBy: req.user.id,
     }),
@@ -41,11 +58,33 @@ router.post("/video/schedules", roles("ADMIN", "EDITOR"), async (req, res) => {
 });
 
 router.get("/video/schedules/:id", async (req, res) => {
-  res.json({ success: true, data: await getSchedule(prisma, idOf(req)) });
+  res.json({ success: true, data: await getSchedule(prisma, scheduleId(req.params.id)) });
 });
 
 router.post("/video/schedules/:id/cancel", roles("ADMIN", "EDITOR"), async (req, res) => {
-  res.json({ success: true, data: await cancelVideoSchedule(prisma, idOf(req), { by: req.user.id }) });
+  res.json({ success: true, data: await cancelVideoSchedule(prisma, scheduleId(req.params.id), { by: req.user.id }) });
+});
+
+router.post("/video/schedules/:id/reconcile", roles("ADMIN"), async (req, res) => {
+  const id = scheduleId(req.params.id);
+  const schedule = await getSchedule(prisma, id);
+  if (!["UNCERTAIN", "PUBLISHING"].includes(schedule.status))
+    throw new HttpError(409, "Chỉ đối soát lịch đang chờ xác minh.");
+  await verifyScheduledVideo(prisma, id, { reviewedBy: req.user.id });
+  res.json({ success: true, data: await getSchedule(prisma, id) });
+});
+
+videoPublishInternal.get("/candidates", async (_req, res) => {
+  res.json({ candidates: await videoPublishCandidates(prisma) });
+});
+videoPublishInternal.post("/upload", async (req, res) => {
+  res.json(await uploadScheduledVideo(prisma, scheduleId(req.body?.id)));
+});
+videoPublishInternal.post("/publish", async (req, res) => {
+  res.json(await publishScheduledVideo(prisma, scheduleId(req.body?.id)));
+});
+videoPublishInternal.post("/verify", async (req, res) => {
+  res.json(await verifyScheduledVideo(prisma, scheduleId(req.body?.id)));
 });
 
 export default router;

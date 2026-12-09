@@ -1,0 +1,468 @@
+{
+  "name": "Huy · 03 · Đăng video theo lịch",
+  "nodes": [
+    {
+      "name": "01 Check video schedules every fifteen seconds",
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "seconds",
+              "secondsInterval": 15
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "id": "video-publishing-1",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "02 Run authenticated video check",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "webhookId": "comm-pr-video-publishing",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "publish-due-videos",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "id": "video-publishing-2",
+      "position": [
+        0,
+        180
+      ]
+    },
+    {
+      "name": "03 List uploads, due schedules and pending evidence",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/video-publishing/candidates",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "id": "video-publishing-3",
+      "position": [
+        235,
+        0
+      ]
+    },
+    {
+      "name": "04 Validate schedule references and actions",
+      "parameters": {
+        "jsCode": "\nconst { candidates } = $input.first().json;\nif (!Array.isArray(candidates) || candidates.length > 5) throw new Error(\"Invalid video schedule batch\");\nreturn candidates.map(({ id, action }) => {\n  if (typeof id !== \"string\" || !/^[a-f0-9-]{36}$/i.test(id) || ![\"UPLOAD\", \"PUBLISH\", \"VERIFY\"].includes(action))\n    throw new Error(\"Invalid video schedule reference\");\n  return { json: { id, action } };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "video-publishing-4",
+      "position": [
+        470,
+        0
+      ]
+    },
+    {
+      "name": "05 Needs private upload",
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "05 Needs private upload",
+              "leftValue": "={{ $json.action === \"UPLOAD\" }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "id": "video-publishing-5",
+      "position": [
+        705,
+        0
+      ]
+    },
+    {
+      "name": "06 Validate approved MP4 and stage it on Meta",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/video-publishing/upload",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ id: $json.id }) }}",
+        "options": {
+          "timeout": 100000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "id": "video-publishing-6",
+      "position": [
+        940,
+        0
+      ]
+    },
+    {
+      "name": "07 Uploaded successfully",
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "07 Uploaded successfully",
+              "leftValue": "={{ $json.status === \"UPLOADED\" }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "id": "video-publishing-7",
+      "position": [
+        1175,
+        0
+      ]
+    },
+    {
+      "name": "08 Needs publication",
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "08 Needs publication",
+              "leftValue": "={{ $json.action === \"PUBLISH\" }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "id": "video-publishing-8",
+      "position": [
+        1410,
+        180
+      ]
+    },
+    {
+      "name": "09 Submit publication only when due",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/video-publishing/publish",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ id: $json.id }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "id": "video-publishing-9",
+      "position": [
+        1645,
+        0
+      ]
+    },
+    {
+      "name": "10 Meta outcome needs verification",
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "10 Meta outcome needs verification",
+              "leftValue": "={{ [\"PUBLISHING\", \"UNCERTAIN\"].includes($json.status) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "id": "video-publishing-10",
+      "position": [
+        1880,
+        0
+      ]
+    },
+    {
+      "name": "11 Wait for Meta processing",
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 5,
+        "unit": "seconds"
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "id": "video-publishing-11",
+      "position": [
+        2115,
+        0
+      ]
+    },
+    {
+      "name": "12 Read publication evidence and save state",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/video-publishing/verify",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ id: $json.id }) }}",
+        "options": {
+          "timeout": 45000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "id": "video-publishing-12",
+      "position": [
+        2350,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "01 Check video schedules every fifteen seconds": {
+      "main": [
+        [
+          {
+            "node": "03 List uploads, due schedules and pending evidence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 Run authenticated video check": {
+      "main": [
+        [
+          {
+            "node": "03 List uploads, due schedules and pending evidence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 List uploads, due schedules and pending evidence": {
+      "main": [
+        [
+          {
+            "node": "04 Validate schedule references and actions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 Validate schedule references and actions": {
+      "main": [
+        [
+          {
+            "node": "05 Needs private upload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 Needs private upload": {
+      "main": [
+        [
+          {
+            "node": "06 Validate approved MP4 and stage it on Meta",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "08 Needs publication",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 Validate approved MP4 and stage it on Meta": {
+      "main": [
+        [
+          {
+            "node": "07 Uploaded successfully",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 Uploaded successfully": {
+      "main": [
+        [
+          {
+            "node": "09 Submit publication only when due",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 Needs publication": {
+      "main": [
+        [
+          {
+            "node": "09 Submit publication only when due",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "12 Read publication evidence and save state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 Submit publication only when due": {
+      "main": [
+        [
+          {
+            "node": "10 Meta outcome needs verification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 Meta outcome needs verification": {
+      "main": [
+        [
+          {
+            "node": "11 Wait for Meta processing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "11 Wait for Meta processing": {
+      "main": [
+        [
+          {
+            "node": "12 Read publication evidence and save state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 360,
+    "timezone": "Asia/Ho_Chi_Minh",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false
+  }
+}

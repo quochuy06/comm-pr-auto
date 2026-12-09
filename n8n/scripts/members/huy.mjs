@@ -1,3 +1,4 @@
+import { buildVideoPublishing } from "./huy-video-publishing.mjs";
 import { buildWorkflow, writeWorkflow } from "../workflow-builder.mjs";
 import { buildPageHealth } from "./huy-page-health.mjs";
 import { buildPrDelivery } from "./huy-pr-delivery.mjs";
@@ -149,6 +150,7 @@ export function build() {
   link('05 Has due schedules','11 Empty batch summary',1);
   link('10 Summarize outcomes','12 Record execution summary');link('11 Empty batch summary','12 Record execution summary');
   writeWorkflow('huy-02-publishing.json',{name:'Huy · 02 · Đăng bài theo lịch',nodes,connections,settings:{executionOrder:'v1',executionTimeout:120,timezone:'Asia/Ho_Chi_Minh'},active:false});
+  buildVideoPublishing();
   buildPageHealth();
   buildPrDelivery();
 }

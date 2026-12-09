@@ -70,3 +70,27 @@ Không có node gửi lại. Bài, PR và phản hồi comment có thể đượ
 khi bằng chứng đầy đủ. Messenger giữ yêu cầu xử lý trong hộp thư. Các lượt chưa
 khớp xoay vòng trong hàng giới hạn. ADMIN kiểm tra thủ công tại trang Báo cáo.
 Chi tiết và giới hạn nghiệm thu tại `backend/docs/G3_STATUS_2026-12-03.md`.
+
+## HUY-API01 và HUY-WF03 · Đăng Reel theo lịch
+
+Video Studio gửi mã SHA-256 của bản đã duyệt, giờ đăng, caption và xác nhận
+đăng công khai. Backend lưu Page ID tại lúc đặt lịch. Lịch cũ thiếu Page ID
+cần được hủy và đặt lại qua form xác nhận.
+
+`huy-03-video-publishing.json` kiểm tra mỗi 15 giây hoặc qua webhook nội bộ
+`publish-due-videos`. Workflow lấy tối đa 5 lịch và chọn bước tải MP4, đăng
+đến hạn hoặc đọc bằng chứng. Backend kiểm tra lại bản duyệt, SHA-256 thực
+tế và thông số MP4. Phiên tải được lưu bằng ID Meta để tiếp tục từ vị trí
+đã tải nếu gián đoạn. Video được tải trước tối đa hai phút và chỉ gửi lệnh
+công khai khi đến giờ. Có thể hủy lịch trước lần gửi lệnh đăng.
+
+Sau khi gửi, n8n đợi rồi đọc trạng thái video. Các lượt định kỳ tiếp tục
+xác minh trong tối đa 15 phút. Trạng thái `PUBLISHED` cần bằng chứng video
+đã công khai từ Meta. Lịch `UNCERTAIN` có thể được ADMIN đối soát trong
+Studio. Đối soát chỉ đọc Meta. Backend chặn gửi lại lệnh công khai cho
+cùng lịch.
+
+Release cần migration `20261208170000_facebook_video_publication`. Thử bằng
+một MP4 dọc 9:16 đã duyệt, bật xác nhận công khai, đặt giờ tương lai và so
+sánh giờ hẹn với thời điểm Meta ghi nhận. Kiểm thử tự động dùng phản hồi
+giả lập. [Meta Reels Publishing API](https://developers.facebook.com/documentation/video-api/guides/reels-publishing)
