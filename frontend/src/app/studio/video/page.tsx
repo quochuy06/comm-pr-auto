@@ -25,12 +25,28 @@ function VideoStatusBadge({ status }: { status: string }) {
     </span>
   );
 }
+const publicationStatusLabel: Record<string, string> = {
+  PENDING: "Đã đặt lịch",
+  UPLOADING: "Đang tải lên Meta",
+  UPLOADED: "Đã tải lên Meta, chờ giờ đăng",
+  PUBLISHING: "Meta đang xử lý",
+  UNCERTAIN: "Cần đối soát trên Meta",
+  PUBLISHED: "Đã đăng trên Facebook",
+  FAILED: "Đăng không thành công",
+};
+
 type Schedule = {
   id: string;
   videoJobId: string;
   scheduledAt: string;
   status: string;
   approvalCurrent: boolean;
+  cancelable: boolean;
+  pageId: string | null;
+  error: string | null;
+  permalink: string | null;
+  publishedAt: string | null;
+  verifiedAt: string | null;
 };
 
 function JobDetail({
@@ -38,20 +54,27 @@ function JobDetail({
   schedule,
   canApprove,
   canSchedule,
+  canReconcile,
   busy,
   onApprove,
   onSchedule,
   onCancelSchedule,
+  onReconcile,
 }: {
   job: VideoJob;
   schedule?: Schedule;
   canApprove: boolean;
   canSchedule: boolean;
+  canReconcile: boolean;
   busy: boolean;
   onApprove: () => void;
-  onSchedule: (date: string) => void;
+  onSchedule: (date: string, caption: string, confirmFacebook: boolean) => void;
   onCancelSchedule: (id: string) => void;
+  onReconcile: (id: string) => void;
 }) {
+  const width = job.result?.width;
+  const height = job.result?.height;
+  const unsupportedReel = !!(width && height && (width < 540 || height < 960 || width * 16 !== height * 9));
   return (
     <div className="stack">
       {job.status === "PENDING" && (
@@ -109,27 +132,63 @@ function JobDetail({
             )}
           </div>
           {schedule ? (
-            <div className="actions">
-              <span className="badge">
-                {schedule.status} · {dateTime(schedule.scheduledAt)}
-              </span>
-              {schedule.status === "PENDING" && !schedule.approvalCurrent && (
-                <span className="hint">Lịch chưa gắn với bản video đã duyệt. Hãy hủy và đặt lại lịch sau khi duyệt.</span>
+            <div className="stack">
+              <div className="row wrap">
+                <span className={`badge ${schedule.status === "PUBLISHED" ? "good" : schedule.status === "FAILED" ? "danger" : ""}`}>
+                  {publicationStatusLabel[schedule.status] || schedule.status}
+                </span>
+                <span className="muted">Giờ hẹn {dateTime(schedule.scheduledAt)}</span>
+              </div>
+              {schedule.status === "PENDING" && (!schedule.approvalCurrent || !schedule.pageId) && (
+                <p className="hint">Hãy hủy lịch cũ và đặt lại lịch với bản đã duyệt và xác nhận đăng công khai.</p>
               )}
-              {schedule.status === "PENDING" && canSchedule && (
-                <button className="btn secondary" type="button" disabled={busy} onClick={() => onCancelSchedule(schedule.id)}>
-                  Hủy lịch
-                </button>
+              {schedule.error && <p role="status" className="notice error">{schedule.error}</p>}
+              {schedule.status === "PUBLISHED" && (
+                <div className="row wrap">
+                  {schedule.permalink && <a className="btn secondary" href={schedule.permalink} target="_blank" rel="noreferrer">Xem trên Facebook</a>}
+                  <span className="muted">
+                    {schedule.publishedAt
+                      ? `Giờ Meta đăng ${dateTime(schedule.publishedAt)}`
+                      : schedule.verifiedAt && `Đã xác minh lúc ${dateTime(schedule.verifiedAt)}`}
+                  </span>
+                </div>
+              )}
+              {schedule.cancelable && canSchedule && (
+                <div>
+                  <button className="btn secondary" type="button" disabled={busy} onClick={() => onCancelSchedule(schedule.id)}>
+                    Hủy lịch
+                  </button>
+                </div>
+              )}
+              {schedule.status === "UNCERTAIN" && canReconcile && (
+                <div>
+                  <button className="btn secondary" type="button" disabled={busy} onClick={() => onReconcile(schedule.id)}>
+                    Kiểm tra lại trên Facebook
+                  </button>
+                </div>
               )}
             </div>
-          ) : canSchedule && job.approval ? (
-            <form onSubmit={(e) => {
+          ) : canSchedule && job.approval ? unsupportedReel ? (
+            <p className="hint">Đăng Facebook Reel cần video dọc 9:16, từ 540 × 960.</p>
+          ) : (
+            <form className="stack" onSubmit={(e) => {
               e.preventDefault();
-              onSchedule(String(new FormData(e.currentTarget).get("scheduledAt")));
+              const fields = new FormData(e.currentTarget);
+              onSchedule(String(fields.get("scheduledAt")), String(fields.get("caption") ?? ""), fields.has("confirmFacebook"));
             }}>
-              <label htmlFor={`video-schedule-${job.jobId}`}>Giờ đăng theo múi giờ trên thiết bị</label>
-              <input id={`video-schedule-${job.jobId}`} name="scheduledAt" type="datetime-local" required disabled={busy} />
-              <button className="btn secondary mt" disabled={busy}>Đặt lịch video</button>
+              <div>
+                <label htmlFor={`video-schedule-${job.jobId}`}>Giờ đăng theo múi giờ trên thiết bị</label>
+                <input id={`video-schedule-${job.jobId}`} name="scheduledAt" type="datetime-local" required disabled={busy} />
+              </div>
+              <div>
+                <label htmlFor={`video-caption-${job.jobId}`}>Caption trên Facebook (tùy chọn)</label>
+                <textarea id={`video-caption-${job.jobId}`} name="caption" rows={2} maxLength={2200} disabled={busy} />
+              </div>
+              <label className="row">
+                <input name="confirmFacebook" type="checkbox" required disabled={busy} />
+                Đăng video công khai dưới dạng Reel trên Facebook Page đã kết nối
+              </label>
+              <div><button className="btn secondary" disabled={busy}>Đặt lịch video</button></div>
             </form>
           ) : null}
         </>
@@ -149,7 +208,7 @@ export default function VideoStudioPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [expanded, setExpanded] = useState("");
-  const { data: schedules, error: scheduleError, refresh: refreshSchedules } = useResource<Schedule[]>("/video/schedules");
+  const { data: schedules, error: scheduleError, refresh: refreshSchedules } = useResource<Schedule[]>("/video/schedules", 10000);
 
   const { data: options, error: optionsError } = useResource<{ provider: string; enabled: boolean; maxDuration: number }>("/video/options");
   const [revision, setRevision] = useState(0);
@@ -387,18 +446,20 @@ export default function VideoStudioPage() {
                         schedule={schedule}
                         canApprove={canApprove}
                         canSchedule={writable}
+                        canReconcile={user?.role === "ADMIN"}
                         busy={busy}
                         onApprove={() => void applyVideoAction(
                           `/video/jobs/${job.jobId}/approve`,
                           { expectedSha256: job.result?.sha256 },
                           "Đã duyệt bản video này.",
                         )}
-                        onSchedule={(date) => void applyVideoAction(
+                        onSchedule={(date, caption, confirmFacebook) => void applyVideoAction(
                           "/video/schedules",
-                          { videoJobId: job.jobId, scheduledAt: new Date(date).toISOString(), expectedSha256: job.approval?.sha256 },
-                          "Đã lưu lịch đăng video.",
+                          { videoJobId: job.jobId, scheduledAt: new Date(date).toISOString(), expectedSha256: job.approval?.sha256, caption, confirmFacebook },
+                          "Đã đặt lịch đăng Reel lên Facebook.",
                         )}
                         onCancelSchedule={(id) => void applyVideoAction(`/video/schedules/${id}/cancel`, {}, "Đã hủy lịch đăng video.")}
+                        onReconcile={(id) => void applyVideoAction(`/video/schedules/${id}/reconcile`, {}, "Đã kiểm tra trạng thái trên Facebook.")}
                       />
                     )}
                   </article>
