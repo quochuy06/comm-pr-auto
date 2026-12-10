@@ -3,11 +3,11 @@ import { createFacebookClient, createFacebookRequest, facebookConfig, FacebookEr
 const isId = (value) => typeof value === "string" && /^\d{1,30}$/.test(value);
 const uploadHost = "https://rupload.facebook.com";
 
-function uploadPath(version, id, url) {
-  const path = `/video-upload/${version}/${id}`;
-  if (url !== undefined && url !== uploadHost + path && url !== `${uploadHost}/video-upload/${id}`)
+function verifyUploadUrl(raw, id) {
+  const url = typeof raw === "string" && URL.canParse(raw) ? new URL(raw) : null;
+  const video = url?.pathname.match(/^\/video-upload\/(?:v[0-9]+\.[0-9]+\/)?([0-9]+)$/)?.[1];
+  if (url?.origin !== uploadHost || url.username || url.password || url.search || url.hash || video !== id)
     throw new FacebookError("Meta trả về địa chỉ tải video không hợp lệ.");
-  return path;
 }
 
 export function createFacebookVideoClient(config = facebookConfig(), fetchImpl = fetch) {
@@ -25,13 +25,13 @@ export function createFacebookVideoClient(config = facebookConfig(), fetchImpl =
     async start() {
       const response = await request(edge, new URLSearchParams({ upload_phase: "start" }));
       const id = pathFor(response.video_id);
-      if (typeof response.upload_url !== "string")
-        throw new FacebookError("Meta chưa xác nhận địa chỉ tải video.");
-      uploadPath(config.version, id, response.upload_url);
+      verifyUploadUrl(response.upload_url, id);
       return id;
     },
     async upload(id, bytes, offset) {
-      const url = uploadHost + uploadPath(config.version, pathFor(id));
+      // Meta can return an upload API version newer than the Graph version
+      // used to start the session. The stable URL also works after a restart.
+      const url = `${uploadHost}/video-upload/${pathFor(id)}`;
       let response, body;
       try {
         response = await fetchImpl(url, {
