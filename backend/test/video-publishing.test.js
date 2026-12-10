@@ -23,7 +23,7 @@ test("Facebook Reel transport sends only scoped Meta calls and resumes the raw M
   const client = createFacebookVideoClient({ pageId, version: "v26.0", token: "fake-token" }, async (url, options) => {
     seen.push({ url, ...options });
     if (seen.length === 1) return Response.json({ id: pageId, name: "Test Page" });
-    if (seen.length === 2) return Response.json({ video_id: videoId, upload_url: `https://rupload.facebook.com/video-upload/v26.0/${videoId}` });
+    if (seen.length === 2) return Response.json({ video_id: videoId, upload_url: `https://rupload.facebook.com/video-upload/v27.0/${videoId}` });
     if (seen.length === 3) return Response.json({ success: true });
     if (seen.length === 4) return Response.json({ success: true, post_id: "100234" });
     if (seen.length === 5) return Response.json({ id: videoId, status: { publishing_phase: { publish_status: "published" } } });
@@ -35,7 +35,7 @@ test("Facebook Reel transport sends only scoped Meta calls and resumes the raw M
   assert.equal(await client.publish(videoId, "Caption"), `${pageId}_100234`);
   assert.equal((await client.status(videoId)).publishing_phase.publish_status, "published");
   assert.equal(await client.listedReel(videoId, new Date()), true);
-  assert.equal(seen[2].url, `https://rupload.facebook.com/video-upload/v26.0/${videoId}`);
+  assert.equal(seen[2].url, `https://rupload.facebook.com/video-upload/${videoId}`);
   assert.equal(seen[2].headers.Authorization, "OAuth fake-token");
   assert.equal(seen[2].headers.file_size, "64");
   assert.equal(seen[2].headers.offset, "12");
