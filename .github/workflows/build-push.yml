@@ -57,7 +57,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         if: matrix.service == 'backend'
         with:
-          node-version: '22.24.0'
+          node-version: '26.15.0'
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - name: Backend API and database tests
