@@ -11,7 +11,11 @@ import {
   validateVideoInput,
   videoDir,
   pollDueVideoJobs,
+  videoGenerationCandidates,
+  submitQueuedVideo,
+  pollQueuedVideo,
 } from "../src/services/videoJobs.js";
+import { HttpError } from "../src/lib/errors.js";
 import { recoverJobs } from "../src/services/workflows.js";
 import { mockProvider } from "../src/services/video/mock.js";
 import { makeAgnesProvider } from "../src/services/video/agnes.js";
@@ -25,6 +29,63 @@ async function cleanup(jobId, state) {
   if (state?.result?.url)
     await rm(path.join(videoDir, path.basename(state.result.url)), { force: true });
 }
+
+test("HOANG-WF07 submits once, persists the request ID and only polls for the verified asset", { skip }, async () => {
+  const jobId = randomUUID();
+  let submissions = 0;
+  let polls = 0;
+  let ready;
+  const provider = {
+    ...mockProvider,
+    async createJob(input) { submissions++; return mockProvider.createJob(input); },
+    async getJob(id) { polls++; return mockProvider.getJob(id); },
+  };
+  try {
+    const job = await createVideoJob(db, { requestId: jobId, prompt: "Thử workflow tạo video" }, { provider, enqueue: true });
+    assert.equal(job.status, "PENDING");
+    assert.equal(submissions, 0);
+    await recoverJobs();
+    assert.equal((await getVideoState(db, jobId)).status, "PENDING");
+    assert.deepEqual((await videoGenerationCandidates(db)).find(job => job.jobId === jobId), { jobId, action: "SUBMIT" });
+    await Promise.all([submitQueuedVideo(db, jobId, { provider }), submitQueuedVideo(db, jobId, { provider })]);
+    assert.equal(submissions, 1);
+    const attempt = await db.workflowAttempt.findFirstOrThrow({ where: { jobId } });
+    assert.match(attempt.providerJobId, /^mock-/);
+    await syncVideoJob(db, jobId, { provider });
+    assert.equal(polls, 0);
+    await Promise.all([pollQueuedVideo(db, jobId, { provider }), pollQueuedVideo(db, jobId, { provider })]);
+    ready = await getVideoState(db, jobId);
+    assert.equal(ready.status, "SUCCEEDED");
+    assert.equal(ready.result.sha256.length, 64);
+    assert.equal(polls, 1);
+    assert.equal(submissions, 1);
+  } finally {
+    await cleanup(jobId, ready);
+  }
+});
+
+test("HOANG-WF07 records quota failure, a lost submission and a provider timeout without resubmitting", { skip }, async () => {
+  const ids = [randomUUID(), randomUUID(), randomUUID()];
+  const provider = { name: "mock", async createJob() { return { providerJobId: "mock-timeout" }; }, async getJob() { return { status: "RUNNING" }; } };
+  try {
+    for (const requestId of ids)
+      await createVideoJob(db, { requestId, prompt: "Thử nhánh lỗi WF07" }, { provider, enqueue: true });
+    const quota = await submitQueuedVideo(db, ids[0], { provider: { ...provider, async createJob() { throw new HttpError(429, "Đã hết hạn mức."); } } });
+    assert.match(quota.error, /hạn mức/);
+    assert.equal(quota.status, "FAILED");
+    await db.workflowAttempt.updateMany({ where: { jobId: ids[1] }, data: { leaseOwner: "video-submitting", leaseUntil: new Date(0) } });
+    const lost = await pollQueuedVideo(db, ids[1], { provider });
+    assert.match(lost.error, /provider job ID/);
+    assert.equal(lost.status, "FAILED");
+    await submitQueuedVideo(db, ids[2], { provider });
+    await db.videoAsset.update({ where: { jobId: ids[2] }, data: { createdAt: new Date(0) } });
+    const timeout = await pollQueuedVideo(db, ids[2], { provider });
+    assert.match(timeout.error, /PROVIDER_TIMEOUT/);
+    assert.equal(timeout.status, "FAILED");
+  } finally {
+    for (const jobId of ids) await cleanup(jobId);
+  }
+});
 
 test("validateVideoInput: rejects invalid prompt/duration/ratio", () => {
   for (const bad of [
