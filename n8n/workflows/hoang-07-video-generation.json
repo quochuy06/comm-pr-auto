@@ -1,0 +1,425 @@
+{
+  "name": "Hoàng · 07 · Sinh video AI từ Video Studio",
+  "nodes": [
+    {
+      "name": "01 Check the queue every fifteen seconds",
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "seconds",
+              "secondsInterval": 15
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "id": "video-generation-1",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "02 Run an authenticated queue check",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "webhookId": "comm-pr-video-generation",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "generate-due-videos",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "id": "video-generation-2",
+      "position": [
+        0,
+        190
+      ]
+    },
+    {
+      "name": "03 Read due Studio jobs",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/video-generation/candidates",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "id": "video-generation-3",
+      "position": [
+        245,
+        0
+      ]
+    },
+    {
+      "name": "04 Validate jobs and requested actions",
+      "parameters": {
+        "jsCode": "\nconst { candidates } = $input.first().json;\nif (!Array.isArray(candidates) || candidates.length > 5) throw new Error(\"Invalid video generation batch\");\nreturn candidates.map(({ jobId, action }) => {\n  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(jobId) ||\n      ![\"SUBMIT\", \"POLL\"].includes(action)) throw new Error(\"Invalid video generation reference\");\n  return { json: { jobId, action } };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "video-generation-4",
+      "position": [
+        490,
+        0
+      ]
+    },
+    {
+      "name": "05 Is this a new submission",
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "05 Is this a new submission",
+              "leftValue": "={{ $json.action === \"SUBMIT\" }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "id": "video-generation-5",
+      "position": [
+        735,
+        0
+      ]
+    },
+    {
+      "name": "06 Claim and submit to the saved provider",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/video-generation/submit",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ jobId: $json.jobId }) }}",
+        "options": {
+          "timeout": 45000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "id": "video-generation-6",
+      "position": [
+        980,
+        0
+      ]
+    },
+    {
+      "name": "07 Provider work is pending",
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "07 Provider work is pending",
+              "leftValue": "={{ $json.status === \"PENDING\" }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "id": "video-generation-7",
+      "position": [
+        1225,
+        0
+      ]
+    },
+    {
+      "name": "08 Wait before the first poll",
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 5,
+        "unit": "seconds"
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "id": "video-generation-8",
+      "position": [
+        1470,
+        0
+      ]
+    },
+    {
+      "name": "09 Poll, verify MP4 and save terminal state",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/video-generation/poll",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ jobId: $json.jobId }) }}",
+        "options": {
+          "timeout": 210000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "id": "video-generation-9",
+      "position": [
+        1715,
+        0
+      ]
+    },
+    {
+      "name": "10 A verified asset is ready",
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "10 A verified asset is ready",
+              "leftValue": "={{ $json.status === \"SUCCEEDED\" && $json.verified === true }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "id": "video-generation-10",
+      "position": [
+        1960,
+        0
+      ]
+    },
+    {
+      "name": "11 Report a verified asset",
+      "parameters": {
+        "jsCode": "return $input.all().map(({ json: { jobId } }) => ({ json: { jobId, outcome: \"ASSET_READY\" } }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "video-generation-11",
+      "position": [
+        2205,
+        0
+      ]
+    },
+    {
+      "name": "12 Report failure or continued waiting",
+      "parameters": {
+        "jsCode": "\nreturn $input.all().map(({ json: { jobId, status } }) => {\n  if (![\"PENDING\", \"FAILED\"].includes(status)) throw new Error(\"Unexpected video result without verification\");\n  return { json: { jobId, outcome: status === \"PENDING\" ? \"POLL_LATER\" : \"FAILED\" } };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "video-generation-12",
+      "position": [
+        2450,
+        190
+      ]
+    }
+  ],
+  "connections": {
+    "01 Check the queue every fifteen seconds": {
+      "main": [
+        [
+          {
+            "node": "03 Read due Studio jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 Run an authenticated queue check": {
+      "main": [
+        [
+          {
+            "node": "03 Read due Studio jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 Read due Studio jobs": {
+      "main": [
+        [
+          {
+            "node": "04 Validate jobs and requested actions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 Validate jobs and requested actions": {
+      "main": [
+        [
+          {
+            "node": "05 Is this a new submission",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 Is this a new submission": {
+      "main": [
+        [
+          {
+            "node": "06 Claim and submit to the saved provider",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "09 Poll, verify MP4 and save terminal state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 Claim and submit to the saved provider": {
+      "main": [
+        [
+          {
+            "node": "07 Provider work is pending",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 Provider work is pending": {
+      "main": [
+        [
+          {
+            "node": "08 Wait before the first poll",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "10 A verified asset is ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 Wait before the first poll": {
+      "main": [
+        [
+          {
+            "node": "09 Poll, verify MP4 and save terminal state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 Poll, verify MP4 and save terminal state": {
+      "main": [
+        [
+          {
+            "node": "10 A verified asset is ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 A verified asset is ready": {
+      "main": [
+        [
+          {
+            "node": "11 Report a verified asset",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "12 Report failure or continued waiting",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 600,
+    "timezone": "Asia/Ho_Chi_Minh",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false
+  }
+}

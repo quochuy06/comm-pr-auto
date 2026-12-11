@@ -8,11 +8,16 @@ import { HttpError } from "../lib/errors.js";
 import { mediaDir } from "./images.js";
 import { getVideoProvider } from "./video/provider.js";
 import { videoApproval } from "./videoApprovals.js";
+import { acceptedVideoInput } from "./videoScripts.js";
 
 const run = promisify(execFile);
 export const videoDir = path.join(mediaDir, "videos");
 const DEFAULT_DEADLINE_MS = 15 * 60 * 1000;
 const MAX_BYTES = 50 * 1024 * 1024;
+export const VIDEO_WORKFLOW_MODE = "VIDEO_WORKFLOW_V1";
+const QUEUED = "video-queued";
+const SUBMITTING = "video-submitting";
+const POLLING = "video-polling";
 const RATIOS = { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [720, 720] };
 
 const deadlineMs = () => {
@@ -92,38 +97,38 @@ export async function getVideoState(db, jobId) {
 export async function createVideoJob(
   db,
   input,
-  { provider = getVideoProvider(), pageId = "default", entityId, requestedBy = "system" } = {},
+  { provider = getVideoProvider(), pageId = "default", entityId, requestedBy = "system", enqueue = false } = {},
 ) {
-  const params = validateVideoInput(input, provider.name);
+  const { scriptJobId } = input;
+  const params = validateVideoInput(scriptJobId === undefined ? input
+    : await acceptedVideoInput(db, pageId, scriptJobId, input.scriptVersion), provider.name);
   const jobId = input.requestId ?? randomUUID();
   if (typeof jobId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(jobId))
     throw new HttpError(400, "Mã yêu cầu video không hợp lệ.");
   const attemptId = randomUUID();
   const assetId = randomUUID();
+  const snapshot = {
+    kind: "video.generate", pageId, params, requestedBy, provider: provider.name,
+    ...(scriptJobId !== undefined && { scriptJobId }),
+  };
   try {
     await db.$transaction(async (tx) => {
       await tx.workflowJob.create({
         data: {
           id: jobId,
           kind: "video.generate",
-          mode: "VIDEO_V1",
+          mode: enqueue ? VIDEO_WORKFLOW_MODE : "VIDEO_V1",
           entityId: entityId || assetId,
           status: "RUNNING",
-          contractSnapshot: {
-            kind: "video.generate",
-            pageId,
-            params,
-            requestedBy,
-            provider: provider.name,
-          },
+          contractSnapshot: snapshot,
         },
       });
       await tx.workflowAttempt.create({
         data: {
           id: attemptId,
           jobId,
-          leaseOwner: "video-api",
-          leaseUntil: new Date(Date.now() + deadlineMs()),
+          leaseOwner: enqueue ? QUEUED : "video-api",
+          leaseUntil: new Date(enqueue ? Date.now() : Date.now() + deadlineMs()),
         },
       });
       await tx.videoAsset.create({
@@ -138,7 +143,7 @@ export async function createVideoJob(
             width: params.width,
             height: params.height,
             scriptVersion: params.scriptVersion,
-            ...(provider.name === "fal" && { phase: "QUEUED" }),
+            ...(enqueue ? { phase: "STUDIO_QUEUED" } : provider.name === "fal" && { phase: "QUEUED" }),
           },
         },
       });
@@ -148,70 +153,157 @@ export async function createVideoJob(
     const prior = await db.workflowJob.findUnique({ where: { id: jobId } });
     const snapshot = prior?.contractSnapshot;
     if (prior?.kind !== "video.generate" || snapshot?.requestedBy !== requestedBy ||
-        snapshot.pageId !== pageId || snapshot.params.prompt !== params.prompt ||
+        snapshot.pageId !== pageId || snapshot.scriptJobId !== scriptJobId || snapshot.params.prompt !== params.prompt ||
         snapshot.params.duration !== params.duration || snapshot.params.aspectRatio !== params.aspectRatio ||
         snapshot.params.scriptVersion !== params.scriptVersion)
       throw new HttpError(409, "Mã yêu cầu đã dùng cho tác vụ khác.");
     return getVideoState(db, jobId);
   }
+  if (enqueue) return getVideoState(db, jobId);
+  return submitToProvider(db, { jobId, attemptId, provider, snapshot });
+}
+
+async function submitToProvider(db, { jobId, attemptId, provider, snapshot, queued = false }) {
   let providerJobId;
   try {
-    ({ providerJobId } = await provider.createJob(params));
+    if (snapshot.scriptJobId)
+      await acceptedVideoInput(db, snapshot.pageId, snapshot.scriptJobId, snapshot.params.scriptVersion);
+    ({ providerJobId } = await provider.createJob(snapshot.params));
     if (!providerJobId || typeof providerJobId !== "string")
       throw new HttpError(502, "Nhà cung cấp chưa xác nhận mã tác vụ.");
   } catch (err) {
     const asset = await db.videoAsset.findUniqueOrThrow({ where: { jobId }, include: { job: { include: { attempts: true } } } });
     const message = err instanceof HttpError ? err.message : "Chưa rõ kết quả gửi. Kiểm tra lịch sử nhà cung cấp trước khi tạo lại.";
-    await finalize(db, asset, "FAILED", { error: message, jobError: "SUBMIT_FAILED" });
+    const result = await finalize(db, asset, "FAILED", { error: message, jobError: "SUBMIT_FAILED" });
+    if (queued) return result;
     throw new HttpError(err instanceof HttpError ? err.status : 502, message);
   }
   await db.$transaction([
-    db.workflowAttempt.update({ where: { id: attemptId }, data: { providerJobId, leaseUntil: new Date() } }),
+    db.workflowAttempt.update({
+      where: { id: attemptId },
+      data: { providerJobId, leaseUntil: new Date(), ...(queued && { leaseOwner: POLLING }) },
+    }),
+    ...(queued ? [db.videoAsset.update({
+      where: { jobId },
+      data: { params: {
+        duration: snapshot.params.duration, aspectRatio: snapshot.params.aspectRatio,
+        width: snapshot.params.width, height: snapshot.params.height,
+        scriptVersion: snapshot.params.scriptVersion, phase: "QUEUED",
+      } },
+    })] : []),
     db.workflowJob.update({
       where: { id: jobId },
-      data: { contractSnapshot: { kind: "video.generate", pageId, params, requestedBy, provider: provider.name, providerJobId } },
+      data: { contractSnapshot: { ...snapshot, providerJobId } },
     }),
   ]);
   return getVideoState(db, jobId);
 }
 
+export async function videoGenerationCandidates(db) {
+  const due = await db.workflowAttempt.findMany({
+    where: {
+      leaseOwner: { in: [QUEUED, SUBMITTING, POLLING] }, leaseUntil: { lte: new Date() },
+      job: { mode: VIDEO_WORKFLOW_MODE, videoAsset: { status: "PENDING" } },
+    },
+    select: { jobId: true, leaseOwner: true },
+    orderBy: [{ leaseUntil: "asc" }, { id: "asc" }],
+    take: 5,
+  });
+  return due.map(({ jobId, leaseOwner }) => ({ jobId, action: leaseOwner === QUEUED ? "SUBMIT" : "POLL" }));
+}
+
+async function workflowAsset(db, jobId) {
+  const asset = await db.videoAsset.findUnique({
+    where: { jobId }, include: { job: { include: { attempts: true } } },
+  });
+  if (asset?.job.mode !== VIDEO_WORKFLOW_MODE)
+    throw new HttpError(404, "Không tìm thấy tác vụ HOANG-WF07.");
+  return asset;
+}
+
+export async function submitQueuedVideo(db, jobId, { provider } = {}) {
+  const asset = await workflowAsset(db, jobId);
+  const attempt = asset.job.attempts[0];
+  if (asset.status !== "PENDING" || attempt.leaseOwner !== QUEUED) return getVideoState(db, jobId);
+  const now = new Date();
+  const claim = await db.workflowAttempt.updateMany({
+    where: { id: attempt.id, leaseOwner: QUEUED, providerJobId: null, leaseUntil: { lte: now } },
+    data: { leaseOwner: SUBMITTING, leaseUntil: new Date(now.getTime() + deadlineMs()) },
+  });
+  if (!claim.count) return getVideoState(db, jobId);
+  if (now - asset.createdAt > deadlineMs())
+    return finalize(db, asset, "FAILED", {
+      error: "Tác vụ video đã quá thời gian chờ gửi (PROVIDER_TIMEOUT).",
+      jobError: "PROVIDER_TIMEOUT",
+    });
+  return submitToProvider(db, {
+    jobId, attemptId: attempt.id, provider: provider ?? getVideoProvider(asset.provider),
+    snapshot: asset.job.contractSnapshot, queued: true,
+  });
+}
+
+export async function pollQueuedVideo(db, jobId, { provider } = {}) {
+  const asset = await workflowAsset(db, jobId);
+  const attempt = asset.job.attempts[0];
+  const now = new Date();
+  if (asset.status !== "PENDING" || attempt.leaseOwner === QUEUED || attempt.leaseUntil > now)
+    return getVideoState(db, jobId);
+  const lockUntil = new Date(now.getTime() + 240_000);
+  const claim = await db.workflowAttempt.updateMany({
+    where: { id: attempt.id, leaseUntil: { lte: now }, leaseOwner: attempt.leaseOwner },
+    data: { leaseUntil: lockUntil },
+  });
+  if (!claim.count) return getVideoState(db, jobId);
+  try {
+    return await syncVideoJob(db, jobId, { provider, workflow: true });
+  } finally {
+    await db.workflowAttempt.updateMany({
+      where: { id: attempt.id, leaseUntil: lockUntil },
+      data: { leaseUntil: new Date(Date.now() + 15_000) },
+    });
+  }
+}
+
 // Polls the EXISTING provider job once. Never calls provider.createJob: a
 // timeout or unknown result is reconciled later, not silently re-generated.
-export async function syncVideoJob(db, jobId, { provider } = {}) {
+export async function syncVideoJob(db, jobId, { provider, workflow = false } = {}) {
   const asset = await db.videoAsset.findUnique({
     where: { jobId },
     include: { job: { include: { attempts: true } } },
   });
   if (!asset) throw new HttpError(404, "Không tìm thấy tác vụ video.");
-  if (asset.status !== "PENDING") return getVideoState(db, jobId);
+  if (asset.status !== "PENDING" || (asset.job.mode === VIDEO_WORKFLOW_MODE && !workflow))
+    return getVideoState(db, jobId);
   const attempt = asset.job.attempts.find((a) => a.providerJobId) || asset.job.attempts[0];
-  if (!attempt?.providerJobId && attempt?.leaseUntil > new Date()) return getVideoState(db, jobId);
+  if (!workflow && !attempt?.providerJobId && attempt?.leaseUntil > new Date()) return getVideoState(db, jobId);
   if (!attempt?.providerJobId)
     return finalize(db, asset, "FAILED", {
       error: "Thiếu provider job ID; không tự sinh lại.",
       jobError: "PROVIDER_NO_JOB",
     });
   let state;
+  const timedOut = () => Date.now() - asset.createdAt.getTime() > deadlineMs();
+  const timeout = () => finalize(db, asset, "FAILED", {
+    error: "Tác vụ video quá thời gian chờ (PROVIDER_TIMEOUT). Kiểm tra tác vụ cũ trước khi tạo lại.",
+    jobError: "PROVIDER_TIMEOUT",
+  });
   try {
     provider ??= getVideoProvider(asset.provider);
     state = await provider.getJob(attempt.providerJobId);
   } catch (e) {
+    if (workflow && timedOut()) return timeout();
     // Transient provider error: keep PENDING and let the caller retry later.
     if (e instanceof HttpError) throw e;
     throw new HttpError(502, "Không kiểm tra được tác vụ video phía nhà cung cấp.");
   }
   if (state.status === "RUNNING" || state.status === "QUEUED") {
-    if (asset.provider === "fal") {
+    if (workflow && timedOut()) return timeout();
+    if (asset.provider === "fal" || workflow) {
       if (state.status === "RUNNING" && asset.params.phase !== "RUNNING")
         await db.videoAsset.updateMany({ where: { id: asset.id, status: "PENDING" }, data: { params: { ...asset.params, phase: "RUNNING" } } });
       return getVideoState(db, jobId);
     }
-    if (Date.now() - asset.createdAt.getTime() > deadlineMs())
-      return finalize(db, asset, "FAILED", {
-        error:
-          "Tác vụ video quá thời gian chờ (PROVIDER_TIMEOUT). Không tự sinh lại; chỉ tạo tác vụ mới khi thực sự cần.",
-        jobError: "PROVIDER_TIMEOUT",
-      });
+    if (timedOut()) return timeout();
     return getVideoState(db, jobId);
   }
   if (state.status === "FAILED")
@@ -223,6 +315,7 @@ export async function syncVideoJob(db, jobId, { provider } = {}) {
   try {
     fetched = await provider.fetchVideo(state.videoUrl, asset.params || {});
   } catch (e) {
+    if (workflow && timedOut()) return timeout();
     if (e instanceof HttpError) throw e;
     throw new HttpError(502, "Không tải được video kết quả.");
   }

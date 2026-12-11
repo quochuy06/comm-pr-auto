@@ -3,8 +3,12 @@ import prisma from "../prisma.js";
 import { HttpError } from "../lib/errors.js";
 import { roles } from "../middleware/auth.js";
 import { videoGenerationOptions } from "../services/video/provider.js";
+import { knowledgeScope } from "../services/knowledge.js";
 import videoScriptRoutes from "./videoScriptRoutes.js";
-import { createVideoJob, syncVideoJob, getVideoState, listVideoJobs } from "../services/videoJobs.js";
+import {
+  createVideoJob, syncVideoJob, getVideoState, listVideoJobs,
+  videoGenerationCandidates, submitQueuedVideo, pollQueuedVideo,
+} from "../services/videoJobs.js";
 import { approveVideo } from "../services/videoApprovals.js";
 
 // Demo API for AI video generation (HOANG-API04). Generating is a provider
@@ -26,9 +30,11 @@ router.get("/jobs", async (req, res) => {
 });
 
 router.post("/jobs", roles("ADMIN", "EDITOR"), async (req, res) => {
+  if (!videoGenerationOptions().enabled)
+    throw new HttpError(503, "API Wan 3 tính phí đang tắt. Hãy kiểm tra lượt miễn phí trong fal Sandbox.");
   res.status(201).json({
     success: true,
-    data: await createVideoJob(prisma, req.body, { requestedBy: req.user.id }),
+    data: await createVideoJob(prisma, req.body ?? {}, { requestedBy: req.user.id, pageId: knowledgeScope(), enqueue: true }),
   });
 });
 
@@ -53,3 +59,17 @@ router.post("/jobs/:id/approve", roles("ADMIN", "REVIEWER"), async (req, res) =>
 });
 
 export default router;
+
+export const videoGenerationInternal = Router();
+videoGenerationInternal.get("/candidates", async (_req, res) => {
+  res.json({ candidates: await videoGenerationCandidates(prisma) });
+});
+for (const [path, step] of [["submit", submitQueuedVideo], ["poll", pollQueuedVideo]]) {
+  videoGenerationInternal.post(`/${path}`, async (req, res) => {
+    const id = req.body?.jobId;
+    if (typeof id !== "string" || !UUID.test(id))
+      throw new HttpError(400, "ID tác vụ video không hợp lệ.");
+    const job = await step(prisma, id);
+    res.json({ jobId: job.jobId, status: job.status, verified: Boolean(job.result?.verification) });
+  });
+}

@@ -54,6 +54,19 @@ for (const file of fs
       assert.equal(w.settings.saveDataSuccessExecution, "none");
       return;
     }
+    if (file === "hoang-07-video-generation.json") {
+      const [, webhook, candidates, , , submit, , wait, poll, verified] = w.nodes;
+      assert.equal(webhook.parameters.authentication, "headerAuth");
+      assert.match(candidates.parameters.url, /\/video-generation\/candidates$/);
+      assert.match(submit.parameters.url, /\/video-generation\/submit$/);
+      assert.equal(submit.retryOnFail, undefined);
+      assert.equal(wait.type, "n8n-nodes-base.wait");
+      assert.equal(w.connections[wait.name].main[0][0].node, poll.name);
+      assert.match(poll.parameters.url, /\/video-generation\/poll$/);
+      assert.equal(w.connections[verified.name].main.length, 2);
+      assert.equal(w.settings.saveDataErrorExecution, "none");
+      return;
+    }
     if (prDelivery) {
       const [schedule, webhook, candidates, select, send, summary] = w.nodes;
       assert.equal(schedule.type, "n8n-nodes-base.scheduleTrigger");

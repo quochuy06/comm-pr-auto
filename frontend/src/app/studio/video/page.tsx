@@ -79,7 +79,7 @@ function JobDetail({
     <div className="stack">
       {job.status === "PENDING" && (
         <p className="notice info">
-          {job.params.phase === "QUEUED" ? "fal đã nhận yêu cầu và đang xếp hàng." : "Video đang được sinh."} Trang tự cập nhật trạng thái mỗi 10 giây cho
+          {job.params.phase === "STUDIO_QUEUED" ? "Studio đang chờ gửi yêu cầu." : job.params.phase === "QUEUED" ? "Nhà cung cấp đã nhận yêu cầu và đang xếp hàng." : "Video đang được sinh."} Trang tự cập nhật trạng thái mỗi 10 giây cho
           đến khi hoàn tất.
         </p>
       )}
@@ -274,18 +274,23 @@ export default function VideoStudioPage() {
 
   async function create(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy) return;
     const form = e.currentTarget;
     const f = new FormData(form);
+    await submitVideo({
+      prompt: f.get("prompt"), duration: Number(f.get("duration")), aspectRatio: f.get("aspectRatio"),
+    }, () => form.reset());
+  }
+
+  async function submitVideo(
+    input: { prompt: FormDataEntryValue | null; duration: number; aspectRatio: FormDataEntryValue | null }
+      | { scriptJobId: string; scriptVersion: number },
+    afterSubmit?: () => void,
+  ) {
+    if (busy) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const input = {
-        prompt: f.get("prompt"),
-        duration: Number(f.get("duration")),
-        aspectRatio: f.get("aspectRatio"),
-      };
       const signature = JSON.stringify(input);
       if (submission.current?.signature !== signature)
         submission.current = { signature, id: crypto.randomUUID() };
@@ -297,7 +302,7 @@ export default function VideoStudioPage() {
       setExpanded(job.jobId);
       if (job.status === "FAILED") setError(job.error || "Tác vụ video thất bại.");
       else setNotice("Đã ghi nhận yêu cầu tạo video.");
-      form.reset();
+      afterSubmit?.();
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -320,7 +325,8 @@ export default function VideoStudioPage() {
           {notice}
         </p>
       )}
-      <VideoScriptPanel />
+      <VideoScriptPanel canGenerate={writable && !!options?.enabled && !busy}
+        onGenerate={(scriptJobId, scriptVersion) => void submitVideo({ scriptJobId, scriptVersion })} />
       <div className="grid two">
         <section className="card">
           <h2>Tạo video mới</h2>
@@ -416,7 +422,7 @@ export default function VideoStudioPage() {
                   <article className="card" key={job.jobId}>
                     <div className="row between wrap">
                       <div className="row wrap">
-                        <VideoStatusBadge status={job.status === "PENDING" && job.params.phase === "QUEUED" ? "QUEUED" : job.status} />
+                        <VideoStatusBadge status={job.status === "PENDING" && (job.params.phase === "QUEUED" || job.params.phase === "STUDIO_QUEUED") ? "QUEUED" : job.status} />
                         <span className="muted">
                           Nhà cung cấp: {job.provider}
                         </span>

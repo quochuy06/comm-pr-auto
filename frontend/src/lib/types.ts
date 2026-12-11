@@ -116,7 +116,7 @@ export interface VideoJob {
     width: number;
     height: number;
     scriptVersion: number;
-    phase?: "QUEUED" | "RUNNING";
+    phase?: "STUDIO_QUEUED" | "QUEUED" | "RUNNING";
   };
   result: VideoJobResult | null;
   approval: { sha256: string; reviewedBy: string; reviewedAt: string } | null;

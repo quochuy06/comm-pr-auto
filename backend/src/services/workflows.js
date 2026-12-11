@@ -4,6 +4,7 @@ import { HttpError } from "../lib/errors.js";
 import { knowledgeScope } from "./knowledge.js";
 import { replyEffectivenessKind } from "./replyEffectiveness.js";
 import { knowledgeGapKind } from "./knowledgeGapReports.js";
+import { VIDEO_WORKFLOW_MODE } from "./videoJobs.js";
 let queue = Promise.resolve();
 const paths = {
   content: "generate-post",
@@ -141,8 +142,7 @@ export function dispatch(job) {
 }
 export async function recoverJobs() {
   const stale = await prisma.workflowJob.findMany({
-    where: { status: { in: ["QUEUED", "RUNNING"] }, mode: { notIn: ["CONTRACT_V1", "VIDEO_V1"] } },
-    
+    where: { status: { in: ["QUEUED", "RUNNING"] }, mode: { notIn: ["CONTRACT_V1", "VIDEO_V1", VIDEO_WORKFLOW_MODE] } },
   });
   for (const j of stale) {
     if (j.status === "QUEUED") dispatch(j);

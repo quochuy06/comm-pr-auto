@@ -9,6 +9,7 @@ import { app } from "../src/app.js";
 import { tokenHash } from "../src/lib/security.js";
 import db from "../src/prisma.js";
 import { knowledgeScope } from "../src/services/knowledge.js";
+import { createVideoJob, submitQueuedVideo } from "../src/services/videoJobs.js";
 
 const workflow = JSON.parse(readFileSync(new URL("../../n8n/workflows/hoang-06-video-script.json", import.meta.url)));
 const contextStep = "05 Validate approved sources";
@@ -173,6 +174,8 @@ test("HOANG-WF06 HTTP contract saves one editable draft, fences stale inputs and
   const doc = await call(`${path}/${env.jobId}`);
   assert.equal(doc.data.script.version, 1);
   assert.equal(doc.data.script.acceptedAt, null);
+  const provider = { name: "mock", async createJob() { throw new Error("Unexpected generation"); } };
+  await assert.rejects(createVideoJob(db, { scriptJobId: env.jobId, scriptVersion: 1 }, { provider, pageId, enqueue: true }), /kịch bản đã chấp nhận/);
   const edited = { ...doc.data.script.draft, title: "Đã chỉnh sửa" };
   const updates = await Promise.all(Array.from({ length: 2 }, () =>
     call(`${path}/${env.jobId}`, { expectedVersion: 1, draft: edited }, { method: "PATCH" })));
@@ -184,6 +187,10 @@ test("HOANG-WF06 HTTP contract saves one editable draft, fences stale inputs and
   const accept = await call(`${path}/${env.jobId}/accept`, { expectedVersion: 2 }, { role: "REVIEWER" });
   assert.equal(accept.data.script.acceptedBy, emails.REVIEWER);
   assert.equal((await call(`${path}/${env.jobId}`, { expectedVersion: 3, draft: edited }, { method: "PATCH" })).status, 409);
+  const generation = await createVideoJob(db, { scriptJobId: env.jobId, scriptVersion: 3, prompt: "Prompt khác" }, { provider, pageId, enqueue: true });
+  jobs.push(generation.jobId);
+  assert.equal(generation.prompt, edited.prompt);
+  assert.equal(generation.params.duration, 8);
 
   const expiredEnv = await start(approved);
   await db.workflowAttempt.update({ where: { id: expiredEnv.attemptId }, data: { leaseUntil: new Date(0) } });
@@ -193,6 +200,9 @@ test("HOANG-WF06 HTTP contract saves one editable draft, fences stale inputs and
 
   const stalePostEnv = await start(approved);
   await db.post.update({ where: { id: approved.id }, data: { contentReview: { groundedSources: [] } } });
+  const staleGeneration = await submitQueuedVideo(db, generation.jobId, { provider });
+  assert.equal(staleGeneration.status, "FAILED");
+  assert.match(staleGeneration.error, /nguồn đã duyệt vừa thay đổi/);
   assert.equal((await callback(stalePostEnv)).data.status, "FAILED");
   assert.equal((await call(`${path}/${stalePostEnv.jobId}`)).data.script, null);
 
