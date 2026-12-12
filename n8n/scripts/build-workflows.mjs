@@ -14,3 +14,6 @@ for (const member of ["huy", "bao", "phuc"]) {
 
 import { buildG3Workflows } from "./members/g3-workflows.mjs";
 buildG3Workflows();
+
+import { buildBackup } from "./members/huy-backup.mjs";
+buildBackup();

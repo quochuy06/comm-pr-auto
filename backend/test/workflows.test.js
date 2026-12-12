@@ -40,6 +40,11 @@ for (const file of fs
       }
       return;
     }
+    if (file === "huy-07-backup.json") {
+      assert.equal(w.nodes.filter(n => n.type === "n8n-nodes-base.httpRequest").length, 2);
+      assert.ok(w.nodes.some(n => n.type === "n8n-nodes-base.stopAndError"));
+      return;
+    }
     if (file === "huy-03-video-publishing.json") {
       const [timer, webhook, candidates, , , upload, , , publish, , wait, verify] = w.nodes;
       assert.equal(timer.parameters.rule.interval[0].field, "seconds");
