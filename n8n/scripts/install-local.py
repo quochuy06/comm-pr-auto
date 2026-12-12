@@ -2,9 +2,16 @@
 """Install the member-owned workflows into the existing local n8n, with private backups.
 Run explicitly from the project root. Secrets never enter tracked workflow JSON.
 """
-import json, pathlib, subprocess, tempfile, os, datetime, time, urllib.request
+import json, pathlib, subprocess, tempfile, os, datetime, time, urllib.request, re
+from urllib.parse import urlsplit
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 CONTAINER=os.environ.get('N8N_CONTAINER','n8n')
+backup_url = os.environ.get('BACKUP_RUNNER_URL')
+if backup_url:
+    origin = urlsplit(backup_url)
+    if (origin.scheme not in ('http', 'https') or origin.path not in ('', '/') or origin.query or origin.fragment
+            or not re.fullmatch(r'(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::[0-9]+)?', origin.netloc)):
+        raise RuntimeError('BACKUP_RUNNER_URL must be a private HTTP(S) origin.')
 PRIVATE=ROOT/'.local'; PRIVATE.mkdir(exist_ok=True,mode=0o700)
 def run(args):
     result=subprocess.run(args,capture_output=True,text=True)
@@ -59,6 +66,10 @@ ids['workDigest'] = 'commPRWorkDigest07'
 files['workDigest'] = 'bao-07-work-digest.json'
 ids.update({'metricSync': 'commPRMetrics03', 'knowledgeGaps': 'commPRGaps05', 'reconciliation': 'commPRReconcile06'})
 files.update({'metricSync': 'bao-03-facebook-metrics.json', 'knowledgeGaps': 'bao-05-knowledge-gaps.json', 'reconciliation': 'huy-06-reconciliation.json'})
+# Install the backup timer only when the operator configured a private runner.
+if backup_url:
+    ids['backup'] = 'commPRBackup07'
+    files['backup'] = 'huy-07-backup.json'
 bundle=[]
 for kind,filename in files.items():
     w=json.loads((ROOT/'n8n/workflows'/filename).read_text());w['id']=ids[kind]
@@ -71,6 +82,8 @@ for kind,filename in files.items():
         if n['name']=='14a Download and stage image': n['parameters']['url']=os.environ.get('BACKEND_CALLBACK_BASE','http://172.17.0.1:5000')+'/api/webhooks/prepare-image'
         if n.get('parameters',{}).get('url','').startswith('http://172.17.0.1:5000/'):
             n['parameters']['url']=n['parameters']['url'].replace('http://172.17.0.1:5000',os.environ.get('BACKEND_CALLBACK_BASE','http://172.17.0.1:5000'))
+        if kind == 'backup' and n['type'] == 'n8n-nodes-base.httpRequest':
+            n['parameters']['url'] = n['parameters']['url'].replace('http://host.docker.internal:8766', backup_url.rstrip('/'))
     bundle.append(w)
 try:
     with tempfile.TemporaryDirectory(prefix='n8n-import-',dir=PRIVATE) as temp:

@@ -1,0 +1,384 @@
+{
+  "name": "Huy · 07 · Sao lưu và kiểm tra",
+  "nodes": [
+    {
+      "id": "backup-schedule",
+      "name": "01 Daily backup at 02:30",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 2,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "backup-manual",
+      "name": "02 Run backup on demand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        210
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "backup-deadline",
+      "name": "03 Set polling deadline",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nreturn [{ json: { deadline: Date.now() + 4 * 60 * 60 * 1000 } }];"
+      }
+    },
+    {
+      "id": "backup-start",
+      "name": "04 Request today's backup",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        690,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8766/backup",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "backup-classify",
+      "name": "05 Validate runner receipt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        920,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst receipt = $input.first().json;\nconst initial = $(\"04 Request today's backup\").first().json;\nconst deadline = $('03 Set polling deadline').first().json.deadline;\nconst validId = value => typeof value === \"string\" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value);\nconst failure = code => [{ json: { status: \"FAILED\", code } }];\nif (!validId(initial.runId) || receipt.runId !== initial.runId) return failure(\"RUNNER_UNAVAILABLE_OR_INVALID\");\nif (receipt.status === \"RUNNING\") {\n  if (Date.now() >= deadline) return failure(\"POLL_TIMEOUT\");\n  return [{ json: { runId: receipt.runId, status: \"RUNNING\" } }];\n}\nif (receipt.status === \"FAILED\") {\n  return failure(typeof receipt.code === \"string\" && /^[A-Z_]{1,40}$/.test(receipt.code) ? receipt.code : \"RUNNER_FAILED\");\n}\nif (receipt.status !== \"VERIFIED\") return failure(\"UNEXPECTED_STATUS\");\nreturn [{ json: receipt }];"
+      }
+    },
+    {
+      "id": "backup-running",
+      "name": "06 Is backup still running?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1150,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "running",
+              "leftValue": "={{ $json.status === \"RUNNING\" }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "backup-wait",
+      "name": "07 Wait before polling",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1380,
+        -200
+      ],
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 90,
+        "unit": "seconds"
+      },
+      "webhookId": "comm-pr-backup-wait"
+    },
+    {
+      "id": "backup-poll",
+      "name": "08 Read backup progress",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1610,
+        -200
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'http://host.docker.internal:8766/backup/' + $json.runId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "backup-manifest",
+      "name": "09 Verify manifest summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1840,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst receipt = $input.first().json;\nif (receipt.status === \"FAILED\") return [{ json: receipt }];\nconst expected = [\"postgres.dump\", \"n8n.tar.gz\", \"media.tar.gz\"];\nconst start = Date.parse(receipt.startedAt);\nconst finish = Date.parse(receipt.finishedAt);\nconst timestamp = value => typeof value === \"string\" && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\+00:00$/.test(value);\nconst dayInVietnam = new Intl.DateTimeFormat(\"sv-SE\", { timeZone: \"Asia/Ho_Chi_Minh\" });\nconst validTime = timestamp(receipt.startedAt) && timestamp(receipt.finishedAt)\n  && Number.isFinite(start) && Number.isFinite(finish) && dayInVietnam.format(start) === receipt.runId\n  && finish >= start && finish <= Date.now() + 60000 && Date.now() - finish < 30 * 60 * 60 * 1000;\nconst validFiles = Array.isArray(receipt.artifacts) && receipt.artifacts.length === expected.length\n  && expected.every(name => {\n    const file = receipt.artifacts.find(entry => entry?.name === name);\n    return Number.isSafeInteger(file?.bytes) && file.bytes > 0\n      && typeof file.sha256 === \"string\" && /^[a-f0-9]{64}$/.test(file.sha256);\n  });\nif (receipt.version !== 1 || !validTime || !validFiles) {\n  return [{ json: { status: \"FAILED\", code: \"INVALID_MANIFEST\" } }];\n}\nreturn [{ json: { status: \"VERIFIED\", runId: receipt.runId, startedAt: receipt.startedAt,\n  finishedAt: receipt.finishedAt, artifacts: expected.map(name => {\n    const { bytes, sha256 } = receipt.artifacts.find(file => file.name === name);\n    return { name, bytes, sha256 };\n  }) } }];"
+      }
+    },
+    {
+      "id": "backup-verified",
+      "name": "10 Was backup verified?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2070,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "verified",
+              "leftValue": "={{ $json.status === \"VERIFIED\" }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "backup-result",
+      "name": "11 Record verified backup",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2300,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { ...$input.first().json, workflow: \"HUY-WF07\" } }];"
+      }
+    },
+    {
+      "id": "backup-alert",
+      "name": "12 Raise backup alert",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        2530,
+        210
+      ],
+      "parameters": {
+        "errorMessage": "={{ \"HUY-WF07 backup requires attention (\" + $json.code + \")\" }}"
+      }
+    }
+  ],
+  "connections": {
+    "01 Daily backup at 02:30": {
+      "main": [
+        [
+          {
+            "node": "03 Set polling deadline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 Run backup on demand": {
+      "main": [
+        [
+          {
+            "node": "03 Set polling deadline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 Set polling deadline": {
+      "main": [
+        [
+          {
+            "node": "04 Request today's backup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 Request today's backup": {
+      "main": [
+        [
+          {
+            "node": "05 Validate runner receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 Validate runner receipt": {
+      "main": [
+        [
+          {
+            "node": "06 Is backup still running?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 Is backup still running?": {
+      "main": [
+        [
+          {
+            "node": "07 Wait before polling",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "09 Verify manifest summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 Wait before polling": {
+      "main": [
+        [
+          {
+            "node": "08 Read backup progress",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 Read backup progress": {
+      "main": [
+        [
+          {
+            "node": "05 Validate runner receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 Verify manifest summary": {
+      "main": [
+        [
+          {
+            "node": "10 Was backup verified?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 Was backup verified?": {
+      "main": [
+        [
+          {
+            "node": "11 Record verified backup",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "12 Raise backup alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh",
+    "executionTimeout": 14700,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false
+  }
+}
