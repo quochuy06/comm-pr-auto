@@ -18,7 +18,13 @@ Bộ kiểm thử backend đạt 131/131 với PostgreSQL riêng. Các ca hàng 
 
 Dùng `VIDEO_PROVIDER=fal` khi chuyển môi trường đang đặt rõ `agnes`. Giữ credential Agnes đến khi các tác vụ cũ kết thúc. API fal tính phí riêng với sandbox. Sau khi chốt ngân sách, người quản trị đặt `FAL_KEY` và `FAL_ENABLE_PAID_VIDEO=true` trong môi trường backend. Cơ sở dữ liệu dùng schema hiện có. Image backend cần ffprobe (được cài cùng ffmpeg).
 
-Studio lưu mã yêu cầu trước khi submit. Khi đã có mã fal, lần đọc sau hoặc khởi động lại tiếp tục poll đúng mã. Với yêu cầu chưa nhận được mã vì gián đoạn, kiểm tra lịch sử fal trước khi tạo lượt mới. Worker tiếp tục theo dõi tác vụ sau khi backend khởi động lại, kể cả khi đã đóng Studio. Worker dùng cấu hình BACKGROUND_JOBS_ENABLED hiện có. Backend xác minh MP4 bằng ffprobe và lưu SHA-256 trước khi hiển thị bản xem trước và cho phép duyệt.
+## HOANG-WF07 · Sinh video từ Studio
+
+Studio ghi yêu cầu vào cơ sở dữ liệu. Biên tập viên có thể tạo video từ đúng phiên bản kịch bản đã chấp nhận hoặc từ prompt nhập trực tiếp. Backend kiểm tra lại nguồn của kịch bản trước khi gửi cho nhà cung cấp.
+
+Kích hoạt `hoang-07-video-generation.json` với credential nội bộ hiện có. n8n đọc hàng đợi mỗi 15 giây hoặc qua webhook có xác thực `generate-due-videos`, giữ quyền xử lý cho một yêu cầu, gửi một lần, rồi chờ trước lượt poll đầu. Các lượt sau tiếp tục với mã nhà cung cấp đã lưu. Nếu kết quả gửi chưa rõ, kiểm tra lịch sử fal trước khi tạo lượt mới. Các yêu cầu có từ trước vẫn dùng worker backend.
+
+Backend xác minh MP4 Wan 3 bằng ffprobe và lưu SHA-256 trước khi Studio cho xem và duyệt. Workflow dùng schema hiện có. Lượt miễn phí trong Sandbox và API của Studio có cơ chế tính phí riêng.
 
 ## Ghi nhận trước đây · Agnes, 12/11/2026
 

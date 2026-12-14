@@ -127,7 +127,9 @@ function ScriptDraft({
   );
 }
 
-export default function VideoScriptPanel() {
+export default function VideoScriptPanel({ canGenerate, onGenerate }: {
+  canGenerate: boolean; onGenerate: (jobId: string, version: number) => void;
+}) {
   const user = useAuth();
   const writable = user?.role === "ADMIN" || user?.role === "EDITOR";
   const canAccept = writable || user?.role === "REVIEWER";
@@ -207,6 +209,12 @@ export default function VideoScriptPanel() {
               {job.script && (
                 <ScriptDraft key={`${job.jobId}:${job.script.version}`} job={job} script={job.script}
                   writable={writable} canAccept={canAccept} refresh={scripts.refresh} />
+              )}
+              {job.script?.acceptedAt && writable && (
+                <button className="btn" type="button" disabled={!canGenerate}
+                  onClick={() => { if (job.script) onGenerate(job.jobId, job.script.version); }}>
+                  Tạo video từ kịch bản
+                </button>
               )}
             </>
           )}

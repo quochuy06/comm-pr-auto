@@ -180,6 +180,23 @@ export async function getVideoScript(db, pageId, jobId) {
   return view(job);
 }
 
+export async function acceptedVideoInput(db, pageId, scriptJobId, version) {
+  if (!identifier(scriptJobId) || !Number.isSafeInteger(version) || version < 1)
+    throw new HttpError(400, "Mã hoặc phiên bản kịch bản video không hợp lệ.");
+  return db.$transaction(async (tx) => {
+    const job = await tx.workflowJob.findFirst({
+      where: { id: scriptJobId, status: "SUCCEEDED", ...scoped(pageId) },
+      include: { videoScript: true },
+    });
+    const script = job?.videoScript;
+    if (!script?.acceptedAt || script.version !== version)
+      throw new HttpError(409, "Hãy chọn đúng phiên bản kịch bản đã chấp nhận.");
+    await currentSources(tx, job.contractSnapshot);
+    const { duration, aspectRatio } = job.contractSnapshot.context;
+    return { prompt: script.draft.prompt, duration, aspectRatio, scriptVersion: version };
+  });
+}
+
 export async function updateVideoScript(db, pageId, jobId, action, input, actor) {
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "jobId" FROM "VideoScript" WHERE "jobId" = ${jobId} FOR UPDATE`;
