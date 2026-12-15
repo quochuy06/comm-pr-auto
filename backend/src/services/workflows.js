@@ -3,6 +3,7 @@ import prisma from "../prisma.js";
 import { HttpError } from "../lib/errors.js";
 import { knowledgeScope } from "./knowledge.js";
 import { replyEffectivenessKind } from "./replyEffectiveness.js";
+import { videoReportKind } from "./videoReports.js";
 import { knowledgeGapKind } from "./knowledgeGapReports.js";
 import { VIDEO_WORKFLOW_MODE } from "./videoJobs.js";
 let queue = Promise.resolve();
@@ -15,9 +16,10 @@ const paths = {
   report: "campaign-report",
   [replyEffectivenessKind]: "reply-effectiveness-report",
   [knowledgeGapKind]: "knowledge-gap-report",
+  [videoReportKind]: "video-effectiveness-report",
 };
 const dispatchTimeouts = { content: 410000, planning: 250000 };
-const models = { content: "post", community: "comment", crisis: "alert", planning: "workflowArtifact", repurpose: "workflowArtifact", report: "workflowArtifact", [replyEffectivenessKind]: "workflowArtifact", [knowledgeGapKind]: "workflowArtifact" };
+const models = { content: "post", community: "comment", crisis: "alert", planning: "workflowArtifact", repurpose: "workflowArtifact", report: "workflowArtifact", [replyEffectivenessKind]: "workflowArtifact", [knowledgeGapKind]: "workflowArtifact", [videoReportKind]: "workflowArtifact" };
 export async function createJob(db, kind, entityId, mode = ["community", "crisis"].includes(kind) ? "V2" : "CONTENT") {
   await db.workflowJob.updateMany({
     where: { kind, entityId, status: { in: ["QUEUED", "RUNNING"] } },
@@ -31,7 +33,7 @@ export async function createJob(db, kind, entityId, mode = ["community", "crisis
   return job;
 }
 async function contextFor(job) {
-  if (["planning", "repurpose", "report", replyEffectivenessKind, knowledgeGapKind].includes(job.kind)) {
+  if (models[job.kind] === "workflowArtifact") {
     const artifact = await prisma.workflowArtifact.findUniqueOrThrow({ where: { id: job.entityId } });
     if (job.kind === "planning") return { ...artifact.input, pageId: knowledgeScope() };
     return artifact.input;
@@ -93,7 +95,7 @@ export async function failJob(id, message) {
         where: { id: j.entityId, latestJobId: id, status: "PENDING_APPROVAL" },
         data: { imageReviewStatus: "ERROR", imageError: message },
       });
-    if (["planning", "repurpose", "report", replyEffectivenessKind, knowledgeGapKind].includes(j.kind))
+    if (models[j.kind] === "workflowArtifact")
       await db.workflowArtifact.updateMany({ where: { id: j.entityId, latestJobId: id }, data: { status: "FAILED" } });
     if (j.kind === "community")
       await db.comment.updateMany({

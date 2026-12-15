@@ -1,0 +1,175 @@
+{
+  "name": "Bảo · 06 · Hiệu quả video",
+  "nodes": [
+    {
+      "name": "01 Receive authenticated video report",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "comm-pr-video-effectiveness-report",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "video-effectiveness-report",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "video-report-1",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "02 Validate period and anonymous rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "function validateVideoSnapshot(input) {\n  const { pageId, period, capturedAt, jobs, schedules } = input ?? {};\n  const from = Date.parse(period?.from), to = Date.parse(period?.to);\n  const count = n => Number.isSafeInteger(n) && n >= 0;\n  if (typeof pageId !== \"string\" || !pageId || pageId.length > 128 ||\n      !(from < to && to <= Date.parse(capturedAt) && to - from <= 366 * 86400000) ||\n      ![jobs, schedules].every(rows => Array.isArray(rows) && rows.length <= 500))\n    throw new Error(\"Invalid video report snapshot\");\n  for (const row of jobs) {\n    if (![\"SUCCEEDED\", \"FAILED\", \"PENDING\", \"MOCK\"].includes(row.status) ||\n        !(row.elapsedMs === null || (row.status === \"SUCCEEDED\" && count(row.elapsedMs))) ||\n        !(row.usdMicros === null || (row.status !== \"MOCK\" && count(row.usdMicros))) ||\n        !(row.status === \"FAILED\" ? [\"SUBMIT_FAILED\", \"PROVIDER_TIMEOUT\", \"PROVIDER_FAILED\",\n          \"PROVIDER_NO_JOB\", \"MP4_INVALID\", \"OTHER\"].includes(row.error) : row.error === null))\n      throw new Error(\"Invalid video job\");\n  }\n  for (const row of schedules) {\n    if (![\"PUBLISHED\", \"FAILED\", \"UNCERTAIN\", \"CANCELLED\", \"PENDING\"].includes(row.status) ||\n        typeof row.imported !== \"boolean\") throw new Error(\"Invalid video schedule\");\n    if (row.snapshot === null) continue;\n    const at = Date.parse(row.snapshot?.capturedAt);\n    if (row.status !== \"PUBLISHED\" || !(at >= from && at < to) ||\n        ![\"views\", \"reactions\", \"comments\", \"shares\"].every(k => row.snapshot[k] === null || count(row.snapshot[k])))\n      throw new Error(\"Invalid publication snapshot\");\n  }\n}\n\nconst { jobId, entityId, context } = $input.first().json.body ?? {};\nif (![jobId, entityId].every(id => typeof id === \"string\" && id.length > 0 && id.length <= 128))\n  throw new Error(\"Invalid report identifiers\");\nvalidateVideoSnapshot(context);\nreturn [{ json: { jobId, entityId, context } }];"
+      },
+      "id": "video-report-2",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "03 Count jobs, failures, latency and documented charges",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "function generationMetrics(jobs) {\n  const real = jobs.filter(j => j.status !== \"MOCK\");\n  const succeeded = real.filter(j => j.status === \"SUCCEEDED\").length;\n  const errors = {};\n  let failed = 0, elapsed = 0, samples = 0, usdMicros = 0, billed = 0;\n  for (const row of real) {\n    if (row.error) {\n      errors[row.error] = (errors[row.error] ?? 0) + 1;\n      failed++;\n    }\n    if (row.elapsedMs !== null) { elapsed += row.elapsedMs; samples++; }\n    if (row.usdMicros !== null) { usdMicros += row.usdMicros; billed++; }\n  }\n  if (![elapsed, usdMicros].every(Number.isSafeInteger)) throw new Error(\"Video report overflow\");\n  return { total: real.length, simulated: jobs.length - real.length, succeeded, failed,\n    pending: real.length - succeeded - failed, errors,\n    averageSeconds: samples ? Math.round(elapsed / samples) / 1000 : null, samples,\n    confirmedUsd: billed ? usdMicros / 1000000 : null, billed };\n}\n\nconst { jobId, entityId, context } = $input.first().json;\nconst { jobs, schedules, pageId, capturedAt, period } = context;\nreturn [{ json: { jobId, entityId, meta: { pageId, capturedAt, period }, schedules, generation: generationMetrics(jobs) } }];"
+      },
+      "id": "video-report-3",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "04 Aggregate verified Reels and metric coverage",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "function publicationMetrics(schedules) {\n  const counts = { PUBLISHED: 0, FAILED: 0, UNCERTAIN: 0, PENDING: 0, CANCELLED: 0 };\n  const snapshots = [];\n  let importedPublished = 0;\n  for (const row of schedules) {\n    counts[row.status]++;\n    if (row.status === \"PUBLISHED\" && row.imported) importedPublished++;\n    if (row.snapshot) snapshots.push(row.snapshot);\n  }\n  const metrics = {};\n  for (const key of [\"views\", \"reactions\", \"comments\", \"shares\"]) {\n    const known = snapshots.map(s => s[key]).filter(n => n !== null);\n    const sum = known.reduce((a, b) => a + b, 0);\n    if (!Number.isSafeInteger(sum)) throw new Error(\"Facebook metric overflow\");\n    metrics[key] = { value: known.length ? sum : null, samples: known.length };\n  }\n  return { total: schedules.length, counts, importedPublished, metrics, samples: snapshots.length,\n    latestSnapshotAt: snapshots.map(s => s.capturedAt).sort().at(-1) ?? null };\n}\n\nconst { schedules, ...report } = $input.first().json;\nreturn [{ json: { ...report, publication: publicationMetrics(schedules) } }];"
+      },
+      "id": "video-report-4",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "05 Attach sources and measurement definitions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "function videoReport({ pageId, period, capturedAt }, generation, publication) {\n  return { pageId, period, capturedAt, generation, publication,\n    source: \"Video Studio · Lịch đăng Reels · FacebookMetricSnapshot\",\n    definitions: [\n      \"Tác vụ theo ngày tạo, lịch theo giờ hẹn đăng. Trạng thái tại lúc lập báo cáo. Tách riêng tác vụ giả lập và video nhập ngoài.\",\n      \"Thời gian tính từ lúc tạo tác vụ đến khi hoàn tất thành công, gồm thời gian chờ. Chi phí chỉ cộng các khoản USD có biên nhận.\",\n      \"Mỗi bài đã xác minh dùng số liệu Facebook tích lũy mới nhất trong kỳ sau khi xác minh. Mẫu thiếu để trống, không suy ra mức tăng trong kỳ.\",\n    ] };\n}\n\nconst { jobId, entityId, meta, generation, publication } = $input.first().json;\nreturn [{ json: { jobId, entityId, result: videoReport(meta, generation, publication) } }];"
+      },
+      "id": "video-report-5",
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "name": "06 Save verified report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "comm-pr-callback",
+          "name": "Comm PR Internal Token"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "http://172.17.0.1:5000/api/workflow-internal/video-effectiveness-reports/callback",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "video-report-6",
+      "position": [
+        1300,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "01 Receive authenticated video report": {
+      "main": [
+        [
+          {
+            "node": "02 Validate period and anonymous rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 Validate period and anonymous rows": {
+      "main": [
+        [
+          {
+            "node": "03 Count jobs, failures, latency and documented charges",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 Count jobs, failures, latency and documented charges": {
+      "main": [
+        [
+          {
+            "node": "04 Aggregate verified Reels and metric coverage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 Aggregate verified Reels and metric coverage": {
+      "main": [
+        [
+          {
+            "node": "05 Attach sources and measurement definitions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 Attach sources and measurement definitions": {
+      "main": [
+        [
+          {
+            "node": "06 Save verified report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 120,
+    "timezone": "Asia/Ho_Chi_Minh",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false
+  }
+}
