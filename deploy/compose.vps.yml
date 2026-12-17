@@ -71,6 +71,8 @@ services:
     profiles: [automation]
     image: ${N8N_IMAGE:?Restore manifest must pin the original n8n image}
     restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:${N8N_EDITOR_PORT:-5678}:5678"
     env_file:
