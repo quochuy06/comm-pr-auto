@@ -7,6 +7,7 @@ import { artifactKinds, createArtifact, checkedPlan, checkedReview, publicationH
 import { checkedVariants, checkedReport, createWeeklyReports, sourceRevision } from "../services/insights.js";
 import { facebookConfig, createFacebookClient, FacebookError } from "../services/facebook.js";
 import { publishDueSchedule, recoverFacebookSends, reconcileFacebookPost } from "../services/facebookPublishing.js";
+import { videoReportKind } from "../services/videoReports.js";
 import { replyEffectivenessKind } from "../services/replyEffectiveness.js";
 import { workDigestKind } from "../services/workDigest.js";
 import { pageConnectionHealthKind } from "../services/pageConnectionHealth.js";
@@ -17,7 +18,7 @@ const readers = roles("ADMIN", "REVIEWER");
 const editors = roles("ADMIN", "EDITOR");
 router.get("/artifacts", async (req, res) => {
   const where = req.query.kind ? { kind: choice(req.query.kind, artifactKinds, "Loại workflow") } : {
-    kind: { notIn: [replyEffectivenessKind, workDigestKind, pageConnectionHealthKind] },
+    kind: { notIn: [videoReportKind, replyEffectivenessKind, workDigestKind, pageConnectionHealthKind] },
   };
   const data = await prisma.workflowArtifact.findMany({ where, orderBy: { createdAt: "desc" }, take: 100, include: { campaign: true } });
   const ids = data.map(x => x.latestJobId).filter(Boolean);
@@ -44,7 +45,7 @@ router.patch("/artifacts/:id/:action", readers, async (req, res) => {
 });
 router.post("/artifacts/:id/retry", editors, async (req, res) => {
   const job = await prisma.$transaction(async db => {
-    const changed = await db.workflowArtifact.updateMany({ where: { id: req.params.id, status: "FAILED", kind: { not: replyEffectivenessKind } }, data: { status: "PROCESSING" } });
+    const changed = await db.workflowArtifact.updateMany({ where: { id: req.params.id, status: "FAILED", kind: { notIn: [videoReportKind, replyEffectivenessKind] } }, data: { status: "PROCESSING" } });
     if (!changed.count) throw new HttpError(409, "Chỉ thử lại tác vụ đã thất bại.");
     const a = await db.workflowArtifact.findUniqueOrThrow({ where: { id: req.params.id } });
     return createJob(db, a.kind, a.id);

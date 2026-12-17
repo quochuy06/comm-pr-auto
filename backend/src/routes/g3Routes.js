@@ -6,13 +6,15 @@ import { knowledgeScope } from "../services/knowledge.js";
 import { createArtifact } from "../services/expansion.js";
 import { createJob, dispatch } from "../services/workflows.js";
 import { captureKnowledgeGaps, saveKnowledgeGapReport, knowledgeGapKind } from "../services/knowledgeGapReports.js";
+import { captureVideoReport, saveVideoReport, videoReportKind } from "../services/videoReports.js";
 import { specialtyReportCsv } from "../services/reportCsv.js";
 import { metricSyncCandidates, syncFacebookMetrics } from "../services/facebookMetricSync.js";
 import { reconciliationCandidates, inspectUncertainSend, confirmUncertainSend } from "../services/sendingReconciliation.js";
 
 export const g3Internal = Router();
 const router = Router();
-const scope = pageId => ({ kind: { in: [knowledgeGapKind, "reply-effectiveness"] }, input: { path: ["pageId"], equals: pageId } });
+const reportKinds = [knowledgeGapKind, "reply-effectiveness", videoReportKind];
+const scope = pageId => ({ kind: { in: reportKinds }, input: { path: ["pageId"], equals: pageId } });
 const id = req => {
   if (!/^[a-f0-9-]{36}$/i.test(req.body?.id || "")) throw new HttpError(400, "ID không hợp lệ.");
   return req.body.id;
@@ -43,12 +45,23 @@ router.post("/knowledge-gap-reports", roles("ADMIN", "EDITOR"), async (req, res)
   dispatch(job);
   res.status(201).json({ success: true, data: { id: artifact.id, status: artifact.status } });
 });
+g3Internal.post("/video-effectiveness-reports/callback", async (req, res) => {
+  res.json({ success: true, ignored: !await saveVideoReport(prisma, knowledgeScope(), req.body ?? {}) });
+});
+router.post("/video-effectiveness-reports", roles("ADMIN", "EDITOR"), async (req, res) => {
+  const input = await captureVideoReport(prisma, knowledgeScope(req.query), req.body);
+  const { artifact, job } = await prisma.$transaction(tx => createArtifact(tx, videoReportKind, input));
+  dispatch(job);
+  res.status(201).json({ success: true, data: { id: artifact.id, status: artifact.status } });
+});
 router.get("/specialty-reports", async (req, res) => {
-  const kind = choice(req.query.kind ?? "reply-effectiveness", ["reply-effectiveness", knowledgeGapKind], "Loại báo cáo");
+  const kind = choice(req.query.kind ?? "reply-effectiveness", reportKinds, "Loại báo cáo");
   const reports = await prisma.workflowArtifact.findMany({ where: { ...scope(knowledgeScope(req.query)), kind },
     orderBy: { createdAt: "desc" }, take: 30 });
   const jobs = await prisma.workflowJob.findMany({ where: { id: { in: reports.map(row => row.latestJobId).filter(Boolean) } }, select: { id: true, error: true } });
-  res.json({ success: true, data: reports.map(row => ({ ...row, job: jobs.find(job => job.id === row.latestJobId) })) });
+  res.json({ success: true, data: reports.map(row => ({ ...row,
+    ...(row.kind === videoReportKind && { input: { period: row.input.period, capturedAt: row.input.capturedAt } }),
+    job: jobs.find(job => job.id === row.latestJobId) })) });
 });
 router.get("/specialty-reports/:id/csv", async (req, res) => {
   const report = await prisma.workflowArtifact.findFirstOrThrow({ where: { id: req.params.id, ...scope(knowledgeScope(req.query)), status: "COMPLETED" } });
