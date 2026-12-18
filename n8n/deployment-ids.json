@@ -18,6 +18,7 @@
   "bao-03-facebook-metrics.json": "commPRMetrics03",
   "bao-04-reply-effectiveness.json": "commPRReplyMetrics04",
   "bao-05-knowledge-gaps.json": "commPRGaps05",
+  "bao-06-video-effectiveness.json": "commPRVideoMetrics06",
   "bao-07-work-digest.json": "commPRWorkDigest07",
   "phuc-01-community.json": "commPRCommunity1",
   "phuc-02-crisis.json": "commPRCrisis01",

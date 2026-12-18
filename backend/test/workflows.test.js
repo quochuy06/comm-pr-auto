@@ -7,7 +7,7 @@ for (const file of fs
   .filter((f) => f.endsWith(".json"))) {
   const w = JSON.parse(fs.readFileSync("../n8n/workflows/" + file));
   test(`${file}: connected nodes, credentials, code syntax and failure branch`, () => {
-    const g3Minimum = { "bao-03-facebook-metrics.json": 6, "bao-05-knowledge-gaps.json": 4, "huy-06-reconciliation.json": 8 }[file];
+    const g3Minimum = { "bao-06-video-effectiveness.json": 6, "bao-03-facebook-metrics.json": 6, "bao-05-knowledge-gaps.json": 4, "huy-06-reconciliation.json": 8 }[file];
     const advice = /^phuc-0[3-7]-/.test(file);
     const replyEffectiveness = file === "bao-04-reply-effectiveness.json";
     const workDigest = file === "bao-07-work-digest.json";
