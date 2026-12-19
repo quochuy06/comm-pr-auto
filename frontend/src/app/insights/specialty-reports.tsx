@@ -1,4 +1,5 @@
 "use client";
+import { VideoMetrics, type VideoResult } from "./video-metrics";
 import { useState } from "react";
 import { useResource, send, errorMessage } from "@/lib/api";
 import { useAuth } from "@/components/shell";
@@ -13,8 +14,8 @@ type ReplyResult = { overall: Measurement; channels: (Measurement & { channel: s
 type GapResult = { total: number; groups: { channel: string; ruleId: string | null; reason: string; count: number; share: Rate }[];
   suggestions: { channel: string; reason: string; count: number; question: string }[]; definitions: string };
 type Report = { id: string; kind: string; status: string; createdAt: string; job?: { error: string | null };
-  input: { period: { from: string; to: string }; channel: string; capturedAt: string };
-  result: (ReplyResult | GapResult) | null };
+  input: { period: { from: string; to: string }; channel?: string; capturedAt: string };
+  result: (ReplyResult | GapResult | VideoResult) | null };
 type Uncertain = { id: string; type: string };
 const channelLabels: Record<string, string> = { ALL: "Tất cả", COMMENT: "Bình luận", MESSENGER: "Messenger" };
 const outcomeLabels: Record<string, string> = {
@@ -61,6 +62,7 @@ export default function SpecialtyReports() {
   const user = useAuth();
   const editor = user?.role === "ADMIN" || user?.role === "EDITOR";
   const [kind, setKind] = useState("reply-effectiveness");
+  const video = kind === "video-effectiveness";
   const [channel, setChannel] = useState("ALL");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -76,36 +78,37 @@ export default function SpecialtyReports() {
     } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   }
   return <section className="stack mt" aria-labelledby="specialty-heading">
-    <h2 id="specialty-heading">Báo cáo phản hồi và tri thức</h2>
+    <h2 id="specialty-heading">Báo cáo chuyên đề</h2>
     <Notice error={error || reports.error || uncertain.error} message={message} />
     <div className="card">
       <div className="field"><label htmlFor="specialty-kind">Loại báo cáo</label><select id="specialty-kind" value={kind} onChange={event => setKind(event.target.value)}>
         <option value="reply-effectiveness">Hiệu quả phản hồi</option><option value="knowledge-gaps">Hiệu quả luật và khoảng trống tri thức</option>
+        <option value="video-effectiveness">Hiệu quả video</option>
       </select></div>
       {editor && <form onSubmit={event => {
         event.preventDefault(); const form = new FormData(event.currentTarget);
-        void action(kind === "reply-effectiveness" ? "/reply-effectiveness-reports" : "/knowledge-gap-reports", {
-          from: `${form.get("from")}:00+07:00`, to: `${form.get("to")}:00+07:00`, channel,
+        void action(kind === "knowledge-gaps" ? "/knowledge-gap-reports" : `/${kind}-reports`, {
+          from: `${form.get("from")}:00+07:00`, to: `${form.get("to")}:00+07:00`, ...(!video && { channel }),
         });
       }}>
         <div className="grid two">
           <div className="field"><label htmlFor="specialty-from">Từ thời điểm, giờ Việt Nam (bao gồm)</label><input id="specialty-from" name="from" type="datetime-local" required /></div>
           <div className="field"><label htmlFor="specialty-to">Đến thời điểm, giờ Việt Nam (không bao gồm)</label><input id="specialty-to" name="to" type="datetime-local" required /></div>
         </div>
-        <div className="field"><label htmlFor="specialty-channel">Kênh</label><select id="specialty-channel" value={channel} onChange={event => setChannel(event.target.value)}>
+        {video ? <p className="hint">Tổng hợp tác vụ Video Studio và lịch Facebook Reels trong kỳ.</p> : <div className="field"><label htmlFor="specialty-channel">Kênh</label><select id="specialty-channel" value={channel} onChange={event => setChannel(event.target.value)}>
           {Object.entries(channelLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select></div>
+        </select></div>}
         <button className="btn" disabled={busy}>Tạo báo cáo chuyên đề</button>
       </form>}
     </div>
     {reports.loading && <Empty>Đang tải báo cáo…</Empty>}
     {!reports.loading && !reports.data?.some(report => report.kind === kind) && <Empty>Chưa có báo cáo loại này.</Empty>}
     {reports.data?.filter(report => report.kind === kind).map(report => <article className="card" key={report.id}>
-      <div className="row between wrap"><h3>{channelLabels[report.input.channel]} · {kind === "reply-effectiveness" ? "Hiệu quả phản hồi" : "Hiệu quả luật và tri thức"}</h3><Badge value={report.status} /></div>
+      <div className="row between wrap"><h3>{video ? "Hiệu quả video" : <>{channelLabels[report.input.channel ?? "ALL"]} · {kind === "reply-effectiveness" ? "Hiệu quả phản hồi" : "Hiệu quả luật và tri thức"}</>}</h3><Badge value={report.status} /></div>
       <p>{dateTime(report.input.period.from)} → {dateTime(report.input.period.to)}</p>
-      <p className="muted">Nguồn nhật ký tư vấn · Chụp dữ liệu {dateTime(report.input.capturedAt)}</p>
+      <p className="muted">{video ? "Video Studio và Facebook" : "Nguồn nhật ký tư vấn"} · Chụp dữ liệu {dateTime(report.input.capturedAt)}</p>
       {report.job?.error && <p className="notice error">{report.job.error}</p>}
-      {report.result && (report.kind === "reply-effectiveness" ? <ReplyMetrics result={report.result as ReplyResult} /> : <GapMetrics result={report.result as GapResult} />)}
+      {report.result && (video ? <VideoMetrics result={report.result as VideoResult} /> : report.kind === "reply-effectiveness" ? <ReplyMetrics result={report.result as ReplyResult} /> : <GapMetrics result={report.result as GapResult} />)}
       {report.status === "COMPLETED" && <a className="btn secondary small" href={`/api/specialty-reports/${report.id}/csv`}>Tải CSV</a>}
       {report.status === "FAILED" && editor && <button className="btn secondary small" disabled={busy} onClick={() => void action(`/specialty-reports/${report.id}/retry`)}>Thử lại báo cáo</button>}
     </article>)}
