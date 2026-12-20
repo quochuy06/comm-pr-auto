@@ -41,6 +41,21 @@ function excerptFor(text, words) {
   return raw.slice(start, start + EXCERPT_LEN).trim();
 }
 
+// Pick a passage only from a version already verified against the source post.
+export function citedExcerpt(chunks, article) {
+  const words = contentWords(normalizeKeyword(article)).slice(0, 80);
+  let best = null;
+  let score = 0;
+  for (const chunk of chunks) {
+    const relevance = scoreChunk(chunk.text, words);
+    if (relevance > score) {
+      score = relevance;
+      best = chunk;
+    }
+  }
+  return best ? excerptFor(best.text, words) : null;
+}
+
 export async function getBrandVoice(db, pageId = "default") {
   const voice = await db.brandVoice.findUnique({ where: { id: "default" } });
   return voice || { id: "default", pageId, tone: "thân thiện, lịch sự", style: null, forbidden: null, version: 1 };
