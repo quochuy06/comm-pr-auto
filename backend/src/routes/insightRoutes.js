@@ -1,3 +1,4 @@
+import { repurposeInput, assertCurrentRepurpose } from "../services/repurpose.js";
 import { Router } from "express";
 import prisma from "../prisma.js";
 import { roles } from "../middleware/auth.js";
@@ -69,10 +70,10 @@ insightInternal.post(`${replyReportPath}/callback`, async (req, res) => {
   res.json({ success: true, ignored: !applied });
 });
 router.post('/posts/:id/repurpose', roles('ADMIN','EDITOR'), async(req,res)=>{
-  const p=await prisma.post.findUniqueOrThrow({where:{id:req.params.id}});
-  if(!['APPROVED','PUBLISHED'].includes(p.status)||!p.headline||!p.content)throw new HttpError(409,'Cần bài gốc đã duyệt, có đủ nội dung.');
-  const input={source:{headline:p.headline,content:p.content,platform:p.platform},sourceRevision:sourceRevision(p),platforms:['Facebook','LinkedIn','X']};
-  const {artifact,job}=await prisma.$transaction(db=>createArtifact(db,'repurpose',input,{campaignId:p.campaignId,sourcePostId:p.id}));
+  const { artifact, job } = await prisma.$transaction(async db => {
+    const input = await repurposeInput(db, req.params.id);
+    return createArtifact(db, 'repurpose', input, { campaignId: input.campaignId, sourcePostId: req.params.id });
+  });
   dispatch(job);res.status(201).json({success:true,data:artifact});
 });
 router.post('/campaigns/:id/report',roles('ADMIN','EDITOR'),async(req,res)=>{
@@ -92,10 +93,17 @@ router.post('/artifacts/:id/variants/:index',roles('ADMIN','EDITOR'),async(req,r
     const a=await db.workflowArtifact.findUniqueOrThrow({where:{id:req.params.id}});
     if(a.kind!=='repurpose'||a.status!=='APPROVED')throw new HttpError(409,'Bản chuyển thể cần được duyệt trước.');
     if(a.createdPosts?.[index])return db.post.findUniqueOrThrow({where:{id:a.createdPosts[index]}});
+    await assertCurrentRepurpose(db, a);
     const source=a.sourcePostId&&await db.post.findUnique({where:{id:a.sourcePostId}});
     if(!source||!['APPROVED','PUBLISHED'].includes(source.status)||sourceRevision(source)!==a.input.sourceRevision)throw new HttpError(409,'Bài gốc đã thay đổi; hãy chuyển thể lại.');
     const v=a.result?.variants?.[index];if(!v)throw new HttpError(404,'Không có phiên bản.');
-    const post=await db.post.create({data:{campaignId:a.campaignId,topic:source.topic,headline:v.headline,content:v.content,platform:v.platform,bannerUrl:source.bannerUrl,imagePrompt:source.imagePrompt,imageStatus:source.imageStatus,status:'PENDING_APPROVAL',risk:'UNKNOWN',reviewReason:'Bản chuyển thể cần kiểm tra văn bản và ảnh trước khi đăng.'}});
+    const post=await db.post.create({data:{campaignId:a.campaignId,topic:source.topic,headline:v.headline,content:v.content,platform:v.platform,bannerUrl:source.bannerUrl,imagePrompt:source.imagePrompt,imageStatus:source.imageStatus,status:'PENDING_APPROVAL',risk:'UNKNOWN',
+      ...(a.input.groundedSources?.length && { contentReview: {
+        groundedSources: a.input.groundedSources, knowledgeStatus: "SUFFICIENT",
+        safe: false, grounded: false, risk: "HIGH",
+        reason: "Bản chuyển thể có nguồn tham chiếu nhưng cần người duyệt kiểm tra nội dung.",
+      } }),
+      reviewReason:'Bản chuyển thể cần kiểm tra văn bản và ảnh trước khi đăng.'}});
     await db.workflowArtifact.update({where:{id:a.id},data:{createdPosts:{...(a.createdPosts||{}),[index]:post.id}}});
     await audit(db,req.user.email,'VARIANT_CREATED',post.id,a.id);return post;
   });res.json({success:true,data:p});

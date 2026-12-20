@@ -1,3 +1,4 @@
+import { repurposeContext } from "./repurpose.js";
 import axios from "axios";
 import prisma from "../prisma.js";
 import { HttpError } from "../lib/errors.js";
@@ -36,6 +37,11 @@ async function contextFor(job) {
   if (models[job.kind] === "workflowArtifact") {
     const artifact = await prisma.workflowArtifact.findUniqueOrThrow({ where: { id: job.entityId } });
     if (job.kind === "planning") return { ...artifact.input, pageId: knowledgeScope() };
+    if (job.kind === "repurpose") return prisma.$transaction(db => repurposeContext(db, artifact));
+    if (job.kind === "report") {
+      const { period, capturedAt, metrics, definitions, commentSources } = artifact.input;
+      return { period, capturedAt, metrics, definitions, commentSources };
+    }
     return artifact.input;
   }
   if (job.kind === "content") {

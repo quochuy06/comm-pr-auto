@@ -14,6 +14,7 @@ import {
   Radio,
   Video,
   Bot,
+  Cpu,
   FileText,
 } from "lucide-react";
 import { api, send } from "@/lib/api";
@@ -35,6 +36,7 @@ const links = [
   { href: "/insights", label: "Chuyển thể & báo cáo", icon: LayoutDashboard },
   { href: "/settings", label: "Cài đặt", icon: Settings },
   { href: "/settings/automation", label: "Tự động hóa", icon: Bot },
+  { href: "/settings/ai", label: "Trạng thái AI", icon: Cpu },
 ];
 export default function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
