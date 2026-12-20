@@ -33,8 +33,15 @@ export async function adviceCandidates(db, stage, channel) {
 }
 
 export function safeMessengerClassification(result) {
-  return result?.risk === "LOW" && result.sensitive === false &&
-    result.intent === "INFORMATION";
+  if (result?.risk !== "LOW" || result.sensitive !== false || result.intent !== "INFORMATION")
+    return false;
+  // PHUC-WF03 originally emits only risk, sensitive and intent. Once hybrid
+  // fields are present, missing or conflicting labels must not reopen lookup.
+  if (!Object.hasOwn(result, "sentiment") && !Object.hasOwn(result, "messengerIntent") &&
+      !Object.hasOwn(result, "canLookup")) return true;
+  return ["NEUTRAL", "POSITIVE"].includes(result.sentiment) &&
+    (!Object.hasOwn(result, "messengerIntent") || result.messengerIntent === "INFORMATION") &&
+    (!Object.hasOwn(result, "canLookup") || result.canLookup === true);
 }
 
 export async function recordMessengerClassification(db, id, assessment) {
