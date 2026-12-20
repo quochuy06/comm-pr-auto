@@ -1,3 +1,5 @@
+import { campaignMetrics } from "./campaignMetrics.js";
+import { knowledgeScope } from "./knowledge.js";
 import prisma from "../prisma.js";
 import { HttpError, text, choice } from "../lib/errors.js";
 import { createArtifact, dateInput, publicationHash } from "./expansion.js";
@@ -21,26 +23,58 @@ export async function reportInput(campaignId, start, end) {
   // One snapshot: all counts refer to the same database state and [start,end).
   return prisma.$transaction(async db => {
     const campaign = await db.campaign.findUniqueOrThrow({ where: { id: campaignId } });
+    const pageId = knowledgeScope();
+    const extra = await campaignMetrics(db, campaignId, from, to, pageId);
     const period = { gte: from, lt: to };
-    const postWhere = { campaignId, createdAt: period };
-    const commentWhere = { post: { campaignId }, createdAt: period, remoteDeleted: false };
-    const [createdPosts, publishedPosts, rejectedPosts, comments, sentiments, alerts] = await Promise.all([
-      db.post.count({where:postWhere}),
-      db.post.count({where:{campaignId,publishedAt:period}}),
-      db.post.count({where:{...postWhere,status:"REJECTED"}}),
-      db.comment.count({where:commentWhere}),
-      db.comment.groupBy({by:["sentiment"],where:{...commentWhere,analysisStatus:"DONE"},_count:{_all:true}}),
-      db.alert.count({where:{post:{campaignId},createdAt:period}}),
+    const page = { target: "FACEBOOK", pageId };
+    const publication = { ...page, status: "PUBLISHED", externalPostId: { not: null } };
+    const simulator = { target: "SIMULATOR" };
+    // Unscheduled drafts are editorial activity. They cannot prove a publication.
+    const editorial = { campaignId, OR: [{ schedule: null }, { schedule: page }] };
+    const simulated = { campaignId, schedule: simulator };
+    const [createdPosts, rejectedPosts, alerts, simulatorCreatedPosts, simulatorRejectedPosts,
+      simulatorAlerts, publishedPosts, simulatorPublishedPosts, groups, schedules] = await Promise.all([
+      db.post.count({ where: { ...editorial, createdAt: period } }),
+      db.post.count({ where: { ...editorial, createdAt: period, status: "REJECTED" } }),
+      db.alert.count({ where: { post: editorial, createdAt: period } }),
+      db.post.count({ where: { ...simulated, createdAt: period } }),
+      db.post.count({ where: { ...simulated, createdAt: period, status: "REJECTED" } }),
+      db.alert.count({ where: { post: simulated, createdAt: period } }),
+      db.post.count({ where: { campaignId, publishedAt: period, schedule: publication } }),
+      db.post.count({ where: { campaignId, publishedAt: period, schedule: { ...simulator, status: "PUBLISHED" } } }),
+      db.comment.groupBy({
+        by: ["source", "analysisStatus", "sentiment"], _count: { _all: true },
+        where: { createdAt: period, remoteDeleted: false, OR: [
+          { source: "FACEBOOK", pageId, post: editorial },
+          { source: "SIMULATOR", post: { campaignId, OR: [...editorial.OR, { schedule: simulator }] } },
+        ] },
+      }),
+      db.postSchedule.findMany({ where: { ...publication, post: { campaignId } }, include: {
+        metricSnapshots: { where: { capturedAt: period }, orderBy: { capturedAt: "desc" }, take: 1 },
+      } }),
     ]);
-    const analyzed = sentiments.reduce((n,s)=>n+s._count._all,0);
-    const negative = sentiments.filter(s=>["NEGATIVE","CRISIS"].includes(s.sentiment)).reduce((n,s)=>n+s._count._all,0);
-    const sources = await db.comment.groupBy({ by: ["source"], where: commentWhere, _count: { _all: true } });
-    const schedules = await db.postSchedule.findMany({ where: { target: "FACEBOOK", status: "PUBLISHED", post: { campaignId } }, include: { metricSnapshots: { where: { capturedAt: period }, orderBy: { capturedAt: "desc" }, take: 1 } } });
+    function totals(source) {
+      let comments = 0, analyzed = 0, negative = 0;
+      for (const row of groups) {
+        if (row.source !== source) continue;
+        comments += row._count._all;
+        if (row.analysisStatus !== "DONE") continue;
+        analyzed += row._count._all;
+        if (["NEGATIVE", "CRISIS"].includes(row.sentiment)) negative += row._count._all;
+      }
+      return { comments, analyzed, negative, rate: analyzed ? Math.round(negative / analyzed * 10000) / 100 : null };
+    }
+    const real = totals("FACEBOOK"), demo = totals("SIMULATOR");
     const facebook = schedules.filter(s => s.metricSnapshots.length).map(s => ({ postId: s.postId, externalPostId: s.externalPostId, capturedAt: s.metricSnapshots[0].capturedAt.toISOString(), ...s.metricSnapshots[0].metrics }));
     return { campaign: { id: campaign.id, name: campaign.name }, period: { from: from.toISOString(), to: to.toISOString() }, capturedAt: new Date().toISOString(),
-      metrics: { createdPosts, publishedPosts, rejectedPosts, comments, analyzedComments: analyzed, negativeComments: negative, negativeRate: analyzed ? Math.round(negative / analyzed * 10000)/100 : null, alerts },
-      commentSources: Object.fromEntries(sources.map(s => [s.source, s._count._all])), facebook,
-      definitions: "Kỳ [từ,đến). Bài từ chối: trạng thái hiện tại của bài tạo trong kỳ. Tỷ lệ tiêu cực tính trên bình luận đã phân tích, loại bình luận đã xóa. Bình luận tách nguồn SIMULATOR/FACEBOOK. Facebook: snapshot gần nhất thu thập trong kỳ, số tích lũy của bài chứ không phải tương tác phát sinh trong kỳ. Chỉ số thiếu là null. Bài cũ chưa ghi publishedAt không tính số bài đăng." };
+      pageId, sources: ["Post", "PostSchedule", "Comment", "Alert", "PrOutbox", "WorkflowJob", "VideoSchedule", "AdviceInbound", "ReplyDecision", "FacebookMetricSnapshot"],
+      metrics: { createdPosts, rejectedPosts, alerts, publishedPosts,
+        comments: real.comments, analyzedComments: real.analyzed, negativeComments: real.negative, negativeRate: real.rate,
+        simulatorCreatedPosts, simulatorRejectedPosts, simulatorAlerts, simulatorPublishedPosts,
+        simulatorComments: demo.comments, simulatorAnalyzedComments: demo.analyzed,
+        simulatorNegativeComments: demo.negative, simulatorNegativeRate: demo.rate, ...extra },
+      commentSources: { FACEBOOK: real.comments, SIMULATOR: demo.comments }, facebook,
+      definitions: "Kỳ [từ, đến) theo giờ Việt Nam. createdPosts và rejectedPosts tính bài tạo trong kỳ chưa có lịch hoặc có lịch của Page. alerts là cảnh báo nội bộ trên các bài đó. Bài từ chối tính theo trạng thái hiện tại. publishedPosts chỉ tính bài có publishedAt trong kỳ, lịch đã đăng trên Page và mã bài Facebook. comments, analyzedComments, negativeComments và negativeRate chỉ tính bình luận FACEBOOK đúng Page. Các chỉ số có tiền tố simulator là dữ liệu giả lập, không cộng vào Facebook. Bình luận phân loại theo nguồn, kể cả bình luận giả lập trên bài thật. Mỗi tỷ lệ tiêu cực dùng số bình luận đã phân tích cùng nguồn, loại bình luận đã xóa. Facebook dùng ảnh chụp gần nhất trong kỳ với số liệu tích lũy. Chỉ số thiếu là null. PR tính theo ngày tạo yêu cầu. Video tính theo ngày tạo tác vụ và ngày hẹn đăng riêng, chỉ lấy kịch bản từ bài của chiến dịch, loại video nhập ngoài và giả lập. Tư vấn tính theo bình luận nhận trong kỳ, loại bình luận đã xóa và Messenger. Tỷ lệ gửi = đã gửi / số yêu cầu tư vấn. Trạng thái tại lúc chụp." };
   }, { isolationLevel: "RepeatableRead" });
 }
 export async function createWeeklyReports() {
@@ -62,8 +96,14 @@ export async function createWeeklyReports() {
 }
 export const sourceRevision = publicationHash;
 export function reportCsv(a) {
-  const quote = value => '"' + String(value ?? "").replace(/^[=+@\-\t\r]/, "'$&").replaceAll('"', '""') + '"';
-  const rows = [["Chiến dịch",a.input.campaign.name],["Từ (bao gồm)",a.input.period.from],["Đến (không bao gồm)",a.input.period.to],...Object.entries(a.input.metrics),["Định nghĩa",a.input.definitions]];
+  const quote = value => '"' + String(value ?? "").replace(/^(?:[\t\r\n]|\s*[=+@-])/, "'$&").replaceAll('"', '""') + '"';
+  const rows = [["Chiến dịch",a.input.campaign.name],["Từ (bao gồm)",a.input.period.from],["Đến (không bao gồm)",a.input.period.to],["Múi giờ","Asia/Ho_Chi_Minh"],["Thời điểm chụp",a.input.capturedAt],["Nguồn",a.input.sources?.join(", ")]];
+  if (Object.hasOwn(a.input.metrics, "simulatorComments")) {
+    rows.push(["Page khi chụp", a.input.pageId], ["Phạm vi", "Facebook và giả lập tách riêng"]);
+  } else {
+    rows.push(["Phạm vi", "Báo cáo cũ có thể gộp nhiều Page và dữ liệu giả lập"]);
+  }
+  rows.push(...Object.entries(a.input.metrics), ["Định nghĩa", a.input.definitions]);
   for (const [source, count] of Object.entries(a.input.commentSources || {})) rows.push([`Bình luận ${source}`, count]);
   for (const s of a.input.facebook || []) rows.push(["Facebook post", s.externalPostId], ["Thu thập", s.capturedAt], ["Reactions", s.reactions], ["Comments", s.comments], ["Shares", s.shares], ["Views", s.views]);
   return '\uFEFF'+rows.map(row=>row.map(quote).join(',')).join('\r\n');
