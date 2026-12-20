@@ -2,6 +2,8 @@
 
 Ứng dụng Next.js + Express + Prisma/PostgreSQL + n8n + Gemini. **8 workflow, mỗi thành viên phụ trách 2 luồng**: Hoàng (văn bản/ảnh), Huy (kế hoạch/lịch đăng), Bảo (chuyển thể/báo cáo), Phúc (cộng đồng/khủng hoảng). Xem [phân công và nhánh Git](n8n/WORKFLOW_OWNERSHIP.md).
 
+**Trước khi chạy migration Hybrid AI**, cần PostgreSQL có pgvector. Xem [HOANG-AI01](backend/docs/hybrid-ai/HOANG-AI01.md) để khởi động riêng DB thử bằng `docker-compose.pgvector.yml` hoặc chuẩn bị DB hiện có. Bản PostgreSQL Alpine trong Compose cũ chưa có extension này.
+
 Website hỗ trợ đặt lịch đăng bài đã duyệt lên Facebook Page. Tài khoản, dữ liệu, AI và workflow chạy thật. Luồng Facebook cần cấu hình token riêng và nghiệm thu bằng một bài đã duyệt trên Page thật.
 
 ## Đăng lên Facebook Page

@@ -1,0 +1,20 @@
+# Standalone development DB. Keep the PostgreSQL Alpine and n8n volumes separate.
+name: comm-pr-hybrid
+services:
+  vector-db:
+    image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+    environment:
+      POSTGRES_DB: comm_pr_hybrid
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${HYBRID_DB_PASSWORD:?Set HYBRID_DB_PASSWORD for the isolated development database}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - vector-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "comm_pr_hybrid"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+volumes:
+  vector-data:

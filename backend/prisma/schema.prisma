@@ -531,7 +531,19 @@ model KnowledgeVersion {
   @@unique([documentId, version])
 }
 
+model KnowledgeChunkEmbedding {
+  chunkId       String
+  chunk         KnowledgeChunk @relation(fields: [chunkId], references: [id], onDelete: Cascade)
+  model         String
+  modelRevision String
+  inputHash     String
+  embedding     Unsupported("vector(1024)")
+  updatedAt     DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+  @@id([chunkId, model, modelRevision])
+}
+
 model KnowledgeChunk {
+  embeddings KnowledgeChunkEmbedding[]
   id        String @id @default(uuid())
   versionId String
   version   KnowledgeVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
