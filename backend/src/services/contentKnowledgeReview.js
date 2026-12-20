@@ -33,7 +33,7 @@ export async function verifyContentSources(db, review) {
       JOIN "KnowledgeVersion" AS version
         ON version.id = doc."activeVersionId" AND version."documentId" = doc.id
       WHERE doc."pageId" = ${knowledgeScope()}
-        AND doc."archivedAt" IS NULL
+        AND doc."archivedAt" IS NULL AND doc."deletedAt" IS NULL
         AND version.status = 'APPROVED'
         AND version.id IN (${Prisma.join(sources.map(source => source.id))})
       ORDER BY doc.id

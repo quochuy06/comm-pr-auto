@@ -1,10 +1,11 @@
+import { assertCurrentRepurpose } from "../services/repurpose.js";
 import { Router } from "express";
 import prisma from "../prisma.js";
 import { roles } from "../middleware/auth.js";
 import { HttpError, text, choice, audit } from "../lib/errors.js";
 import { createJob, dispatch, failJob } from "../services/workflows.js";
 import { artifactKinds, createArtifact, checkedPlan, checkedReview, publicationHash, dateInput } from "../services/expansion.js";
-import { checkedVariants, checkedReport, createWeeklyReports, sourceRevision } from "../services/insights.js";
+import { checkedVariants, checkedReport, createWeeklyReports } from "../services/insights.js";
 import { facebookConfig, createFacebookClient, FacebookError } from "../services/facebook.js";
 import { publishDueSchedule, recoverFacebookSends, reconcileFacebookPost } from "../services/facebookPublishing.js";
 import { videoReportKind } from "../services/videoReports.js";
@@ -38,8 +39,10 @@ router.patch("/artifacts/:id/:action", readers, async (req, res) => {
   const data = await prisma.$transaction(async db => {
     const changed = await db.workflowArtifact.updateMany({ where: { id: req.params.id, status: "PENDING_APPROVAL" }, data: { status: action === "approve" ? "APPROVED" : "REJECTED" } });
     if (!changed.count) throw new HttpError(409, "Kết quả không còn chờ duyệt.");
+    const artifact = await db.workflowArtifact.findUniqueOrThrow({ where: { id: req.params.id } });
+    if (action === "approve") await assertCurrentRepurpose(db, artifact);
     await audit(db, req.user.email, `ARTIFACT_${action.toUpperCase()}`, req.params.id);
-    return db.workflowArtifact.findUnique({ where: { id: req.params.id } });
+    return artifact;
   });
   res.json({ success: true, data });
 });
@@ -171,9 +174,12 @@ expansionInternal.post("/callback/:kind", async (req, res) => {
   } catch (e) { await failJob(job.id, e.message); throw e; }
   const applied = await prisma.$transaction(async db => {
     if (kind === "repurpose") {
-      const a = await db.workflowArtifact.findUnique({ where: { id: entityId }, include: { sourcePost: true } });
-      if (!a?.sourcePost || sourceRevision(a.sourcePost) !== a.input.sourceRevision || !["APPROVED", "PUBLISHED"].includes(a.sourcePost.status)) {
-        await db.workflowJob.updateMany({ where: { id: jobId, status: { in: ["RUNNING", "QUEUED"] } }, data: { status: "FAILED", error: "Bài gốc đã thay đổi; hãy tạo yêu cầu chuyển thể mới." } });
+      const a = await db.workflowArtifact.findUniqueOrThrow({ where: { id: entityId } });
+      try {
+        await assertCurrentRepurpose(db, a);
+      } catch (error) {
+        if (!(error instanceof HttpError)) throw error;
+        await db.workflowJob.updateMany({ where: { id: jobId, status: { in: ["RUNNING", "QUEUED"] } }, data: { status: "FAILED", error: error.message } });
         await db.workflowArtifact.updateMany({ where: { id: entityId, latestJobId: jobId, status: "PROCESSING" }, data: { status: "FAILED" } });
         return false;
       }

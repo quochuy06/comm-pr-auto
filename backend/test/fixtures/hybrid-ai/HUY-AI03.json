@@ -1,0 +1,53 @@
+{
+  "request": {
+    "contractVersion": 1,
+    "kind": "knowledge.answer",
+    "jobId": "job-C01",
+    "attemptId": "attempt-C01-1",
+    "pageId": "demo-hien",
+    "entityId": "C01",
+    "correlationId": "C01",
+    "versions": { "input": 1, "config": 1, "content": 1 },
+    "context": {
+      "requestId": "C01",
+      "channel": "COMMENT",
+      "question": "Tối thứ Bảy 8 giờ ghé Hiên còn mở không ạ?"
+    }
+  },
+  "policy": { "mode": "SEMI_AUTO", "allowCloud": false, "timeoutMs": 15000 },
+  "responses": {
+    "success": {
+      "requestId": "C01",
+      "telemetry": { "provider": "ollama", "attemptedModel": "qwen3:4b-instruct", "model": "qwen3:4b-instruct", "latencyMs": 2800 },
+      "callback": {
+        "status": "SUCCEEDED",
+        "result": {
+          "status": "SUFFICIENT",
+          "reply": "Có, Hiên mở cửa từ 7h đến 21h mỗi ngày.",
+          "sourceVersions": [{ "id": "hours-v2", "version": 2 }],
+          "review": { "grounded": true, "reason": "Giờ mở cửa khớp FAQ đã duyệt." }
+        },
+        "sources": [{ "id": "hours-v2", "version": 2, "pageId": "demo-hien" }]
+      },
+      "expectedDecision": "PENDING_APPROVAL"
+    },
+    "offline": {
+      "requestId": "C01",
+      "telemetry": { "provider": "ollama", "attemptedModel": "qwen3:4b-instruct", "model": null, "latencyMs": 125 },
+      "callback": {
+        "status": "FAILED", "sources": [],
+        "error": { "code": "LOCAL_UNAVAILABLE", "message": "Không kết nối được với AI local." }
+      },
+      "expectedDecision": "NEEDS_HUMAN"
+    },
+    "timeout": {
+      "requestId": "C01",
+      "telemetry": { "provider": "ollama", "attemptedModel": "qwen3:4b-instruct", "model": null, "latencyMs": 15000 },
+      "callback": {
+        "status": "FAILED", "sources": [],
+        "error": { "code": "LOCAL_TIMEOUT", "message": "AI local quá thời gian chờ." }
+      },
+      "expectedDecision": "NEEDS_HUMAN"
+    }
+  }
+}
