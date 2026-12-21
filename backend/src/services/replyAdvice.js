@@ -24,12 +24,13 @@ export async function queueAdviceInbound(db, input) {
 }
 
 export async function adviceCandidates(db, stage, channel) {
-  return db.adviceInbound.findMany({
+  const rows = await db.adviceInbound.findMany({
     where: { stage, ...(channel ? { channel } : {}) },
     orderBy: { updatedAt: "asc" },
     take: 20,
-    select: { id: true, ...(stage === "CLASSIFY" ? { text: true } : {}) },
+    select: { id: true },
   });
+  return rows.map(({ id }) => ({ id, requestId: id }));
 }
 
 export function safeMessengerClassification(result) {
@@ -52,11 +53,16 @@ export async function recordMessengerClassification(db, id, assessment) {
   });
 }
 
+export async function commentAnalysisPending(db, inbound, now) {
+  if (!inbound.commentId || now - inbound.createdAt >= 180000) return false;
+  const comment = await db.comment.findUnique({ where: { id: inbound.commentId } });
+  return ["PENDING", "RUNNING"].includes(comment?.analysisStatus);
+}
+
 export async function stageCommentAdvice(db, id, now = new Date()) {
   const inbound = await db.adviceInbound.findUnique({ where: { id } });
   if (!inbound || inbound.stage !== "COMMENT_TRIAGE") return;
-  const comment = await db.comment.findUnique({ where: { id: inbound.commentId } });
-  if (comment && ["PENDING", "RUNNING"].includes(comment.analysisStatus) && now - inbound.createdAt < 180000) {
+  if (await commentAnalysisPending(db, inbound, now)) {
     await db.adviceInbound.updateMany({ where: { id, stage: "COMMENT_TRIAGE" }, data: { updatedAt: now } });
     return;
   }
@@ -72,11 +78,14 @@ export async function routeAdvice(db, id, dispatch = dispatchContractJob) {
     const commentSafe = comment?.analysisStatus === "DONE" && !comment.remoteDeleted &&
       comment.text === inbound.text && comment.risk === "LOW" && !comment.sensitive &&
       comment.autoReplyEligible && ["POSITIVE", "NEUTRAL"].includes(comment.sentiment);
-    const safe = !hasSevereSignal(inbound.text) &&
-      (inbound.channel === "COMMENT" ? Boolean(commentSafe) : inbound.route?.messengerSafe === true);
-    const route = { safe };
+    const ai = inbound.route?.ai;
+    const classified = ai?.requestId === id && ai.needsHuman === false &&
+      !ai.errorCode && ai.assessment?.canLookup === true;
+    const safe = !hasSevereSignal(inbound.text) && (!ai || classified) &&
+      (inbound.channel === "COMMENT" ? Boolean(commentSafe) : ai ? classified : inbound.route?.messengerSafe === true);
+    const route = { safe, ...(ai ? { ai } : {}) };
     if (!safe) {
-      route.reason = "HUMAN_REVIEW_REQUIRED";
+      route.reason = ai?.errorCode ? "AI_NOT_PASSED" : "HUMAN_REVIEW_REQUIRED";
     } else {
       const match = await dryRunRules(tx, inbound);
       const rule = match.decision === "MATCH"
@@ -93,7 +102,7 @@ export async function routeAdvice(db, id, dispatch = dispatchContractJob) {
       if (match.decision === "CONFLICT") route.reason = "KEYWORD_CONFLICT";
     }
     const config = await tx.automationChannel.findUnique({ where: modeKey(inbound.pageId, inbound.channel) });
-    if (!config || config.mode !== inbound.mode || config.version !== inbound.configVersion) route.reason = "ADVICE_CONFIG_CHANGED";
+    if (!config || config.mode === "OFF" || config.mode !== inbound.mode || config.version !== inbound.configVersion) route.reason = "ADVICE_CONFIG_CHANGED";
     let job;
     if (!route.reason && inbound.text.length <= 1000 && (!route.literalReply || route.documentId)) {
       job = await createContractJob(tx, {
@@ -111,6 +120,7 @@ export async function routeAdvice(db, id, dispatch = dispatchContractJob) {
     try { await dispatch(db, routed.id, "draft-answer"); }
     catch { /* A missing or failed n8n execution becomes a human case at the gate. */ }
   }
+  return { requestId: id, jobId: routed?.id ?? null };
 }
 
 async function currentSources(db, pageId, sources) {
@@ -140,7 +150,11 @@ export async function gateAdvice(db, id, now = new Date()) {
     let sendStatus = null;
     let reason = route.reason || "MISSING_APPROVED_SOURCES";
     let replyText = null;
-    let sourceSnapshot;
+    const { ai } = route;
+    let sourceSnapshot = ai ? {
+      requestId: id, pageId, sources: [], classification: ai.assessment,
+      classificationTelemetry: ai.telemetry, answerTelemetry: null,
+    } : undefined;
     const config = await tx.automationChannel.findUnique({ where: modeKey(pageId, channel) });
     if (!config || config.version !== inbound.configVersion || config.mode !== mode || mode === "OFF") {
       decision = "SKIPPED";
@@ -161,17 +175,24 @@ export async function gateAdvice(db, id, now = new Date()) {
         }
         const result = job?.attempts[0]?.receipt?.result;
         const sources = result?.sourceVersions;
+        if (ai) sourceSnapshot.answerTelemetry = result?.telemetry ?? null;
+        const draftPassed = !ai || (result?.requestId === id && result.needsHuman === false &&
+          result.errorCode === null && result.telemetry?.provider === "ollama" &&
+          result.telemetry.requestId === id && result.telemetry.errorCode === null &&
+          Array.isArray(result.sources) && result.sources.length > 0);
         const scoped = !route.documentId || (sources?.length > 0 &&
           await tx.knowledgeVersion.count({ where: { id: { in: sources.map(s => s.id) }, documentId: route.documentId } }) === sources.length);
         if (job?.status === "SUCCEEDED" && result?.status === "SUFFICIENT" && result.review?.grounded === true && typeof result.reply === "string" && result.reply.trim() && result.reply.length <= 2000 &&
-            scoped && await currentSources(tx, pageId, sources)) {
+            draftPassed && scoped && await currentSources(tx, pageId, sources)) {
           replyText = result.reply;
-          sourceSnapshot = { sources, pageId };
+          sourceSnapshot = ai ? { ...sourceSnapshot, sources: result.sources } : { sources, pageId };
           decision = mode === "AUTO" ? "READY_TO_SEND" : "PENDING_APPROVAL";
           if (mode === "AUTO") { status = "APPROVED"; sendStatus = "PENDING"; }
           reason = mode === "AUTO" ? "SOURCE_AND_REVIEW_PASSED" : "MODE_REQUIRES_REVIEW";
         } else {
-          reason = result?.status === "CONFLICT" ? "KNOWLEDGE_CONFLICT" : job?.status === "SUCCEEDED" ? "MISSING_APPROVED_SOURCES" : "AI_NOT_PASSED";
+          if (job?.status !== "SUCCEEDED" || result?.errorCode || (result?.status === "SUFFICIENT" && !draftPassed))
+            reason = "AI_NOT_PASSED";
+          else reason = result?.status === "CONFLICT" ? "KNOWLEDGE_CONFLICT" : "MISSING_APPROVED_SOURCES";
         }
       } else if (route.literalReply) {
         replyText = route.literalReply;
