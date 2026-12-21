@@ -71,30 +71,26 @@ test("G1 node logic: validate identifiers, chunking, citations and failure resul
   assert.ok(long.chunks.length > 1 && long.chunks.length <= 500);
   assert.deepEqual(long.chunks.map((c) => c.ordinal), long.chunks.map((_, i) => i + 1));
 
-  // 14 Verify citations (answer): unknown or duplicated source ids are rejected.
-  const retrieval = { sources: [{ id: "s1", version: 1 }, { id: "s2", version: 3 }] };
-  const good = runNode(answer, "14 Verify citations",
-    { env, retrieval, result: { reply: "Quán mở cửa 7 giờ.", citedSourceIds: ["s1"] } });
-  assert.equal(good.result.reply, "Quán mở cửa 7 giờ.");
-  for (const cited of [["unknown"], ["s1", "s1"], []]) {
-    const bad = runNode(answer, "14 Verify citations",
-      { env, retrieval, result: { reply: "ok", citedSourceIds: cited } });
-    assert.equal(bad.fail.code, "ANSWER_DRAFT_FAILED");
+  const job = ingestEnvelope({ kind:"knowledge.answer", context:{requestId:"req-1",channel:"INTERNAL",question:"Giờ mở cửa?"} });
+  const source = { id:"s1", version:1, chunkId:"chunk", documentId:"doc", pageId:job.pageId, excerpt:"Quán mở cửa 7 giờ." };
+  const reply = { requestId:"req-1",status:"SUFFICIENT",reply:source.excerpt,sources:[source],
+    sourceVersions:[{id:source.id,version:1}],review:{grounded:true} };
+  const verify = changes => runNode(answer,"10 Verify citations",{env:job,answer:{...reply,...changes}});
+  assert.equal(verify({}).result.reply,source.excerpt);
+  for (const bad of [{sources:[]},{sourceVersions:[{id:"unknown",version:1}]},{sourceVersions:[{id:"s1",version:2}]},
+    {sources:[source,source],sourceVersions:[...reply.sourceVersions,...reply.sourceVersions]},
+    {sources:[{...source,pageId:"other"}]},{reply:"Giảm giá 50%"},{review:{grounded:false}}]) {
+    const invalid = verify(bad);
+    assert.equal(invalid.fail.code,"ANSWER_UNGROUNDED");
+    const failed = runNode(answer,"12 Build failure result",invalid);
+    const cb = runNode(answer,"13 Build callback",failed);
+    assert.equal(cb.status,"FAILED");
+    assert.equal(cb.result,undefined);
+    assert.equal(cb.error.code,"ANSWER_UNGROUNDED");
   }
-
-  const previous = { ...good, env: ingestEnvelope({ kind: "knowledge.answer" }) };
-  const review = (grounded) => runNode(answer, "18 Validate review and build result", {
-    candidates: [{ content: { parts: [{ text: JSON.stringify({ grounded, reason: "Kiểm tra nguồn." }) }] } }],
-  }, { "15 Citations valid": previous });
-  assert.equal(review(true).result.reply, good.result.reply);
-  const ungrounded = review(false);
-  assert.equal(ungrounded.fail.code, "ANSWER_UNGROUNDED");
-  const failureLink = answer.connections["18a Review grounded"].main[1][0].node;
-  const failedReview = runNode(answer, failureLink, ungrounded);
-  const rejected = runNode(answer, "20 Build callback", failedReview);
-  assert.equal(rejected.status, "FAILED");
-  assert.equal(rejected.error.code, "ANSWER_UNGROUNDED");
-  assert.equal(rejected.result, undefined);
+  assert.equal(runNode(answer,"06 Validate answer identity",{success:true,data:{...reply,requestId:"wrong"}},
+    {"02 Validate identifiers":{env:job}}).fail.code,"ANSWER_UNAVAILABLE");
+  assert.ok(!answer.nodes.some(n=>n.parameters.url?.startsWith("https://")));
 
   const failedCheck = runNode(check, "16 Validate review and build result", {
     error: { message: "503 - upstream unavailable" },
@@ -106,7 +102,7 @@ test("G1 node logic: validate identifiers, chunking, citations and failure resul
   assert.equal(checkFailure.result, undefined);
 
   // Insufficient retrieval answers with a reason and never a reply.
-  const insuff = runNode(answer, "09 Build insufficient result", { env, retrieval: { status: "INSUFFICIENT" } });
+  const insuff = runNode(answer, "09 Build insufficient result", { env, answer: { status: "INSUFFICIENT", needsHuman:true,reason:"Thiếu nguồn",sources:[] } });
   assert.equal(insuff.status, "SUCCEEDED");
   assert.equal(insuff.result.status, "INSUFFICIENT");
   assert.equal(insuff.result.reply, undefined);

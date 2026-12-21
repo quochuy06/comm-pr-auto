@@ -6,6 +6,7 @@ import {
   extractText, detectUploadType, chunkText, uploadDir,
 } from "./documents.js";
 import { retrieveAnswer } from "./retrieval.js";
+import { embedTexts } from "./hybridAI.js";
 import { embeddingStatus } from "./knowledgeIndex.js";
 
 // HOANG-WF03/04/05: step services called by the n8n knowledge workflows over
@@ -167,11 +168,13 @@ export async function checkContext(db, { documentId, versionId, pageId }) {
 
 // WF05: approved-source retrieval for answer drafting. Returns the citation
 // set (version ids) the workflow must stay within; no sending happens here.
-export async function answerContext(db, { question, pageId, documentId }) {
+export async function answerContext(db, { question, pageId, documentId, requestId }) {
+  let attempt;
   const result = await retrieveAnswer(db, {
     question: text(question, "Câu hỏi", 1000),
     pageId, documentId,
-  });
+  }, texts => embedTexts(texts, { requestId, onAttempt: entry => { attempt = entry; } }));
+  if (attempt && requestId) result.retrieval.telemetry = attempt;
   // A keyword preview is still useful in the UI, but an AI failure must
   // never turn into an auto-send through the existing answer workflow.
   const reason = result.retrieval.reason;

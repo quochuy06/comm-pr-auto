@@ -69,7 +69,18 @@ test("private bridge requires its own key, pins BGE weights and exposes no arbit
   assert.equal(rejected.status, 404);
   assert.equal((await embedTexts(["Cà phê".normalize("NFD")]))[0].length, 1024);
   assert.deepEqual(state.calls[0], { model: BGE, input: ["Cà phê"], truncate: false });
+  const traces = [];
+  const trace = { requestId: "qa-bge-1", onAttempt: a => traces.push(a) };
+  await embedTexts(["Giờ mở cửa?"], trace);
+  assert.equal(traces[0].requestId, trace.requestId);
+  assert.equal(traces[0].model, BGE);
+  assert.equal(traces[0].status, "SUCCEEDED");
+  assert.equal(traces[0].fallbackReason, null);
+  assert.ok(traces[0].latencyMs >= 0);
   state.dimensions = 2;
+  await assert.rejects(embedTexts(["test"], trace), { code: "LOCAL_INVALID_RESPONSE" });
+  assert.equal(traces[1].status, "FAILED");
+  assert.equal(traces[1].requestId, trace.requestId);
   await assert.rejects(embedTexts(["test"]), { code: "LOCAL_INVALID_RESPONSE" });
   state.digest = "changed";
   assert.equal((await modelStatus()).errorCode, "LOCAL_MODEL_MISSING");

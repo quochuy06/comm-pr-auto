@@ -61,7 +61,7 @@ export async function draftKnowledgeAnswer(db, { pageId, question, documentId, r
   if (!["SEMI_AUTO", "AUTO"].includes(mode) || process.env.HYBRID_AI_PROVIDER === "gemini")
     return stop("Tác vụ này chỉ cho phép soạn bằng AI cục bộ.", "AI_POLICY_BLOCKED");
 
-  const context = await retrieve(db, { pageId, question: input, documentId });
+  const context = await retrieve(db, { pageId, question: input, documentId, requestId });
   retrieval = context.retrieval;
   if (["EMBEDDING_UNAVAILABLE", "INDEX_FAILED"].includes(retrieval?.reason))
     return stop("Không thể kiểm tra chỉ mục tri thức.", retrieval.reason);
