@@ -3,7 +3,7 @@ import { audit } from "../lib/errors.js";
 import { adviceRuntimeEnabled, currentAdviceConfig } from "./automationMode.js";
 import { createFacebookClient, FacebookError } from "./facebook.js";
 import { dryRunRules } from "./keywordRules.js";
-import { severePattern } from "./policy.js";
+import { hasSevereSignal } from "./policy.js";
 import { createContractJob, dispatchContractJob } from "./workflowRuntime.js";
 
 const day = 24 * 60 * 60 * 1000;
@@ -33,7 +33,8 @@ export async function adviceCandidates(db, stage, channel) {
 }
 
 export function safeMessengerClassification(result) {
-  if (result?.risk !== "LOW" || result.sensitive !== false || result.intent !== "INFORMATION")
+  if (result?.risk !== "LOW" || result.sensitive !== false || result.intent !== "INFORMATION" ||
+      (Object.hasOwn(result, "needsHuman") && result.needsHuman !== false))
     return false;
   // PHUC-WF03 originally emits only risk, sensitive and intent. Once hybrid
   // fields are present, missing or conflicting labels must not reopen lookup.
@@ -71,7 +72,7 @@ export async function routeAdvice(db, id, dispatch = dispatchContractJob) {
     const commentSafe = comment?.analysisStatus === "DONE" && !comment.remoteDeleted &&
       comment.text === inbound.text && comment.risk === "LOW" && !comment.sensitive &&
       comment.autoReplyEligible && ["POSITIVE", "NEUTRAL"].includes(comment.sentiment);
-    const safe = !severePattern.test(inbound.text) &&
+    const safe = !hasSevereSignal(inbound.text) &&
       (inbound.channel === "COMMENT" ? Boolean(commentSafe) : inbound.route?.messengerSafe === true);
     const route = { safe };
     if (!safe) {
@@ -116,7 +117,7 @@ async function currentSources(db, pageId, sources) {
   if (!Array.isArray(sources) || !sources.length) return false;
   const count = await db.knowledgeVersion.count({ where: { OR: sources.map(s => ({
     id: s.id, version: s.version, status: "APPROVED",
-    document: { pageId, archivedAt: null, activeVersionId: s.id },
+    document: { pageId, archivedAt: null, deletedAt: null, activeVersionId: s.id },
   })) } });
   return count === new Set(sources.map(s => s.id)).size;
 }
