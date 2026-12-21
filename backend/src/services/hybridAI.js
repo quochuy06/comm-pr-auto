@@ -9,8 +9,8 @@ function timeout() {
 }
 const errors = new Set(["LOCAL_UNAUTHORIZED", "LOCAL_BUSY", "LOCAL_MODEL_MISSING", "LOCAL_TIMEOUT",
   "LOCAL_UNAVAILABLE", "LOCAL_INFERENCE_ERROR", "LOCAL_INVALID_RESPONSE", "LOCAL_INVALID_REQUEST"]);
-const cloudEnabled = () => false;
-const provider = () => "ollama";
+const cloudEnabled = () => process.env.HYBRID_AI_ALLOW_CLOUD === "true" && Boolean(process.env.GEMINI_API_KEY);
+const provider = () => process.env.HYBRID_AI_PROVIDER === "gemini" ? "gemini" : "ollama";
 
 export function localConfigured() {
   try { bridgeToken(); return true; } catch { return false; }
@@ -122,23 +122,76 @@ function parseResult(text, target) {
   throw aiError(target + "_INVALID_RESPONSE");
 }
 
-export async function generateJSON({ task, prompt, schema, requestId = randomUUID(), mode = "SEMI_AUTO" }) {
+export async function generateJSON({ task, prompt, schema, requestId = randomUUID(), mode = "SEMI_AUTO", cloudInput }) {
   if (!["community.classify", "knowledge.answer"].includes(task) || !["SEMI_AUTO", "AUTO"].includes(mode) ||
       typeof requestId !== "string" || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(requestId) || !validGeneration({ prompt, schema }))
     throw aiError("AI_POLICY_BLOCKED");
   const attempts = [];
+  const direct = provider() === "gemini" && task === "knowledge.answer";
+  if (!direct) {
+    const start = performance.now();
+    try {
+      const data = await localInference("/generate", { prompt, schema }, timeout());
+      if (data.model !== QWEN) throw aiError("LOCAL_INVALID_RESPONSE");
+      const result = parseResult(data.response, "LOCAL");
+      if (task === "knowledge.answer" && (Object.keys(result).length !== 1 || typeof result.reply !== "string" || !result.reply.trim()))
+        throw aiError("LOCAL_INVALID_RESPONSE");
+      const telemetry = record(attempts, requestId, task, "ollama", QWEN, start, data.model);
+      return { result, attempts, telemetry, needsHuman: false };
+    } catch (error) {
+      const code = error.needsHuman ? error.code : "LOCAL_UNAVAILABLE";
+      const telemetry = record(attempts, requestId, task, "ollama", QWEN, start, null, code);
+      if (task !== "knowledge.answer" || !["LOCAL_UNAVAILABLE", "LOCAL_TIMEOUT"].includes(code) ||
+          !cloudEnabled() || !cloudInput)
+        throw Object.assign(aiError(code), { attempts, telemetry });
+    }
+  }
+  return generateCloud({ cloudInput, requestId, task, attempts });
+}
+
+// Only a server-built, reviewed projection may leave the machine. Never reuse
+// the local prompt, customer identifiers, classification data or raw documents.
+async function generateCloud({ cloudInput, requestId, task, attempts }) {
+  const { question, excerpts, safeToShare, evidence, risk, sensitive } = cloudInput || {};
+  const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+  const safe = s => typeof s === "string" && s.trim() && s.length <= 1000 &&
+    !/@|https?:\/\/|(?:\d[\s.()+-]*){8}/i.test(s);
+  if (!cloudEnabled() || !/^gemini-[a-z0-9.-]{1,64}$/.test(model) ||
+      safeToShare !== true || risk !== "LOW" || sensitive !== false || evidence !== "SUFFICIENT" ||
+      !safe(question) || !Array.isArray(excerpts) || !excerpts.length || excerpts.length > 3 || !excerpts.every(safe)) {
+    throw Object.assign(aiError("AI_POLICY_BLOCKED"), { attempts, telemetry: attempts.at(-1) });
+  }
   const start = performance.now();
+  const signal = AbortSignal.timeout(timeout());
   try {
-    const data = await localInference("/generate", { prompt, schema }, timeout());
-    if (data.model !== QWEN) throw aiError("LOCAL_INVALID_RESPONSE");
-    const result = parseResult(data.response, "LOCAL");
-    if (task === "knowledge.answer" && (Object.keys(result).length !== 1 || typeof result.reply !== "string" || !result.reply.trim()))
-      throw aiError("LOCAL_INVALID_RESPONSE");
-    const telemetry = record(attempts, requestId, task, "ollama", QWEN, start, data.model);
-    return { result, attempts, telemetry, needsHuman: false };
+    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent", {
+      method: "POST", redirect: "error", signal,
+      headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: 'Chỉ dựa vào trích đoạn, trả JSON {"reply":"..."} bằng tiếng Việt. Thiếu căn cứ trả {"reply":null}.\n' +
+          JSON.stringify({ question, excerpts }) }] }],
+        generationConfig: { responseMimeType: "application/json", temperature: 0, maxOutputTokens: 1024 },
+      }),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw aiError("CLOUD_UNAVAILABLE");
+    }
+    const data = await response.json();
+    const candidate = data?.candidates?.[0];
+    if (candidate?.finishReason !== "STOP" || typeof data.modelVersion !== "string" ||
+        !/^gemini-[a-z0-9.-]{1,80}$/.test(data.modelVersion))
+      throw aiError("CLOUD_INVALID_RESPONSE");
+    const result = parseResult(candidate.content?.parts?.[0]?.text, "CLOUD");
+    if (Object.keys(result).length !== 1 || typeof result.reply !== "string" || !result.reply.trim())
+      throw aiError("CLOUD_INVALID_RESPONSE");
+    const telemetry = record(attempts, requestId, task, "gemini", model, start, data.modelVersion);
+    // Cloud drafts are for review only, even if the local attempt failed in AUTO.
+    return { result, attempts, telemetry, needsHuman: true };
   } catch (error) {
-    const code = error.needsHuman ? error.code : "LOCAL_UNAVAILABLE";
-    const telemetry = record(attempts, requestId, task, "ollama", QWEN, start, null, code);
+    const code = signal.aborted ? "CLOUD_TIMEOUT" : error.needsHuman ? error.code :
+      error instanceof SyntaxError ? "CLOUD_INVALID_RESPONSE" : "CLOUD_UNAVAILABLE";
+    const telemetry = record(attempts, requestId, task, "gemini", model, start, null, code);
     throw Object.assign(aiError(code), { attempts, telemetry });
   }
 }
