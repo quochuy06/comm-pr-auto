@@ -1,6 +1,6 @@
 import { Router } from "express";
 import prisma from "../prisma.js";
-import { HttpError } from "../lib/errors.js";
+import { HttpError, text } from "../lib/errors.js";
 import { roles } from "../middleware/auth.js";
 import { retrieveAnswer, getBrandVoice, updateBrandVoice } from "../services/retrieval.js";
 import { knowledgeScope } from "../services/knowledge.js";
@@ -10,11 +10,14 @@ import { knowledgeScope } from "../services/knowledge.js";
 const router = Router();
 
 router.post("/retrieval/answer", async (req, res) => {
+  const pageId = knowledgeScope(req.query);
+  if (req.body?.pageId !== undefined && req.body.pageId !== pageId)
+    throw new HttpError(404, "Không tìm thấy kho tri thức.");
   res.json({
     success: true,
     data: await retrieveAnswer(prisma, {
-      question: req.body.question,
-      pageId: req.body.pageId ? String(req.body.pageId) : knowledgeScope(),
+      question: text(req.body?.question, "Câu hỏi", 1000), pageId,
+      documentId: req.body.documentId === undefined ? undefined : text(req.body.documentId, "Tài liệu", 128),
     }),
   });
 });

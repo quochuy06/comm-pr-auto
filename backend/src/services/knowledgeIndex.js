@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { HttpError, audit } from "../lib/errors.js";
-import { storeChunkEmbedding } from "./chunkEmbeddings.js";
+import { storeChunkEmbedding, validateEmbedding } from "./chunkEmbeddings.js";
 import { BGE as embeddingModel } from "./localAI.js";
 import { EMBEDDING_REVISION, embedTexts } from "./hybridAI.js";
 
@@ -108,4 +108,38 @@ export async function startEmbedding(db, { pageId, documentId, versionId, actor 
   const completion = job && indexChunks(db, job, pageId, documentId, embed)
     .catch(() => console.error("Không cập nhật được trạng thái đồng bộ BGE-M3."));
   return { item, completion };
+}
+
+// Fetch the text and compute distances together, after embedding the query.
+// A change of Page, version, text or archive status during inference is visible
+// in this final read. Vectors themselves never leave PostgreSQL.
+export async function retrievalChunks(db, { pageId, documentId, question }, embed = embedTexts) {
+  const scope = Prisma.sql`
+    FROM "KnowledgeDocument" d JOIN ${activeVersion}
+    JOIN "KnowledgeChunk" c ON c."versionId" = v.id
+    LEFT JOIN ${matchingEmbedding}
+    WHERE d."pageId" = ${pageId} ${documentId ? Prisma.sql`AND d.id = ${documentId}` : Prisma.empty}`;
+  const [available] = await db.$queryRaw`SELECT 1 ${scope} AND e."chunkId" IS NOT NULL LIMIT 1`;
+  let vector, error = null;
+  if (available) {
+    try {
+      const [query] = await embed([question]);
+      validateEmbedding(query);
+      vector = JSON.stringify(query);
+    } catch {
+      error = "EMBEDDING_UNAVAILABLE";
+    }
+  }
+  const chunks = await db.$queryRaw`
+    SELECT d.id AS "documentId", d.title, v.id AS "versionId", v.version,
+      c.id AS "chunkId", c.text, c.locator, e."chunkId" IS NOT NULL AS indexed,
+      ${vector ? Prisma.sql`1 - (e.embedding <=> ${vector}::vector(1024))` : Prisma.sql`NULL::float8`} AS similarity
+    ${scope} ORDER BY d.id, c.ordinal`;
+  const indexed = chunks.filter(c => c.indexed).length;
+  const retrieval = {
+    mode: vector && indexed ? "HYBRID" : "KEYWORD",
+    model: vector && indexed ? embeddingModel : null, indexed, total: chunks.length,
+    reason: error ?? (!indexed ? "NO_CURRENT_VECTORS" : indexed < chunks.length ? "PARTIAL_INDEX" : null),
+  };
+  return { chunks, retrieval };
 }
