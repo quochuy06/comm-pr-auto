@@ -129,13 +129,14 @@ function checkedReview(review) {
 // unarchived and on the same Page at finalize time — never trust the claim.
 async function recheckSources(tx, sources) {
   for (const s of sources) {
-    const version = await tx.knowledgeVersion.findUnique({
-      where: { id: s.id },
-      include: { document: true },
-    });
-    if (!version || version.version !== s.version || version.status !== "APPROVED" ||
-        version.document.pageId !== s.pageId || version.document.archivedAt ||
-        version.document.activeVersionId !== version.id)
+    // Keep the selected version and document valid until the receipt commits.
+    const [valid] = await tx.$queryRaw`
+      SELECT v.id FROM "KnowledgeDocument" d
+      JOIN "KnowledgeVersion" v ON v."documentId" = d.id AND d."activeVersionId" = v.id
+      WHERE d."pageId" = ${s.pageId} AND d."archivedAt" IS NULL AND d."deletedAt" IS NULL
+        AND v.id = ${s.id} AND v.version = ${s.version} AND v.status = 'APPROVED'
+      FOR SHARE OF d, v`;
+    if (!valid)
       throw new HttpError(409, "Nguồn tham chiếu không còn hợp lệ; cần kiểm tra lại tri thức.");
   }
 }

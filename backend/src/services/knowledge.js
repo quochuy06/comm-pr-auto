@@ -19,7 +19,11 @@ export function knowledgeScope(query = {}) {
   try {
     return knowledgePage(query);
   } catch (e) {
-    if (e instanceof HttpError && e.status === 503) return "default";
+    if (e instanceof HttpError && e.status === 503) {
+      if (query.pageId !== undefined && query.pageId !== "default")
+        throw new HttpError(404, "Không tìm thấy kho tri thức.");
+      return "default";
+    }
     throw e;
   }
 }
@@ -77,7 +81,8 @@ export async function searchKnowledge(db, pageId, query) {
   const candidates = await db.knowledgeChunk.findMany({ where: {
     text: { contains: q, mode: "insensitive" },
     version: { status: "APPROVED", reviewedBy: { not: null }, reviewedAt: { not: null },
-      activeFor: { pageId, archivedAt: null } },
+      document: { pageId, archivedAt: null, deletedAt: null },
+      activeFor: { pageId, archivedAt: null, deletedAt: null } },
   }, orderBy: { id: "asc" }, take: Number(raw),
     select: { id: true, versionId: true, text: true, locator: true,
       version: { select: { version: true, documentId: true } } } });
