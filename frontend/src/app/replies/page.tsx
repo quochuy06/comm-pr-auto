@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useResource, send, errorMessage } from "@/lib/api";
-import type { ReplyDecision, ReplyReviewStatus, ReplySourceSnapshot } from "@/lib/types";
+import type { ReplyDecision, ReplyReviewStatus } from "@/lib/types";
 import {
   PageTitle,
   Notice,
@@ -10,20 +10,89 @@ import {
   dateTime,
 } from "@/components/ui";
 import { useAuth } from "@/components/shell";
-function Sources({ snapshot }: { snapshot: ReplySourceSnapshot | null }) {
-  const sources = snapshot?.sources || [];
-  if (!sources.length)
-    return <span className="muted">Không có nguồn tri thức</span>;
+
+const reasons = new Map([
+  ["ADVICE_CONFIG_CHANGED", "Cấu hình kênh đã thay đổi hoặc kênh đã tắt."],
+  ["MESSENGER_WINDOW_CLOSED", "Đã hết thời hạn trả lời tin nhắn Messenger."],
+  ["MISSING_APPROVED_SOURCES", "Chưa đủ nguồn đã duyệt để trả lời."],
+  ["KNOWLEDGE_CONFLICT", "Các nguồn mâu thuẫn. Cần xác minh thông tin trước khi trả lời."],
+  ["AI_NOT_PASSED", "AI chưa phân loại được nội dung hoặc chưa xác minh được câu trả lời."],
+  ["KEYWORD_CONFLICT", "Nhiều luật từ khóa cùng khớp và cho kết quả khác nhau."],
+  ["HUMAN_REVIEW_REQUIRED", "Nội dung cần người phụ trách xem xét trực tiếp."],
+  ["KEYWORD_REPLY_REQUIRES_REVIEW", "Câu trả lời theo luật từ khóa cần được duyệt trước khi gửi."],
+  ["SOURCE_AND_REVIEW_PASSED", "Nguồn và nội dung đã qua kiểm tra tự động."],
+  ["MODE_REQUIRES_REVIEW", "Chế độ bán tự động yêu cầu người duyệt trước khi gửi."],
+  ["SOURCE_CHANGED", "Nguồn đã đổi phiên bản hoặc không còn hiệu lực."],
+  ["RISK_REQUIRES_REVIEW", "Nội dung có dấu hiệu rủi ro, cần người phụ trách xử lý."],
+]);
+
+const intents = {
+  INFORMATION: "Hỏi thông tin",
+  PURCHASE: "Quan tâm mua hàng",
+  COMPLAINT: "Khiếu nại",
+  OTHER: "Khác",
+};
+
+function snapshotMismatch(d: ReplyDecision) {
+  const snapshot = d.sourceSnapshot;
+  return (snapshot?.pageId != null && snapshot.pageId !== d.pageId) ||
+    (d.adviceKey && snapshot?.requestId != null && snapshot.requestId !== d.adviceKey) ||
+    snapshot?.sources?.some(s => s.pageId != null && s.pageId !== d.pageId);
+}
+
+function ReviewContext({ decision: d }: { decision: ReplyDecision }) {
+  if (snapshotMismatch(d))
+    return <Notice error="Mã yêu cầu hoặc Page của nguồn không khớp. Hãy kiểm tra lại phản hồi." />;
+
+  // Manually entered decisions may have arbitrary metadata. Only an inbound
+  // linked to this exact request carries the workflow's classification.
+  const snapshot = d.sourceSnapshot;
+  const linked = d.adviceKey && snapshot?.requestId === d.adviceKey;
+  const labels = linked ? snapshot.classification : null;
+  const sources = snapshot?.sources;
+  const reason = d.reason ? reasons.get(d.reason) ?? d.reason : null;
+  const pending = d.status === "PENDING" && d.decision !== "SKIPPED";
+
   return (
-    <span className="row wrap compact">
-      {sources.map((s) => (
-        <span className="badge" key={`${s.id}-v${s.version}`}>
-          {s.id} · v{s.version}
-        </span>
-      ))}
-    </span>
+    <div className="mb">
+      {d.adviceKey && (
+        <>
+          <div className="row wrap">
+            <span>Cảm xúc <Badge value={labels?.sentiment ?? "UNKNOWN"} /></span>
+            <span>Ý định <span className="badge">{labels?.intent ? intents[labels.intent] : "Chưa đánh giá"}</span></span>
+            <span>Rủi ro <Badge value={labels?.risk ?? "UNKNOWN"} /></span>
+            {labels?.sensitive && <span className="badge danger">Nhạy cảm</span>}
+          </div>
+          <p className="hint prose-content">Mã yêu cầu <code>{d.adviceKey}</code></p>
+        </>
+      )}
+      {reason && (
+        <p className="prose-content mt">
+          <strong>{pending ? "Lý do chờ duyệt" : "Lý do"}</strong> · {reason}
+        </p>
+      )}
+      {d.ruleId && <p className="hint prose-content">Luật áp dụng · {d.ruleId}</p>}
+      {!sources?.length ? (
+        <p className="hint">Không có nguồn tri thức đi kèm.</p>
+      ) : (
+        <details className="mt">
+          <summary>Nguồn khi soạn phản hồi ({sources.length})</summary>
+          <ol>
+            {sources.map((source, i) => (
+              <li key={source.id + "-" + i} className="prose-content">
+                <strong>{linked && source.title ? source.title : source.id}</strong> · v{source.version}
+                {linked && source.locator && <> · {source.locator}</>}
+                {linked && source.excerpt && <p>{source.excerpt}</p>}
+                {linked && source.title && <p className="hint">ID phiên bản <code>{source.id}</code></p>}
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+    </div>
   );
 }
+
 function SendResult({ decision }: { decision: ReplyDecision }) {
   if (!decision.sendStatus) return <span className="muted">Chưa có lượt gửi</span>;
   return (
@@ -92,13 +161,7 @@ function DecisionCard({
         </div>
         <small className="muted">{dateTime(d.createdAt)}</small>
       </div>
-      <p className="hint">
-        Luật: {d.ruleId ? d.ruleId : "Không khớp luật"} · Nguồn:{" "}
-        <Sources snapshot={d.sourceSnapshot} />
-      </p>
-      <p className="hint">
-        Lý do chuyển duyệt: {d.reason || "—"}
-      </p>
+      <ReviewContext decision={d} />
       <div className="grid two">
         <div>
           <strong>Bản gốc (khách gửi)</strong>
@@ -169,7 +232,7 @@ function DecisionCard({
           </button>
           <button
             className="btn small"
-            disabled={busy || !d.replyText || ["NEEDS_HUMAN", "SKIPPED"].includes(d.decision)}
+            disabled={busy || !d.replyText || snapshotMismatch(d) || ["NEEDS_HUMAN", "SKIPPED"].includes(d.decision)}
             onClick={() => {
               if (d.adviceKey) {
                 const destination = d.channel === "COMMENT"
@@ -244,8 +307,7 @@ function DecisionCard({
       )}
       {canReview && d.decision === "NEEDS_HUMAN" && actionable && (
         <p className="hint mt">
-          Ca này được đánh dấu cần người xử lý — không duyệt được; hãy xem lý do
-          chuyển duyệt, chỉ sửa hoặc từ chối.
+          Phản hồi cần người xử lý. Bạn có thể sửa hoặc từ chối sau khi xem lý do chờ duyệt.
         </p>
       )}
       {canReview && actionable && draft && draft.version !== version && (
@@ -365,7 +427,8 @@ function ReplyDecisionResults({ query, tab }: { query: string; tab: "queue" | "h
                     <th>Trạng thái</th>
                     <th>Người duyệt</th>
                     <th>Thời điểm duyệt</th>
-                    <th>Liên kết inbound</th>
+                    <th>Mã yêu cầu</th>
+                    <th>Mã nội dung gốc</th>
                     <th>Đối soát gửi</th>
                   </tr>
                 </thead>
@@ -387,6 +450,7 @@ function ReplyDecisionResults({ query, tab }: { query: string; tab: "queue" | "h
                       <td>
                         {d.reviewedAt ? dateTime(d.reviewedAt) : "—"}
                       </td>
+                      <td>{d.adviceKey || "—"}</td>
                       <td>{d.inboundId || "—"}</td>
                       <td>
                         <SendResult decision={d} />
