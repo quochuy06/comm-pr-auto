@@ -5,10 +5,24 @@ import { previewFaqDraft } from "../services/knowledgeDraft.js";
 
 import prisma from "../prisma.js";
 import { HttpError } from "../lib/errors.js";
-import { knowledgePage, createFaq, listDocuments, getDocument, searchKnowledge, transitionKnowledge } from "../services/knowledge.js";
+import { localConfigured } from "../services/hybridAI.js";
+import { embeddingModel, embeddingStatus, startEmbedding } from "../services/knowledgeIndex.js";
+import { knowledgePage, knowledgeScope, createFaq, listDocuments, getDocument, searchKnowledge, transitionKnowledge } from "../services/knowledge.js";
 import { createContractJob, dispatchContractJob } from "../services/workflowRuntime.js";
 
 const router = Router();
+router.get("/embeddings", async (req, res) => {
+  const items = await embeddingStatus(prisma, knowledgeScope(req.query));
+  res.json({ success: true, data: { items, model: embeddingModel } });
+});
+router.post("/documents/:id/embeddings", roles("ADMIN", "EDITOR"), async (req, res) => {
+  if (typeof req.body?.versionId !== "string" || !req.body.versionId || Object.keys(req.body).length !== 1)
+    throw new HttpError(400, "Cần chỉ định phiên bản đang hoạt động.");
+  const { item } = await startEmbedding(prisma, {
+    pageId: knowledgeScope(req.query), documentId: req.params.id, versionId: req.body.versionId, actor: req.user.email,
+  });
+  res.status(202).json({ success: true, data: item });
+});
 router.post("/documents", roles("ADMIN", "EDITOR"), async (req, res) => {
   const { kind, ...input } = req.body || {};
   if (kind !== "FAQ") throw new HttpError(400, "Chỉ hỗ trợ tài liệu FAQ.");
@@ -32,7 +46,15 @@ for (const [path, action, allowed] of [
   ["review", "review", ["ADMIN", "REVIEWER"]], ["archive", "archive", ["ADMIN", "REVIEWER"]],
   ["restore", "restore", ["ADMIN", "REVIEWER"]],
 ]) router.post(`/documents/:id/${path}`, roles(...allowed), async (req, res) => {
-  res.json({ success: true, data: await transitionKnowledge(prisma, knowledgePage(req.query), req.params.id, action, req.body, req.user.email) });
+  const pageId = knowledgePage(req.query);
+  const data = await transitionKnowledge(prisma, pageId, req.params.id, action, req.body, req.user.email);
+  const activated = action === "restore" || (action === "review" && req.body.decision === "APPROVE");
+  if (activated && data.activeVersionId && localConfigured()) {
+    // Approval is already committed. A scheduling failure leaves a retriable PENDING document.
+    await startEmbedding(prisma, { pageId, documentId: data.id, versionId: data.activeVersionId, actor: req.user.email })
+      .catch(() => console.error("Không thể bắt đầu đồng bộ tài liệu đã duyệt."));
+  }
+  res.json({ success: true, data });
 });
 
 // G1 job triggers (HOANG-WF03/04/05): create a CONTRACT_V1 job and dispatch it

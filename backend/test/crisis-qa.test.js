@@ -6,6 +6,7 @@ import axios from "axios";
 import { app } from "../src/app.js";
 import db from "../src/prisma.js";
 import { tokenHash } from "../src/lib/security.js";
+import { classifyInbound } from "../src/services/classificationModel.js";
 import { evaluateCrisis } from "../src/services/crisis.js";
 
 const skip = process.env.RUN_DB_TESTS !== "true";
@@ -17,6 +18,7 @@ test("Crisis detection filters evidence, deduplicates concurrent reports and req
   const priorSecret = process.env.N8N_CALLBACK_SECRET;
   const postIds = [];
   const userIds = [];
+  const communityJobs = [];
   const observed = new Map();
   const completed = new EventEmitter();
   let server;
@@ -38,6 +40,26 @@ test("Crisis detection filters evidence, deduplicates concurrent reports and req
     postId, pageId, author: "Khách QA", text: "Tôi chưa hài lòng.",
     sentiment: "NEGATIVE", risk: "MEDIUM", createdAt: new Date(now), ...fields,
   } });
+  const classifiedComment = async (postId, labels) => {
+    const item = await comment(postId, { sentiment: "NEUTRAL", risk: "UNKNOWN" });
+    const job = await db.workflowJob.create({ data: { kind: "community", mode: "V2", entityId: item.id } });
+    communityJobs.push(job);
+    await db.comment.update({ where: { id: item.id }, data: { latestJobId: job.id } });
+    const { assessment } = await classifyInbound({ channel: "COMMENT", text: item.text, requestId: job.id },
+      async () => ({ result: labels, needsHuman: false }));
+    const callback = await request("/api/webhooks/community", "POST", {
+      jobId: job.id, entityId: item.id, ok: true, result: {
+        ...assessment, reply: "Cần kiểm tra thêm.", reason: "QA",
+        review: { safe: true, grounded: true, risk: "LOW", reason: "QA" },
+      },
+    }, { "x-comm-token": callbackSecret });
+    assert.equal(callback.status, 200);
+    const saved = await db.comment.findUniqueOrThrow({ where: { id: item.id } });
+    assert.equal(saved.analysisMeta.intent, labels.intent);
+    assert.equal(saved.autoReplyEligible, false);
+    assert.equal(saved.replyStatus, "PENDING");
+    return saved;
+  };
   const session = async role => {
     const user = await db.user.create({ data: {
       email: `${role}.${pageId}@test.invalid`, name: role, role, passwordHash: "unused-in-session-test",
@@ -89,7 +111,8 @@ test("Crisis detection filters evidence, deduplicates concurrent reports and req
     const severe = await comment(severePostId, {
       text: "Tôi phải nhập viện, cần xác minh nguyên nhân.", sentiment: "NEUTRAL", risk: "UNKNOWN",
     });
-    await evaluateCrisis(severe.id);
+    await Promise.all([evaluateCrisis(severe.id), evaluateCrisis(severe.id)]);
+    assert.equal(await db.alert.count({ where: { postId: severePostId } }), 1);
     const singleAlert = await db.alert.findFirstOrThrow({ where: { postId: severePostId } });
     assert.match(singleAlert.trigger, /nghiêm trọng/);
     assert.deepEqual(singleAlert.evidence.map(item => item.id), [severe.id]);
@@ -101,15 +124,30 @@ test("Crisis detection filters evidence, deduplicates concurrent reports and req
     assert.equal(open.publishedAt, null);
 
     invalidEvidence = false;
+    const safetyPost = await createPost("Tín hiệu an toàn do model phát hiện");
+    const safety = await classifiedComment(safetyPost, {
+      sentiment: "NEUTRAL", intent: "INFORMATION", risk: "LOW", sensitive: false, issueType: "SAFETY",
+    });
+    assert.equal(safety.risk, "HIGH");
+    const immediate = await db.alert.findFirstOrThrow({ where: { postId: safetyPost } });
+    assert.deepEqual(immediate.evidence.map(e => e.id), [safety.id]);
+    assert.equal(await callbackStatus(immediate.latestJobId), 200);
+
     const postId = await createPost("Nhiều phản ánh");
     const { negativeThreshold, windowMinutes } = await db.settings.findUniqueOrThrow({ where: { id: "default" } });
     const deleted = await comment(postId, { remoteDeleted: true, risk: "HIGH" });
     const stale = await comment(postId, { createdAt: new Date(now - (windowMinutes + 1) * 60000) });
+    await comment(postId, { pageId: "other-" + pageId });
+    const samePage = await comment(postId, { source: "FACEBOOK" });
+    await comment(postId, { createdAt: new Date(now + 600000) });
     const recent = await Promise.all(Array.from({ length: negativeThreshold - 1 }, () => comment(postId)));
     await Promise.all([evaluateCrisis(deleted.id), ...recent.slice(0, 2).map(item => evaluateCrisis(item.id))]);
     assert.equal(await db.alert.count({ where: { postId } }), 0);
 
-    const thresholdComment = await comment(postId);
+    const thresholdComment = await classifiedComment(postId, {
+      sentiment: "NEGATIVE", intent: "COMPLAINT", risk: "LOW", sensitive: false, issueType: "OTHER",
+    });
+    assert.equal(thresholdComment.risk, "MEDIUM");
     await Promise.all([evaluateCrisis(thresholdComment.id), evaluateCrisis(thresholdComment.id)]);
     const alerts = await db.alert.findMany({ where: { postId } });
     assert.equal(alerts.length, 1);
@@ -125,6 +163,22 @@ test("Crisis detection filters evidence, deduplicates concurrent reports and req
     assert.equal(draft.publishedAt, null);
     assert.deepEqual(draft.analysisMeta.evidenceIds, evidenceIds);
     assert.equal(await db.workflowJob.count({ where: { kind: "crisis", entityId: alert.id } }), 1);
+
+    // An existing simulator alert cannot block a Facebook incident. A
+    // neutral callback can discover a cluster without itself being evidence.
+    const other = await comment(postId, { pageId: "separate-" + pageId, source: "FACEBOOK", risk: "HIGH" });
+    await evaluateCrisis(other.id);
+    const isolated = await db.alert.findFirstOrThrow({ where: { postId, id: { not: alert.id } } });
+    assert.deepEqual(isolated.evidence.map(item => item.id), [other.id]);
+    assert.equal(await callbackStatus(isolated.latestJobId), 200);
+    const facebook = { source: "FACEBOOK" };
+    const grouped = await Promise.all(Array.from({ length: negativeThreshold }, () => comment(postId, facebook)));
+    const neutral = await comment(postId, { ...facebook, sentiment: "NEUTRAL", risk: "LOW" });
+    await Promise.all([evaluateCrisis(neutral.id), evaluateCrisis(neutral.id)]);
+    const [cluster] = await db.alert.findMany({ where: { postId, id: { notIn: [alert.id, isolated.id] } } });
+    assert.equal(await db.alert.count({ where: { postId } }), 3);
+    assert.ok(cluster.evidence.every(e => grouped.some(item => item.id === e.id) || e.id === samePage.id));
+    assert.equal(await callbackStatus(cluster.latestJobId), 200);
 
     const approval = `/api/alerts/${alert.id}/approve`;
     const statement = "Thông cáo đã được người duyệt đối chiếu.";
@@ -145,6 +199,8 @@ test("Crisis detection filters evidence, deduplicates concurrent reports and req
     const alertIds = alerts.map(alert => alert.id);
     await db.auditLog.deleteMany({ where: { entityId: { in: alertIds } } });
     await db.workflowJob.deleteMany({ where: { entityId: { in: alertIds } } });
+    await db.workflowJob.deleteMany({ where: { id: { in: communityJobs.map(job => job.id) } } });
+    await db.auditLog.deleteMany({ where: { entityId: { in: communityJobs.map(job => job.entityId) } } });
     await db.post.deleteMany({ where: { id: { in: postIds } } });
     await db.user.deleteMany({ where: { id: { in: userIds } } });
     await db.automationChannel.deleteMany({ where: { pageId } });

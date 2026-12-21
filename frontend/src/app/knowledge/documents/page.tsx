@@ -3,6 +3,7 @@ import { useState } from "react";
 import { send, errorMessage, useResource } from "@/lib/api";
 import { PageTitle, Notice, Empty, dateTime } from "@/components/ui";
 import { useAuth } from "@/components/shell";
+import { EmbeddingsSection, useEmbeddings, type EmbeddingItem } from "./embeddings";
 
 type SourceFile = {
   filename: string;
@@ -43,6 +44,10 @@ type AnswerContract = {
   sources: SourceRef[];
   conflicts: { a: SourceRef; b: SourceRef }[];
   brandVoice: { tone: string; style: string; forbidden: string[] } | null;
+  retrieval: {
+    mode: "KEYWORD" | "HYBRID";
+    reason: "EMBEDDING_UNAVAILABLE" | "NO_CURRENT_VECTORS" | "PARTIAL_INDEX" | null;
+  };
 };
 
 const MAX_FILES = 10;
@@ -341,21 +346,25 @@ function SourceList({ sources }: { sources: SourceRef[] }) {
   );
 }
 
-function QaSection({ documents }: { documents: UploadRecord[] }) {
+function QaSection({ documents }: { documents: EmbeddingItem[] }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<AnswerContract | null>(null);
+  const [documentId, setDocumentId] = useState("");
+  const unavailable = !!documentId && !documents.some((doc) => doc.documentId === documentId);
+  const stale = result?.sources.some(source =>
+    !documents.some(doc => doc.documentId === source.documentId && doc.versionId === source.versionId),
+  );
 
   async function ask(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || unavailable) return;
     const f = new FormData(e.currentTarget);
     const question = String(f.get("question") || "").trim();
     if (!question) {
       setError("Hãy nhập câu hỏi cần thử.");
       return;
     }
-    const pageId = String(f.get("pageId") || "").trim();
     setBusy(true);
     setError("");
     setResult(null);
@@ -363,7 +372,7 @@ function QaSection({ documents }: { documents: UploadRecord[] }) {
       setResult(
         await send<AnswerContract>("/retrieval/answer", "POST", {
           question,
-          ...(pageId ? { pageId } : {}),
+          ...(documentId ? { documentId } : {}),
         }),
       );
     } catch (err) {
@@ -377,7 +386,7 @@ function QaSection({ documents }: { documents: UploadRecord[] }) {
     <section className="card" aria-busy={busy}>
       <h2>Thử hỏi đáp</h2>
       <p className="notice info">
-        Kết quả truy xuất từ nguồn ĐÃ DUYỆT; hệ thống không tự bịa dữ kiện.
+        Hệ thống tìm trong các nguồn đã duyệt của Page hiện tại.
       </p>
       <form onSubmit={ask}>
         <fieldset
@@ -396,24 +405,45 @@ function QaSection({ documents }: { documents: UploadRecord[] }) {
             />
           </div>
           <div className="field">
-            <label htmlFor="qa-page">Phạm vi truy xuất (không bắt buộc)</label>
-            <select id="qa-page" name="pageId" defaultValue="">
-              <option value="">Toàn bộ tài liệu đã duyệt</option>
+            <label htmlFor="qa-document">Phạm vi tìm kiếm</label>
+            <select
+              id="qa-document"
+              name="documentId"
+              value={documentId}
+              onChange={(e) => {
+                setDocumentId(e.target.value);
+                setResult(null);
+                setError("");
+              }}
+            >
+              <option value="">Toàn bộ nguồn đã duyệt</option>
+              {unavailable && <option value={documentId} disabled>Nguồn đã chọn không còn hiệu lực</option>}
               {documents.map((rec) => (
-                <option key={rec.documentId} value={rec.pageId}>
+                <option key={rec.documentId} value={rec.documentId}>
                   {rec.title}
                 </option>
               ))}
             </select>
           </div>
-          <button className="btn" type="submit">
+          <button className="btn" type="submit" disabled={unavailable}>
             {busy ? "Đang truy vấn…" : "Hỏi"}
           </button>
         </fieldset>
       </form>
-      <Notice error={error} />
-      {result && (
+      <Notice error={unavailable ? "Vui lòng chọn lại nguồn để tìm kiếm." : error} />
+      {stale && !unavailable && <Notice error="Nguồn đã thay đổi. Hãy gửi lại câu hỏi để lấy trích đoạn hiện tại." />}
+      {result && !unavailable && !stale && (
         <div className="mt">
+          {result.retrieval && (
+            <p className="muted">
+              {result.retrieval.mode === "HYBRID"
+                ? "Tìm theo từ khóa và ngữ nghĩa."
+                : "Chỉ tìm theo từ khóa."}{" "}
+              {result.retrieval.reason === "EMBEDDING_UNAVAILABLE" && "BGE-M3 không phản hồi được."}
+              {result.retrieval.reason === "NO_CURRENT_VECTORS" && "Chưa có nguồn đã đồng bộ."}
+              {result.retrieval.reason === "PARTIAL_INDEX" && "Một số đoạn chưa đồng bộ."}
+            </p>
+          )}
           <p>
             <strong>Kết quả:</strong>{" "}
             <span className={answerStatus[result.status].cls}>
@@ -458,27 +488,34 @@ function QaSection({ documents }: { documents: UploadRecord[] }) {
 }
 
 export default function KnowledgeDocumentsPage() {
+  const role = useAuth()?.role;
+  const embeddings = useEmbeddings();
   const {
     data: documents,
     error: loadError,
     loading,
-    refresh,
+    refresh: refreshDocuments,
   } = useResource<UploadRecord[]>("/documents");
+  function refresh() {
+    refreshDocuments();
+    embeddings.refresh();
+  }
   return (
     <>
       <PageTitle
         title="Tài liệu & hỏi đáp"
-        description="Tải lên tài liệu, theo dõi trạng thái trích xuất và thử hỏi đáp trên nguồn đã duyệt."
+        description="Đồng bộ FAQ và tài liệu của Page để tìm kiếm theo ngữ nghĩa và thử hỏi đáp."
       />
       <div className="stack">
-        <UploadSection onUploaded={refresh} />
+        <EmbeddingsSection {...embeddings} />
+        {(role === "ADMIN" || role === "EDITOR") && <UploadSection onUploaded={refresh} />}
         <DocumentsSection
           data={documents}
           loadError={loadError}
           loading={loading}
           refresh={refresh}
         />
-        <QaSection documents={documents ?? []} />
+        <QaSection documents={embeddings.error ? [] : embeddings.data?.items.filter((item) => item.versionId && item.total > 0) ?? []} />
       </div>
     </>
   );

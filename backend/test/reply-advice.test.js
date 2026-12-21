@@ -152,6 +152,12 @@ test("G2 full advice pipeline, safety rechecks and exactly-once sends with mocke
     assert.equal((await execute(needsVerification, expiredRemote)).status, "FAILED");
     assert.equal((await db.replyDecision.findUniqueOrThrow({ where: { id: needsVerification.id } })).externalReplyId, null);
 
+    const removed = await draft(message());
+    await db.knowledgeDocument.update({ where: { id: doc.id }, data: { deletedAt: now } });
+    assert.equal((await execute(removed, message())).status, "IGNORED");
+    assert.equal((await db.replyDecision.findUniqueOrThrow({ where: { id: removed.id } })).sendStatus, "SKIPPED");
+    await db.knowledgeDocument.update({ where: { id: doc.id }, data: { deletedAt: null } });
+
     const approved = await draft(message());
     await db.knowledgeDocument.update({ where: { id: doc.id }, data: { archivedAt: now, activeVersionId: null } });
     assert.equal((await execute(approved, message())).status, "IGNORED");

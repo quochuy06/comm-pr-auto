@@ -202,9 +202,14 @@ test("G1 contract runtime: business kind results and stale-source recheck", { sk
     await db.knowledgeDocument.update({ where: { id: doc.id }, data: { archivedAt: new Date(), activeVersionId: null } });
     const staleJob = await create("knowledge.answer", { question: "giờ mở cửa?", channel: "INTERNAL", requestId: "r-4" }, "r-4");
     const { envelope: staleEnv } = await claimContractJob(db, staleJob.id, "test-owner");
-    await assert.rejects(finalizeContractJob(db, { ...staleEnv, status: "SUCCEEDED",
-      result: { status: "SUFFICIENT", reply: "x", sourceVersions: [{ id: source.id, version: 1 }] }, sources: [source] }),
-      e => e.status === 409);
+    const stalePayload = { ...staleEnv, status: "SUCCEEDED",
+      result: { status: "SUFFICIENT", reply: "x", sourceVersions: [{ id: source.id, version: 1 }] }, sources: [source] };
+    await assert.rejects(finalizeContractJob(db, stalePayload), { status: 409 });
+    // A soft-deleted document must be blocked even if activeVersionId is still set.
+    await db.knowledgeDocument.update({ where: { id: doc.id }, data: {
+      archivedAt: null, activeVersionId: source.id, deletedAt: new Date(),
+    } });
+    await assert.rejects(finalizeContractJob(db, stalePayload), { status: 409 });
   } finally {
     await db.workflowJob.deleteMany({ where: { id: { in: ids } } });
     await db.knowledgeDocument.deleteMany({ where: { pageId: page } });

@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
 import { api, send, errorMessage, useResource } from "@/lib/api";
 import { useAuth } from "@/components/shell";
 import { PageTitle, Notice, Empty } from "@/components/ui";
@@ -27,7 +28,7 @@ export default function KnowledgePage() {
   }
   return <>
     <PageTitle title="Tri thức thương hiệu" description="Lưu FAQ, quản lý phiên bản và duyệt nguồn cho thương hiệu." />
-    <p className="notice">Chỉ nguồn đang hoạt động đã duyệt mới được tìm kiếm. Upload tài liệu và hỏi đáp sẽ có ở giai đoạn tiếp theo.</p>
+    <p className="notice">Chỉ nguồn đã duyệt và còn hiệu lực mới được dùng để trả lời. <Link className="btn secondary small" href="/knowledge/documents#embeddings">Đồng bộ nguồn</Link></p>
     <Notice error={error || loadError}/>{notice && <p role="status" className="notice">{notice}</p>}
     <div className="grid two"><section className="card" aria-busy={loading}>
       <h2>Danh sách FAQ</h2>

@@ -1,0 +1,12 @@
+# Opt in only after provisioning the private socket directory. No published port.
+services:
+  backend:
+    environment:
+      HYBRID_AI_SOCKET: /run/comm-ai/bridge.sock
+    volumes:
+      - type: bind
+        source: ${HYBRID_AI_SOCKET_DIR:?Set the absolute path to the private tunnel directory}
+        target: /run/comm-ai
+        read_only: true
+        bind:
+          create_host_path: false

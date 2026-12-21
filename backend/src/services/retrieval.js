@@ -1,4 +1,5 @@
 import { HttpError } from "../lib/errors.js";
+import { retrievalChunks } from "./knowledgeIndex.js";
 import { normalizeKeyword } from "./keywordRules.js";
 
 // HOANG-API03: hợp đồng truy xuất/trả lời có nguồn. Nguyên tắc bất biến:
@@ -82,70 +83,46 @@ export async function updateBrandVoice(db, { tone, style, forbidden, version }, 
 
 // Truy xuất + kiểm tra nguồn cho một câu hỏi. KHÔNG gửi đi đâu cả — luồng soạn
 // thảo/gửi thuộc HOANG-WF05/PHUC-WF05/06.
-export async function retrieveAnswer(db, { question, pageId = "default", documentId } = {}) {
-  const q = normalizeKeyword(question);
-  const words = contentWords(q);
-  if (!q || !words.length)
+export async function retrieveAnswer(db, { question, pageId = "default", documentId } = {}, embed) {
+  const q = normalizeKeyword(question).replace(/[^a-z0-9]+/g, " ").trim();
+  const words = [...new Set(q.split(" ").filter(w => w.length >= 2 && !STOPWORDS.has(w)))];
+  if (!words.length)
     throw new HttpError(400, "Câu hỏi không hợp lệ hoặc chỉ chứa từ dừng.");
 
-  // CHỈ chunk thuộc phiên bản đã kích hoạt của tài liệu chưa lưu trữ, đúng Page.
-  const documents = await db.knowledgeDocument.findMany({
-    where: { pageId, archivedAt: null, activeVersion: { status: "APPROVED" }, ...(documentId ? { id: documentId } : {}) },
-    include: {
-      activeVersion: { include: { chunks: true } },
-    },
-  });
-
+  const { chunks, retrieval } = await retrievalChunks(db, { pageId, documentId, question }, embed);
   const scored = [];
-  for (const doc of documents) {
-    for (const chunk of doc.activeVersion.chunks) {
-      const score = scoreChunk(chunk.text, words);
-      if (score >= Math.max(MIN_SCORE, words.length >= 3 ? 2 : 1))
-        scored.push({
-          score,
-          source: {
-            documentId: doc.id,
-            versionId: doc.activeVersion.id,
-            version: doc.activeVersion.version,
-            title: doc.title,
-            locator: chunk.locator,
-            excerpt: excerptFor(chunk.text, words),
-          },
-          text: chunk.text,
-        });
-    }
+  for (const { text, similarity, indexed, ...source } of chunks) {
+    const tokens = new Set(normalizeKeyword(text).split(/[^a-z0-9]+/));
+    const lexical = words.filter(w => tokens.has(w)).length;
+    const keywordMatch = lexical >= (words.length >= 3 ? 2 : MIN_SCORE);
+    // Weak semantic matches alone do not qualify as evidence.
+    if (!keywordMatch && !(similarity >= (lexical ? 0.55 : 0.68))) continue;
+    scored.push({
+      lexical, keywordMatch, similarity,
+      score: lexical / words.length + (similarity ?? 0),
+      source: { ...source, pageId, excerpt: excerptFor(text, words) },
+    });
   }
+  const base = { answer: null, sources: [], conflicts: [], retrieval, brandVoice: await getBrandVoice(db, pageId) };
+  if (!scored.length) return { ...base, status: "INSUFFICIENT" };
+
+  // Vector similarity must never hide an existing keyword conflict. A close
+  // semantic tie across documents also needs review. Bound the output, even
+  // when a common word occurs in many documents.
   scored.sort((a, b) => b.score - a.score);
-  const brandVoice = await getBrandVoice(db, pageId);
-
-  if (!scored.length)
-    return { status: "INSUFFICIENT", answer: null, sources: [], conflicts: [], brandVoice };
-
-  const top = scored.filter((s) => s.score === scored[0].score);
-  const topDocIds = [...new Set(top.map((s) => s.source.documentId))];
-  if (topDocIds.length > 1) {
-    // Cùng độ khớp nhưng khác tài liệu → không tự chọn, chuyển duyệt.
-    const conflicts = [];
-    for (let i = 0; i < top.length; i++)
-      for (let j = i + 1; j < top.length; j++)
-        if (top[i].source.documentId !== top[j].source.documentId)
-          conflicts.push({ a: top[i].source, b: top[j].source });
-    return {
-      status: "CONFLICT",
-      answer: null,
-      sources: scored.slice(0, MAX_SOURCES).map((s) => s.source),
-      conflicts: conflicts.slice(0, MAX_SOURCES),
-      brandVoice,
-    };
-  }
-
-  // Trả lời trích dẫn từ nguồn khớp nhất — không diễn đạt thêm để khỏi bịa.
   const best = scored[0];
-  return {
-    status: "SUFFICIENT",
-    answer: best.source.excerpt,
-    sources: scored.slice(0, MAX_SOURCES).map((s) => s.source),
-    conflicts: [],
-    brandVoice,
-  };
+  const maxLexical = scored.reduce((n, row) => row.keywordMatch ? Math.max(n, row.lexical) : n, 0);
+  const strongest = scored.filter(row => row.keywordMatch && row.lexical === maxLexical);
+  const contenders = scored.filter(row => best.score - row.score <= 0.04);
+  for (const group of [strongest, contenders]) {
+    for (const other of group) {
+      if (other.source.documentId !== group[0].source.documentId)
+        base.conflicts.push({ a: group[0].source, b: other.source });
+      if (base.conflicts.length === MAX_SOURCES) break;
+    }
+    if (base.conflicts.length) break;
+  }
+  base.sources = scored.slice(0, MAX_SOURCES).map(row => row.source);
+  if (base.conflicts.length) return { ...base, status: "CONFLICT" };
+  return { ...base, status: "SUFFICIENT", answer: best.source.excerpt };
 }

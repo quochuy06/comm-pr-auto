@@ -6,6 +6,7 @@ import {
   extractText, detectUploadType, chunkText, uploadDir,
 } from "./documents.js";
 import { retrieveAnswer } from "./retrieval.js";
+import { embeddingStatus } from "./knowledgeIndex.js";
 
 // HOANG-WF03/04/05: step services called by the n8n knowledge workflows over
 // the internal API. Parsing and persistence stay in the backend; the workflow
@@ -135,13 +136,13 @@ export async function checkContext(db, { documentId, versionId, pageId }) {
   if (!version || version.documentId !== document.id)
     throw new HttpError(404, "Không tìm thấy bản nháp cần kiểm tra.");
   const actives = await db.knowledgeDocument.findMany({
-    where: { pageId: document.pageId, archivedAt: null, activeVersionId: { not: null } },
+    where: { pageId: document.pageId, archivedAt: null, deletedAt: null, activeVersion: { status: "APPROVED" } },
     include: { activeVersion: { include: { chunks: { orderBy: { ordinal: "asc" }, take: 3 } } } },
     take: 20,
   });
   const references = [];
   for (const doc of actives) {
-    if (doc.activeVersionId === version.id) continue;
+    if (doc.activeVersionId === version.id || doc.activeVersion.documentId !== doc.id) continue;
     for (const chunk of doc.activeVersion.chunks)
       references.push({
         id: doc.activeVersion.id,
@@ -171,11 +172,22 @@ export async function answerContext(db, { question, pageId, documentId }) {
     question: text(question, "Câu hỏi", 1000),
     pageId, documentId,
   });
+  // A keyword preview is still useful in the UI, but an AI failure must
+  // never turn into an auto-send through the existing answer workflow.
+  const reason = result.retrieval.reason;
+  const failedIndex = ["NO_CURRENT_VECTORS", "PARTIAL_INDEX"].includes(reason) &&
+    (await embeddingStatus(db, pageId, documentId)).some(item => item.status === "ERROR");
+  if (failedIndex || reason === "EMBEDDING_UNAVAILABLE")
+    return { status: "INSUFFICIENT", answer: null, sources: [], conflicts: [],
+      brandVoice: result.brandVoice, retrieval: { ...result.retrieval, reason: failedIndex ? "INDEX_FAILED" : reason } };
   return {
+    retrieval: result.retrieval,
     status: result.status,
     answer: result.answer,
     sources: result.sources.map((s) => ({
       id: s.versionId,
+      pageId: s.pageId,
+      chunkId: s.chunkId,
       version: s.version,
       documentId: s.documentId,
       title: s.title,
