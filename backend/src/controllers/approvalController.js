@@ -6,7 +6,7 @@ import { normalizeImageReview } from "../services/imageReview.js";
 import {
   canAutoApprovePost,
   canAutoReply,
-  severePattern,
+  hasSevereSignal,
 } from "../services/policy.js";
 import { communityMetadata, crisisMetadata, applyTriage } from "../services/triage.js";
 import { evaluateCrisis } from "../services/crisis.js";
@@ -178,7 +178,7 @@ export const handleN8nCallback = async (req, res) => {
         r.review.reason + " · Ảnh: " + visual.reason,
       );
     } else if (kind === "community") {
-      const severe = severePattern.test(current.text);
+      const severe = hasSevereSignal(current.text);
       if (severe) {
         r.risk = "HIGH";
         r.sentiment = "CRISIS";
