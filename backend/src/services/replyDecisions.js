@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { HttpError } from "../lib/errors.js";
+import { adviceStillCurrent } from "./replyAdvice.js";
 
 // PHUC-API03: hàng duyệt phản hồi hai kênh. AI chỉ SOẠN — mọi quyết định gửi
 // phải qua người duyệt. Snapshot và luật ghi nhận nguồn tại thời điểm soạn;
@@ -106,6 +107,12 @@ export async function reviewReplyDecision(db, id, { approve, reviewer, reason, e
       throw new HttpError(409, "Ca này được đánh dấu cần người xử lý; xem lý do trước khi duyệt.");
     if (approve && (record.decision === "SKIPPED" || !record.replyText?.trim()))
       throw new HttpError(409, "Cần một bản trả lời hợp lệ trước khi duyệt.");
+    if (approve && record.adviceKey) {
+      const advice = await tx.adviceInbound.findUnique({ where: { id: record.adviceKey } });
+      if (!advice || !await adviceStillCurrent(tx, { ...record, advice }) ||
+          (advice.channel === "MESSENGER" && Date.now() - advice.incomingAt >= 86400000))
+        throw new HttpError(409, "Nguồn, cấu hình hoặc nội dung gốc không còn hợp lệ. Hãy kiểm tra lại trước khi duyệt.");
+    }
     const { count } = await tx.replyDecision.updateMany({
       where: pendingReply(record),
       data: {

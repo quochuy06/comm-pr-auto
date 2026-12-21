@@ -3,7 +3,8 @@ import { audit } from "../lib/errors.js";
 import { adviceRuntimeEnabled, currentAdviceConfig } from "./automationMode.js";
 import { createFacebookClient, FacebookError } from "./facebook.js";
 import { dryRunRules } from "./keywordRules.js";
-import { adviceBlocker, localCallPassed } from "./adviceRisk.js";
+import { adviceBlocker } from "./adviceRisk.js";
+import { answerBlocker, snapshotCurrent } from "./adviceEvidence.js";
 import { createContractJob, dispatchContractJob } from "./workflowRuntime.js";
 
 const day = 24 * 60 * 60 * 1000;
@@ -115,15 +116,6 @@ export async function routeAdvice(db, id, dispatch = dispatchContractJob) {
   return { requestId: id, jobId: routed?.id ?? null };
 }
 
-async function currentSources(db, pageId, sources) {
-  if (!Array.isArray(sources) || !sources.length) return false;
-  const count = await db.knowledgeVersion.count({ where: { OR: sources.map(s => ({
-    id: s.id, version: s.version, status: "APPROVED",
-    document: { pageId, archivedAt: null, deletedAt: null, activeVersionId: s.id },
-  })) } });
-  return count === new Set(sources.map(s => s.id)).size;
-}
-
 async function ruleCurrent(db, inbound) {
   if (!inbound.route?.ruleId) return true;
   const rule = await db.keywordRule.findUnique({ where: { id: inbound.route.ruleId } });
@@ -156,7 +148,9 @@ export async function gateAdvice(db, id, now = new Date()) {
       decision = "SKIPPED";
       sendStatus = "SKIPPED";
       reason = "MESSENGER_WINDOW_CLOSED";
-    } else if (route.safe && !route.reason && await ruleCurrent(tx, inbound)) {
+    } else if (route.ruleId && !await ruleCurrent(tx, inbound)) {
+      reason = "SOURCE_CHANGED";
+    } else if (route.safe && !route.reason) {
       // Legacy review receipts may predate the comment relationship. Their
       // SEMI_AUTO draft still needs a linked, verified comment to be sent.
       const recheck = ai || inbound.commentId || mode === "AUTO";
@@ -170,25 +164,18 @@ export async function gateAdvice(db, id, now = new Date()) {
           await tx.adviceInbound.update({ where: { id }, data: { updatedAt: now } });
           return null;
         }
-        const result = job?.attempts[0]?.receipt?.result;
-        const sources = result?.sourceVersions;
-        if (ai) sourceSnapshot.answerTelemetry = result?.telemetry ?? null;
-        const draftPassed = !ai || (result?.requestId === id && result.needsHuman === false &&
-          result.errorCode === null && localCallPassed(result.telemetry, id, "knowledge.answer") &&
-          Array.isArray(result.sources) && result.sources.length > 0);
-        const scoped = !route.documentId || (sources?.length > 0 &&
-          await tx.knowledgeVersion.count({ where: { id: { in: sources.map(s => s.id) }, documentId: route.documentId } }) === sources.length);
-        if (job?.status === "SUCCEEDED" && result?.status === "SUFFICIENT" && result.review?.grounded === true && typeof result.reply === "string" && result.reply.trim() && result.reply.length <= 2000 &&
-            draftPassed && scoped && await currentSources(tx, pageId, sources)) {
+        const receipt = job?.attempts[0]?.receipt;
+        const result = receipt?.result;
+        const answer = result ?? receipt?.answer;
+        if (ai && answer?.requestId === id) sourceSnapshot.answerTelemetry = answer.telemetry ?? null;
+        const blocker = await answerBlocker(tx, inbound, job);
+        if (blocker) reason = blocker;
+        else {
           replyText = result.reply;
-          sourceSnapshot = ai ? { ...sourceSnapshot, sources: result.sources } : { sources, pageId };
+          sourceSnapshot = ai ? { ...sourceSnapshot, sources: result.sources } : { sources: result.sourceVersions, pageId };
           decision = mode === "AUTO" ? "READY_TO_SEND" : "PENDING_APPROVAL";
           if (mode === "AUTO") { status = "APPROVED"; sendStatus = "PENDING"; }
           reason = mode === "AUTO" ? "SOURCE_AND_REVIEW_PASSED" : "MODE_REQUIRES_REVIEW";
-        } else {
-          if (job?.status !== "SUCCEEDED" || result?.errorCode || (result?.status === "SUFFICIENT" && !draftPassed))
-            reason = "AI_NOT_PASSED";
-          else reason = result?.status === "CONFLICT" ? "KNOWLEDGE_CONFLICT" : "MISSING_APPROVED_SOURCES";
         }
       } else if (route.literalReply) {
         replyText = route.literalReply;
@@ -206,15 +193,13 @@ export async function gateAdvice(db, id, now = new Date()) {
   });
 }
 
-async function adviceStillCurrent(tx, record) {
+export async function adviceStillCurrent(tx, record) {
   const { advice } = record;
   try { await currentAdviceConfig(tx, advice); }
   catch (error) { if (error.status === 409) return false; throw error; }
-  if (record.ruleId && !await ruleCurrent(tx, advice)) return false;
+  if (!advice.route?.safe || advice.route.reason || !await ruleCurrent(tx, advice)) return false;
   if (await adviceBlocker(tx, advice)) return false;
-  if (record.sourceSnapshot && !await currentSources(tx, record.pageId, record.sourceSnapshot.sources)) return false;
-  if (record.decision === "READY_TO_SEND" && (!record.sourceSnapshot || !advice.route?.safe)) return false;
-  return true;
+  return snapshotCurrent(tx, record);
 }
 
 export async function sendAdvice(db, id, { clientFactory = createFacebookClient, now = () => new Date() } = {}) {
