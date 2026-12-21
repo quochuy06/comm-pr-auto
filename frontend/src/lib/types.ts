@@ -134,8 +134,24 @@ export type ReplyDecisionKind =
   | "NEEDS_HUMAN";
 export type ReplyReviewStatus = "PENDING" | "APPROVED" | "REJECTED";
 export interface ReplySourceSnapshot {
-  sources?: { id: string; version: number; pageId?: string }[];
+  sources?: {
+    id: string;
+    version: number;
+    pageId?: string;
+    documentId?: string;
+    chunkId?: string;
+    title?: string;
+    locator?: string;
+    excerpt?: string;
+  }[];
   pageId?: string;
+  requestId?: string;
+  classification?: {
+    sentiment?: "POSITIVE" | "NEUTRAL" | "NEGATIVE" | "CRISIS";
+    intent?: "INFORMATION" | "PURCHASE" | "COMPLAINT" | "OTHER";
+    risk?: "LOW" | "MEDIUM" | "HIGH";
+    sensitive?: boolean;
+  } | null;
 }
 export interface ReplyDecision {
   id: string;

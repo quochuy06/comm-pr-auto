@@ -1,10 +1,11 @@
 import { Router } from "express";
 import prisma from "../prisma.js";
 import { HttpError } from "../lib/errors.js";
+import { classifyAdvice } from "../services/adviceClassification.js";
 import { adviceRuntimeEnabled } from "../services/automationMode.js";
 import {
   adviceCandidates, adviceSendCandidates, escalateAdvice, gateAdvice, overdueAdviceCandidates,
-  recordMessengerClassification, routeAdvice, sendAdvice, stageCommentAdvice,
+  routeAdvice, sendAdvice,
 } from "../services/replyAdvice.js";
 
 const router = Router();
@@ -21,6 +22,8 @@ function idOf(req) {
   if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) {
     throw new HttpError(400, "ID phản hồi không hợp lệ.");
   }
+  if (req.body.requestId !== undefined && req.body.requestId !== id)
+    throw new HttpError(409, "Mã yêu cầu không khớp phản hồi.");
   return id;
 }
 
@@ -32,9 +35,9 @@ const step = (path, handler) => router.post(path, async (req, res) => {
 });
 
 list("/comment/candidates", db => adviceCandidates(db, "COMMENT_TRIAGE", "COMMENT"));
-step("/comment/triage", (db, id) => stageCommentAdvice(db, id));
+step("/comment/triage", (db, id) => classifyAdvice(db, id, "COMMENT"));
 list("/messenger/candidates", db => adviceCandidates(db, "CLASSIFY", "MESSENGER"));
-step("/messenger/classification", (db, id, body) => recordMessengerClassification(db, id, body.assessment));
+step("/messenger/classification", (db, id) => classifyAdvice(db, id, "MESSENGER"));
 list("/rules/candidates", db => adviceCandidates(db, "ROUTE"));
 step("/rules/route", (db, id) => routeAdvice(db, id));
 list("/review/candidates", db => adviceCandidates(db, "REVIEW"));

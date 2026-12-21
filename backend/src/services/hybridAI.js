@@ -88,16 +88,17 @@ export async function modelStatus() {
 
 function record(attempts, requestId, task, target, attemptedModel, start, model, errorCode = null) {
   const entry = { requestId, task, provider: target, attemptedModel, model,
-    latencyMs: Math.round(performance.now() - start), errorCode };
+    latencyMs: Math.round(performance.now() - start), errorCode, status: errorCode ? "FAILED" : "SUCCEEDED", fallbackReason: null };
   if (attempts.length) entry.fallbackReason = attempts[0].errorCode;
   attempts.push(entry);
   if (process.env.HYBRID_AI_LOG === "true") console.info(JSON.stringify({ event: "hybrid-ai", ...entry }));
   return entry;
 }
 
-export async function embedTexts(texts) {
+export async function embedTexts(texts, { requestId = randomUUID(), onAttempt } = {}) {
   if (!validInputs(texts)) throw aiError("LOCAL_INVALID_REQUEST");
-  const start = performance.now(), requestId = randomUUID();
+  if (typeof requestId !== "string" || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(requestId)) throw aiError("LOCAL_INVALID_REQUEST");
+  const start = performance.now();
   let code = null;
   try {
     const { model, embeddings } = await localInference("/embed", { texts: texts.map(s => s.normalize("NFC")) }, timeout());
@@ -110,7 +111,8 @@ export async function embedTexts(texts) {
     code = error.needsHuman ? error.code : "LOCAL_UNAVAILABLE";
     throw aiError(code);
   } finally {
-    record([], requestId, "knowledge.embed", "ollama", BGE, start, code ? null : BGE, code);
+    const attempt = record([], requestId, "knowledge.embed", "ollama", BGE, start, code ? null : BGE, code);
+    onAttempt?.(attempt);
   }
 }
 

@@ -3,7 +3,8 @@ import { useState } from "react";
 import { send, errorMessage, useResource } from "@/lib/api";
 import { PageTitle, Notice, Empty, dateTime } from "@/components/ui";
 import { useAuth } from "@/components/shell";
-import { EmbeddingsSection, useEmbeddings, type EmbeddingItem } from "./embeddings";
+import { EmbeddingsSection, useEmbeddings } from "./embeddings";
+import { QaSection } from "./questions";
 
 type SourceFile = {
   filename: string;
@@ -30,38 +31,9 @@ type UploadRecord = {
   sourceFile: SourceFile | null;
   versions: UploadVersion[];
 };
-type SourceRef = {
-  documentId: string;
-  versionId: string;
-  version: number;
-  title: string;
-  locator: string;
-  excerpt: string;
-};
-type AnswerContract = {
-  status: "SUFFICIENT" | "INSUFFICIENT" | "CONFLICT";
-  answer: string | null;
-  sources: SourceRef[];
-  conflicts: { a: SourceRef; b: SourceRef }[];
-  brandVoice: { tone: string; style: string; forbidden: string[] } | null;
-  retrieval: {
-    mode: "KEYWORD" | "HYBRID";
-    reason: "EMBEDDING_UNAVAILABLE" | "NO_CURRENT_VECTORS" | "PARTIAL_INDEX" | null;
-  };
-};
-
 const MAX_FILES = 10;
 const MAX_BYTES = 5 * 1024 * 1024;
 const ACCEPTED = [".pdf", ".docx", ".txt"];
-const answerStatus: Record<
-  AnswerContract["status"],
-  { text: string; cls: string }
-> = {
-  SUFFICIENT: { text: "Đủ nguồn", cls: "badge good" },
-  INSUFFICIENT: { text: "Thiếu nguồn — không trả lời bịa", cls: "badge warn" },
-  CONFLICT: { text: "Mâu thuẫn — chuyển duyệt", cls: "badge danger" },
-};
-
 function formatSize(bytes: number): string {
   if (bytes >= 1024 * 1024)
     return `${(bytes / (1024 * 1024)).toLocaleString("vi-VN", { maximumFractionDigits: 1 })} MB`;
@@ -330,163 +302,6 @@ function DocumentsSection({
   );
 }
 
-function SourceList({ sources }: { sources: SourceRef[] }) {
-  return (
-    <ul>
-      {sources.map((src) => (
-        <li key={`${src.versionId}-${src.locator}`}>
-          <strong>{src.title}</strong>
-          <p className="muted">
-            v{src.version} · {src.locator}
-          </p>
-          <p className="prose-content">{src.excerpt}</p>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function QaSection({ documents }: { documents: EmbeddingItem[] }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [result, setResult] = useState<AnswerContract | null>(null);
-  const [documentId, setDocumentId] = useState("");
-  const unavailable = !!documentId && !documents.some((doc) => doc.documentId === documentId);
-  const stale = result?.sources.some(source =>
-    !documents.some(doc => doc.documentId === source.documentId && doc.versionId === source.versionId),
-  );
-
-  async function ask(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (busy || unavailable) return;
-    const f = new FormData(e.currentTarget);
-    const question = String(f.get("question") || "").trim();
-    if (!question) {
-      setError("Hãy nhập câu hỏi cần thử.");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    setResult(null);
-    try {
-      setResult(
-        await send<AnswerContract>("/retrieval/answer", "POST", {
-          question,
-          ...(documentId ? { documentId } : {}),
-        }),
-      );
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <section className="card" aria-busy={busy}>
-      <h2>Thử hỏi đáp</h2>
-      <p className="notice info">
-        Hệ thống tìm trong các nguồn đã duyệt của Page hiện tại.
-      </p>
-      <form onSubmit={ask}>
-        <fieldset
-          disabled={busy}
-          style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
-        >
-          <div className="field">
-            <label htmlFor="qa-question">Câu hỏi</label>
-            <textarea
-              id="qa-question"
-              name="question"
-              rows={3}
-              required
-              maxLength={1000}
-              placeholder="Ví dụ: Chính sách đổi trả của cửa hàng như thế nào?"
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="qa-document">Phạm vi tìm kiếm</label>
-            <select
-              id="qa-document"
-              name="documentId"
-              value={documentId}
-              onChange={(e) => {
-                setDocumentId(e.target.value);
-                setResult(null);
-                setError("");
-              }}
-            >
-              <option value="">Toàn bộ nguồn đã duyệt</option>
-              {unavailable && <option value={documentId} disabled>Nguồn đã chọn không còn hiệu lực</option>}
-              {documents.map((rec) => (
-                <option key={rec.documentId} value={rec.documentId}>
-                  {rec.title}
-                </option>
-              ))}
-            </select>
-          </div>
-          <button className="btn" type="submit" disabled={unavailable}>
-            {busy ? "Đang truy vấn…" : "Hỏi"}
-          </button>
-        </fieldset>
-      </form>
-      <Notice error={unavailable ? "Vui lòng chọn lại nguồn để tìm kiếm." : error} />
-      {stale && !unavailable && <Notice error="Nguồn đã thay đổi. Hãy gửi lại câu hỏi để lấy trích đoạn hiện tại." />}
-      {result && !unavailable && !stale && (
-        <div className="mt">
-          {result.retrieval && (
-            <p className="muted">
-              {result.retrieval.mode === "HYBRID"
-                ? "Tìm theo từ khóa và ngữ nghĩa."
-                : "Chỉ tìm theo từ khóa."}{" "}
-              {result.retrieval.reason === "EMBEDDING_UNAVAILABLE" && "BGE-M3 không phản hồi được."}
-              {result.retrieval.reason === "NO_CURRENT_VECTORS" && "Chưa có nguồn đã đồng bộ."}
-              {result.retrieval.reason === "PARTIAL_INDEX" && "Một số đoạn chưa đồng bộ."}
-            </p>
-          )}
-          <p>
-            <strong>Kết quả:</strong>{" "}
-            <span className={answerStatus[result.status].cls}>
-              {answerStatus[result.status].text}
-            </span>
-          </p>
-          {result.answer ? (
-            <p className="prose-content">{result.answer}</p>
-          ) : (
-            <p className="hint">
-              {result.status === "INSUFFICIENT"
-                ? "Thiếu nguồn đã duyệt khớp với câu hỏi — hệ thống không trả lời bịa."
-                : "Chưa có câu trả lời được ghi nhận."}
-            </p>
-          )}
-          {result.status === "CONFLICT" && (
-            <div className="notice error">
-              <strong>Cảnh báo mâu thuẫn:</strong> các nguồn cùng độ khớp nhưng
-              khác tài liệu — cần người duyệt chọn nguồn đúng.
-              {result.conflicts.length > 0 && (
-                <ul>
-                  {result.conflicts.map((pair, index) => (
-                    <li key={index}>
-                      “{pair.a.title}” ({pair.a.locator}) ↔ “{pair.b.title}” (
-                      {pair.b.locator})
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-          <h3>Nguồn truy xuất</h3>
-          {!result.sources.length ? (
-            <Empty>Không có nguồn nào được truy xuất cho câu hỏi này.</Empty>
-          ) : (
-            <SourceList sources={result.sources} />
-          )}
-        </div>
-      )}
-    </section>
-  );
-}
-
 export default function KnowledgeDocumentsPage() {
   const role = useAuth()?.role;
   const embeddings = useEmbeddings();
@@ -515,7 +330,7 @@ export default function KnowledgeDocumentsPage() {
           loading={loading}
           refresh={refresh}
         />
-        <QaSection documents={embeddings.error ? [] : embeddings.data?.items.filter((item) => item.versionId && item.total > 0) ?? []} />
+        <QaSection refresh={embeddings.refresh} documents={embeddings.error ? [] : embeddings.data?.items.filter((item) => item.versionId && item.total > 0) ?? []} />
       </div>
     </>
   );

@@ -435,7 +435,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ id: $json.id }) }}",
+        "jsonBody": "={{ JSON.stringify({ id: $json.id, requestId: $json.id }) }}",
         "options": {
           "timeout": 25000
         }
@@ -458,7 +458,7 @@
         1600
       ],
       "parameters": {
-        "jsCode": "return { json: { outcome: $json.data?.status || 'PROCESSED' } };",
+        "jsCode": "\n    const requestId=$('G2 Process one candidate at a time').item.json.id;\n    const data=$json.data;\n    const t=data?.telemetry;\n    return {json:{requestId,outcome:data?.errorCode||data?.decision||data?.stage||'PROCESSED',\n      model:t?.model||null,latencyMs:t?.latencyMs??null,fallbackReason:t?.fallbackReason||null}};\n  ",
         "mode": "runOnceForEachItem"
       }
     },
@@ -472,7 +472,7 @@
         1600
       ],
       "parameters": {
-        "jsCode": "return { json: { outcome: 'ERROR' } };",
+        "jsCode": "return {json:{requestId:$('G2 Process one candidate at a time').item.json.id,outcome:'ERROR'}};",
         "mode": "runOnceForEachItem"
       }
     }

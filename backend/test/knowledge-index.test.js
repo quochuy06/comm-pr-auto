@@ -213,3 +213,33 @@ test("a failed initial index never promotes a keyword preview to automatic workf
   assert.deepEqual(workflow.sources, []);
   assert.equal(workflow.answer, null);
 });
+
+test("HOANG-AI03 Vietnamese accents, paraphrases and Page fences with a stronger foreign match", { skip }, async t => {
+  const { pageId, add, index } = fixture(t);
+  const faq = JSON.parse(await readFile(new URL("./fixtures/hybrid-ai/HOANG-AI03.json", import.meta.url)));
+  const docs = {};
+  for (const key of ["hours", "parking", "foreign"]) {
+    const { question, answer } = faq[key];
+    docs[key] = await add([question + "\n" + answer], { page: key === "foreign" ? pageId + "-other" : pageId });
+    await index(docs[key], async () => [key === "parking" ? other : unit]);
+  }
+  // Uninformative, orthogonal query vectors exercise lexical matching independently
+  // of model weights. The live check uses BGE-M3 on these same inputs.
+  const orthogonal = [0, 0, 1, ...Array(1021).fill(0)];
+  for (const { id, text, source, document } of faq.queries) {
+    const result = await retrieveAnswer(db, { question: text, pageId, documentId: docs[document]?.documentId },
+      async () => [orthogonal]);
+    assert.equal(result.status, source ? "SUFFICIENT" : "INSUFFICIENT", id);
+    assert.equal(result.retrieval.total, document ? 0 : 2, id);
+    assert.ok(result.sources.every(s => s.pageId === pageId && s.documentId !== docs.foreign.documentId), id);
+    if (source) {
+      const [hit] = result.sources;
+      assert.equal(hit.versionId, docs[source].versionId, id);
+      assert.ok(hit.excerpt.includes(faq[source].answer), id);
+      assert.equal(hit.version, 1);
+    } else {
+      assert.deepEqual(result.sources, [], id);
+      assert.equal(result.answer, null, id);
+    }
+  }
+});

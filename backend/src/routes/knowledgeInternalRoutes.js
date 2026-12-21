@@ -1,3 +1,4 @@
+import { runAnswerStep } from "../services/answerWorkflow.js";
 import { Router } from "express";
 import prisma from "../prisma.js";
 import { HttpError } from "../lib/errors.js";
@@ -55,3 +56,7 @@ knowledgeInternal.post("/answer-context", async (req, res) => {
 });
 
 export default knowledgeInternal;
+
+knowledgeInternal.post("/draft-answer", async (req, res) => {
+  res.json({ success: true, data: await runAnswerStep(prisma, req.body) });
+});

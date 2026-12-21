@@ -1,3 +1,4 @@
+import { answerForDisplay } from "../services/answerWorkflow.js";
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { roles } from "../middleware/auth.js";
@@ -70,7 +71,7 @@ async function launchJob(req, res, kind, build) {
   const { context, entityId } = await build(pageId);
   const job = await createContractJob(prisma, {
     contractVersion: 1, kind, pageId, entityId,
-    correlationId: randomUUID(),
+    correlationId: context.requestId ?? randomUUID(),
     versions: { input: 1, config: 1, content: 1 },
     context,
   });
@@ -82,7 +83,7 @@ async function launchJob(req, res, kind, build) {
   }
   const fresh = await prisma.workflowJob.findUnique({ where: { id: job.id } });
   res.status(201).json({ success: true, data: {
-    jobId: fresh.id, kind: fresh.kind, status: fresh.status,
+    jobId: fresh.id, requestId: context.requestId, kind: fresh.kind, status: fresh.status,
     action: dispatch?.action ?? "DISPATCH_FAILED", ...(dispatchError ? { message: dispatchError } : {}),
   } });
 }
@@ -112,18 +113,28 @@ router.post("/jobs/answer", roles("ADMIN", "EDITOR", "REVIEWER"), async (req, re
     if (!question || question.length > 1000) throw new HttpError(400, "Câu hỏi phải từ 1 đến 1000 ký tự.");
     const channel = req.body?.channel ?? "INTERNAL";
     if (!["COMMENT", "MESSENGER", "INTERNAL"].includes(channel)) throw new HttpError(400, "Kênh không hợp lệ.");
+    const { documentId } = req.body;
+    if (documentId !== undefined && (typeof documentId !== "string" || !documentId || documentId.length > 128 ||
+        !await prisma.knowledgeDocument.findFirst({ where: { id: documentId, pageId, deletedAt: null,
+          archivedAt: null, activeVersionId: { not: null } }, select: { id: true } })))
+      throw new HttpError(404, "Không tìm thấy nguồn đang hoạt động.");
     const requestId = randomUUID();
-    return { context: { question, channel, requestId }, entityId: requestId };
+    return { context: { question, channel, requestId, ...(documentId ? { documentId } : {}) }, entityId: requestId };
   });
 });
 router.get("/jobs/:id", async (req, res) => {
   const job = await prisma.workflowJob.findUnique({
     where: { id: req.params.id }, include: { attempts: { orderBy: { createdAt: "desc" }, take: 1 } },
   });
-  if (!job || job.mode !== "CONTRACT_V1") throw new HttpError(404, "Không tìm thấy job.");
+  if (!job || job.mode !== "CONTRACT_V1" || !Object.hasOwn(JOB_WEBHOOKS, job.kind) ||
+      job.contractSnapshot?.pageId !== knowledgeScope(req.query)) throw new HttpError(404, "Không tìm thấy job.");
+  const receipt = job.attempts[0]?.receipt;
+  const isAnswer = job.kind === "knowledge.answer";
+  const answer = isAnswer ? await answerForDisplay(prisma, job.contractSnapshot, receipt) : null;
   res.json({ success: true, data: {
     jobId: job.id, kind: job.kind, status: job.status, error: job.error,
-    receipt: job.attempts[0]?.receipt ?? null,
+    ...(isAnswer ? { requestId: job.contractSnapshot.context.requestId, answer } : {}),
+    receipt: !receipt?.status || (isAnswer && (!answer || answer.errorCode)) ? null : receipt,
   } });
 });
 export default router;

@@ -1,3 +1,4 @@
+import { verifyAnswerCallback, waitingForAnswer } from "./answerWorkflow.js";
 import { randomUUID } from "node:crypto";
 import { HttpError } from "../lib/errors.js";
 import { validateWorkflowEnvelope, validateWorkflowCallback } from "../lib/workflowContract.js";
@@ -199,8 +200,18 @@ export async function finalizeContractJob(db, payload) {
     if(["input","config","content"].some(k=>snapshot.versions[k]!==payload.versions[k]) || job.currentAttemptId!==payload.attemptId) throw conflict();
     const attempt=await tx.workflowAttempt.findUnique({where:{id:payload.attemptId}});
     if(!attempt) throw conflict();
-    if(attempt.receipt) return attempt.receipt;
+    if (attempt.receipt && !attempt.receipt.pendingAnswer) return attempt.receipt;
     if(job.status!=="RUNNING" || attempt.leaseUntil<=new Date()) throw conflict();
+    let answer;
+    if (job.kind === "knowledge.answer" && attempt.providerJobId?.startsWith("hybrid:")) {
+      answer = await verifyAnswerCallback(tx, snapshot, attempt, payload);
+      if (answer.errorCode) {
+        payload = { ...payload, status: "FAILED", sources: [], error: { code: answer.errorCode } };
+      } else {
+        const { status, reply, sourceVersions, reason, review } = answer;
+        payload = { ...payload, result: { status, reply, sourceVersions, reason, review } };
+      }
+    }
     if (!isDiagnostic) {
       const kind = businessKinds[payload.kind];
       if (!kind) throw new HttpError(400, "Loại workflow hợp đồng chưa được hỗ trợ.");
@@ -220,6 +231,11 @@ export async function finalizeContractJob(db, payload) {
     const receipt={jobId:job.id,attemptId:attempt.id,status:payload.status,
       ...(payload.status==="SUCCEEDED"||payload.status==="PARTIAL" ? {result:payload.result} : {}),
       ...(payload.sources.length ? {sources:payload.sources} : {})};
+    if (answer) {
+      receipt.requestId = answer.requestId;
+      if (answer.errorCode) receipt.answer = answer;
+      else receipt.result = answer;
+    }
     await tx.workflowAttempt.update({where:{id:attempt.id},data:{receipt}});
     await tx.workflowJob.update({where:{id:job.id},data:{status:payload.status,error:payload.error?.code || null}});
     return receipt;
@@ -238,6 +254,9 @@ export async function dispatchContractJob(db, jobId, webhookPath) {
   const claim = await claimContractJob(db, jobId, `backend-${randomUUID()}`, 300000);
   if (claim.recovery) return { ...claim, action: "RECONCILE_REQUIRED" };
   try {
+    if (claim.envelope.kind === "knowledge.answer") {
+      await db.workflowAttempt.update({ where: { id: claim.attempt.id }, data: { providerJobId: waitingForAnswer } });
+    }
     const response = await fetch(`${base}/webhook/${webhookPath}`, {
       method: "POST", headers: { "Content-Type": "application/json", "x-comm-token": secret },
       body: JSON.stringify(claim.envelope), signal: AbortSignal.timeout(15000),
