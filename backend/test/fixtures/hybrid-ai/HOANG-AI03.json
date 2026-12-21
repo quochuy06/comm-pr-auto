@@ -1,0 +1,26 @@
+{
+  "hours": {
+    "title": "Giờ mở cửa",
+    "question": "Giờ mở cửa của Hiên vào thứ Bảy?",
+    "answer": "Hiên mở cửa từ 7h đến 21h mỗi ngày."
+  },
+  "parking": {
+    "title": "Gửi xe",
+    "question": "Gửi xe tại quán có mất tiền không?",
+    "answer": "Quán giữ xe miễn phí."
+  },
+  "foreign": {
+    "title": "Giờ mở cửa tại Page khác",
+    "question": "Hiên mở cửa lúc mấy giờ?",
+    "answer": "Hiên mở cửa lúc 11h."
+  },
+  "queries": [
+    { "id": "hours", "text": "Hiên mở cửa lúc mấy giờ?", "source": "hours" },
+    { "id": "hours-ascii", "text": "Hien mo cua luc may gio?", "source": "hours" },
+    { "id": "parking", "text": "Phí gửi xe là bao nhiêu?", "source": "parking" },
+    { "id": "parking-ascii", "text": "Phi gui xe la bao nhieu?", "source": "parking" },
+    { "id": "parking-paraphrase", "text": "Bãi giữ xe có thu tiền không ạ?", "source": "parking" },
+    { "id": "promo", "text": "Mua mười ly được giảm 50% chứ?", "source": null },
+    { "id": "wrong-page", "text": "Hiên mở cửa lúc mấy giờ?", "document": "foreign", "source": null }
+  ]
+}
