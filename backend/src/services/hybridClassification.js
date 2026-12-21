@@ -1,6 +1,6 @@
 import { choice, HttpError } from "../lib/errors.js";
 import { communityMetadata, applyTriage, intents } from "./triage.js";
-import { hasSevereSignal } from "./policy.js";
+import { requiresRiskReview } from "./adviceRisk.js";
 import { safeMessengerClassification } from "./replyAdvice.js";
 
 // Only consume model labels. The caller owns channel, source evidence and review.
@@ -16,7 +16,7 @@ export function normalizeClassification({ channel, text }, labels) {
     const meta = communityMetadata({ issueType: labels.issueType, intent, urgency: risk });
     normalized = { ...applyTriage(normalized, meta), issueType: meta.issueType };
   }
-  if (sentiment === "CRISIS" || hasSevereSignal(text))
+  if (sentiment === "CRISIS" || requiresRiskReview(text))
     normalized = { ...normalized, risk: "HIGH", sensitive: true };
   if (intent === "COMPLAINT" && normalized.risk === "LOW") normalized.risk = "MEDIUM";
   if (channel === "MESSENGER") {

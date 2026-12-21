@@ -3,7 +3,7 @@ import { audit } from "../lib/errors.js";
 import { adviceRuntimeEnabled, currentAdviceConfig } from "./automationMode.js";
 import { createFacebookClient, FacebookError } from "./facebook.js";
 import { dryRunRules } from "./keywordRules.js";
-import { hasSevereSignal } from "./policy.js";
+import { adviceBlocker, localCallPassed } from "./adviceRisk.js";
 import { createContractJob, dispatchContractJob } from "./workflowRuntime.js";
 
 const day = 24 * 60 * 60 * 1000;
@@ -74,19 +74,11 @@ export async function routeAdvice(db, id, dispatch = dispatchContractJob) {
     await lock(tx, `advice-route:${id}`);
     const inbound = await tx.adviceInbound.findUnique({ where: { id } });
     if (!inbound || inbound.stage !== "ROUTE") return null;
-    const comment = inbound.commentId && await tx.comment.findUnique({ where: { id: inbound.commentId } });
-    const commentSafe = comment?.analysisStatus === "DONE" && !comment.remoteDeleted &&
-      comment.text === inbound.text && comment.risk === "LOW" && !comment.sensitive &&
-      comment.autoReplyEligible && ["POSITIVE", "NEUTRAL"].includes(comment.sentiment);
     const ai = inbound.route?.ai;
-    const classified = ai?.requestId === id && ai.needsHuman === false &&
-      !ai.errorCode && ai.assessment?.canLookup === true;
-    const safe = !hasSevereSignal(inbound.text) && (!ai || classified) &&
-      (inbound.channel === "COMMENT" ? Boolean(commentSafe) : ai ? classified : inbound.route?.messengerSafe === true);
-    const route = { safe, ...(ai ? { ai } : {}) };
-    if (!safe) {
-      route.reason = ai?.errorCode ? "AI_NOT_PASSED" : "HUMAN_REVIEW_REQUIRED";
-    } else {
+    const reason = await adviceBlocker(tx, inbound);
+    const route = { safe: !reason, ...(ai ? { ai } : {}) };
+    if (reason) route.reason = reason;
+    else {
       const match = await dryRunRules(tx, inbound);
       const rule = match.decision === "MATCH"
         ? await tx.keywordRule.findUnique({ where: { id: match.matches[0].ruleId } })
@@ -165,7 +157,12 @@ export async function gateAdvice(db, id, now = new Date()) {
       sendStatus = "SKIPPED";
       reason = "MESSENGER_WINDOW_CLOSED";
     } else if (route.safe && !route.reason && await ruleCurrent(tx, inbound)) {
-      if (inbound.answerJobId) {
+      // Legacy review receipts may predate the comment relationship. Their
+      // SEMI_AUTO draft still needs a linked, verified comment to be sent.
+      const recheck = ai || inbound.commentId || mode === "AUTO";
+      const blocked = recheck && await adviceBlocker(tx, inbound);
+      if (blocked) reason = blocked;
+      else if (inbound.answerJobId) {
         const job = await tx.workflowJob.findUnique({
           where: { id: inbound.answerJobId }, include: { attempts: { orderBy: { createdAt: "desc" }, take: 1 } },
         });
@@ -177,8 +174,7 @@ export async function gateAdvice(db, id, now = new Date()) {
         const sources = result?.sourceVersions;
         if (ai) sourceSnapshot.answerTelemetry = result?.telemetry ?? null;
         const draftPassed = !ai || (result?.requestId === id && result.needsHuman === false &&
-          result.errorCode === null && result.telemetry?.provider === "ollama" &&
-          result.telemetry.requestId === id && result.telemetry.errorCode === null &&
+          result.errorCode === null && localCallPassed(result.telemetry, id, "knowledge.answer") &&
           Array.isArray(result.sources) && result.sources.length > 0);
         const scoped = !route.documentId || (sources?.length > 0 &&
           await tx.knowledgeVersion.count({ where: { id: { in: sources.map(s => s.id) }, documentId: route.documentId } }) === sources.length);
@@ -215,6 +211,7 @@ async function adviceStillCurrent(tx, record) {
   try { await currentAdviceConfig(tx, advice); }
   catch (error) { if (error.status === 409) return false; throw error; }
   if (record.ruleId && !await ruleCurrent(tx, advice)) return false;
+  if (await adviceBlocker(tx, advice)) return false;
   if (record.sourceSnapshot && !await currentSources(tx, record.pageId, record.sourceSnapshot.sources)) return false;
   if (record.decision === "READY_TO_SEND" && (!record.sourceSnapshot || !advice.route?.safe)) return false;
   return true;
