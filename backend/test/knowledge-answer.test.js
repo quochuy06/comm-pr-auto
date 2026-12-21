@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import db from "../src/prisma.js";
+import { draftKnowledgeAnswer, currentAnswerSources } from "../src/services/knowledgeAnswer.js";
+import { createFaq, transitionKnowledge } from "../src/services/knowledge.js";
+import { startEmbedding, embeddingStatus } from "../src/services/knowledgeIndex.js";
+
+const faq = JSON.parse(await readFile(new URL("./fixtures/hybrid-ai/HOANG-AI03.json", import.meta.url)));
+const scope = { requestId: "coffee-test", pageId: "demo", question: faq.queries[0].text };
+const approved = faq.hours.answer;
+const source = { id: "version-2", version: 2, pageId: scope.pageId, documentId: "hours", chunkId: "chunk-2",
+  title: faq.hours.title, locator: "FAQ", excerpt: faq.hours.question + "\n" + approved };
+const evidence = { status: "SUFFICIENT", sources: [source], retrieval: { mode: "HYBRID", reason: null } };
+const current = { title: source.title, locator: source.locator, text: source.excerpt, kind: "FAQ", answer: approved };
+const mockDb = { $queryRaw: async () => [current] };
+const ok = {
+  result: { reply: approved }, needsHuman: false,
+  telemetry: { requestId: scope.requestId, task: "knowledge.answer", provider: "ollama", model: "qwen3:4b-instruct",
+    attemptedModel: "qwen3:4b-instruct", latencyMs: 1200, errorCode: null },
+};
+const draft = (generate, context = evidence, data = scope) =>
+  draftKnowledgeAnswer(mockDb, data, { retrieve: async () => context, generate });
+function refused(row, errorCode = null, status = "INSUFFICIENT") {
+  assert.equal(row.status, status);
+  assert.equal(row.reply, null);
+  assert.equal(row.errorCode, errorCode);
+  assert.equal(row.review.grounded, false);
+  assert.equal(row.needsHuman, true);
+  assert.deepEqual(row.sources, []);
+  assert.deepEqual(row.sourceVersions, []);
+}
+
+test("HOANG-AI04 uses only local excerpts, validates selected answer and rebuilds citations server-side", async () => {
+  const result = await draft(async payload => {
+    assert.equal(payload.requestId, scope.requestId);
+    assert.equal(payload.task, "knowledge.answer");
+    assert.equal(payload.cloudInput, undefined);
+    assert.equal(payload.mode, "SEMI_AUTO");
+    assert.ok(payload.prompt.includes(approved));
+    assert.ok(!payload.prompt.includes(source.chunkId));
+    assert.deepEqual(payload.schema.properties.reply.enum, [approved, "INSUFFICIENT", "CONFLICT"]);
+    return ok;
+  });
+  assert.equal(result.status, "SUFFICIENT");
+  assert.equal(result.reply, approved);
+  assert.equal(result.review.grounded, true);
+  assert.equal(result.needsHuman, false);
+  assert.equal(result.telemetry.requestId, scope.requestId);
+  assert.deepEqual(result.sources, [source]);
+  assert.deepEqual(result.sourceVersions, [{ id: source.id, version: source.version }]);
+});
+
+test("HOANG-AI04 missing, conflicting, failed retrieval and modes cannot become automatic replies", async t => {
+  const never = t.mock.fn(async () => ok);
+  refused(await draft(never, { ...evidence, status: "INSUFFICIENT" }));
+  refused(await draft(never, { ...evidence, status: "CONFLICT" }), null, "CONFLICT");
+  for (const reason of ["INDEX_FAILED", "EMBEDDING_UNAVAILABLE"])
+    refused(await draft(never, { ...evidence, retrieval: { reason } }), reason);
+  refused(await draft(never, evidence, { ...scope, mode: "OFF" }), "MODE_OFF");
+  const saved = process.env;
+  t.after(() => { process.env = saved; });
+  process.env = { ...saved, HYBRID_AI_PROVIDER: "gemini", HYBRID_AI_ALLOW_CLOUD: "true" };
+  refused(await draft(never), "AI_POLICY_BLOCKED");
+  assert.equal(never.mock.callCount(), 0);
+});
+
+test("HOANG-AI04 ungrounded, malformed, unavailable and fallback results require review", async () => {
+  for (const reply of ["Mở cửa 24/7.", "mở cửa từ 7h", faq.hours.question, "Giảm giá 50%."])
+    refused(await draft(async () => ({ ...ok, result: { reply } })), "UNGROUNDED_REPLY");
+  for (const change of [
+    { needsHuman: true }, { result: { reply: approved, review: true } },
+    { telemetry: { ...ok.telemetry, requestId: "another" } },
+    { telemetry: { ...ok.telemetry, provider: "gemini" } },
+    { telemetry: { ...ok.telemetry, fallbackReason: "LOCAL_TIMEOUT" } },
+  ]) refused(await draft(async () => ({ ...ok, ...change })), "LOCAL_INVALID_RESPONSE");
+  for (const reply of ["CONFLICT", "INSUFFICIENT"])
+    refused(await draft(async () => ({ ...ok, result: { reply } })), null, reply);
+  const failure = Object.assign(new Error("untrusted data"), { code: "LOCAL_TIMEOUT" });
+  const result = await draft(async () => { throw failure; }, evidence, { ...scope, mode: "AUTO" });
+  refused(result, "LOCAL_TIMEOUT");
+  assert.doesNotMatch(JSON.stringify(result), /untrusted data/);
+});
+
+test("HOANG-AI04 a clipped excerpt cannot reverse a negative claim", async () => {
+  const excerpt = "miễn phí.";
+  const row = { ...current, answer: "Gửi xe không miễn phí.", text: "Gửi xe không miễn phí." };
+  const sources = [{ ...source, excerpt }];
+  assert.equal(await currentAnswerSources({ $queryRaw: async () => [row] }, scope.pageId, sources, { reply: excerpt }), false);
+  const upload = { ...row, kind: "UPLOAD", answer: null };
+  assert.equal(await currentAnswerSources({ $queryRaw: async () => [upload] }, scope.pageId, sources, { reply: excerpt }), false);
+});
+
+const skip = process.env.RUN_DB_TESTS !== "true";
+function fixture(t) {
+  const pageId = "answer-" + randomUUID();
+  const documents = [], versions = [];
+  t.after(async () => {
+    await db.workflowJob.deleteMany({ where: { kind: "knowledge.embed", entityId: { in: versions } } });
+    await db.auditLog.deleteMany({ where: { entityId: { in: documents } } });
+    await db.knowledgeDocument.deleteMany({ where: { id: { in: documents } } });
+    await db.$disconnect();
+  });
+  async function seed(f, owner = pageId) {
+    const { id, versions: [version] } = await createFaq(db, owner, f, "writer");
+    documents.push(id);
+    versions.push(version.id);
+    await transitionKnowledge(db, owner, id, "submit", { expectedVersion: 1 }, "writer");
+    await transitionKnowledge(db, owner, id, "review", { expectedVersion: 1, decision: "APPROVE" }, "reviewer");
+    return { pageId: owner, documentId: id, versionId: version.id, actor: "fixture" };
+  }
+  return { pageId, seed };
+}
+
+test("HOANG-AI04 verifies Page, document, version, chunk and answer again after generation", { skip }, async t => {
+  const { pageId, seed } = fixture(t);
+  const doc = await seed(faq.hours);
+  const foreign = await seed(faq.hours, pageId + "-other");
+  const ask = generate => draftKnowledgeAnswer(db, { ...scope, pageId }, { generate });
+  const result = await ask(async () => ok);
+  const [s] = result.sources;
+  assert.equal(s.id, doc.versionId);
+  const valid = (change = {}, options = {}) => currentAnswerSources(db, pageId, [{ ...s, ...change }], { reply: approved, ...options });
+  assert.equal(await valid(), true);
+  assert.equal(await valid({}, { reply: "Giảm 50%." }), false);
+  assert.equal(await valid({}, { documentId: foreign.documentId }), false);
+  for (const change of [
+    { pageId: foreign.pageId }, { id: foreign.versionId }, { documentId: foreign.documentId },
+    { locator: "other" }, { chunkId: randomUUID() }, { version: 2 }, { excerpt: "Đã thay đổi" },
+  ]) assert.equal(await valid(change), false);
+  refused(await ask(async () => {
+    await transitionKnowledge(db, pageId, doc.documentId, "archive", { expectedVersion: 1 }, "reviewer");
+    return ok;
+  }), "SOURCE_CHANGED");
+  assert.equal(await valid(), false);
+});
+
+test("HOANG-AI04 live BGE-M3 and Qwen3 cite approved FAQs or refuse missing, conflicting and foreign evidence", {
+  skip: skip || process.env.RUN_LOCAL_AI_TESTS !== "true",
+}, async t => {
+  const { pageId, seed } = fixture(t);
+  const docs = {};
+  const add = async (f, owner) => {
+    const doc = await seed(f, owner);
+    await (await startEmbedding(db, doc)).completion;
+    const [row] = await embeddingStatus(db, doc.pageId, doc.documentId);
+    assert.equal(row.status, "READY");
+    return doc;
+  };
+  for (const key of ["hours", "parking", "foreign"])
+    docs[key] = await add(faq[key], key === "foreign" ? pageId + "-other" : pageId);
+  for (const { id, text, source: key, document } of faq.queries) {
+    const answer = await draftKnowledgeAnswer(db, { pageId, question: text, requestId: id, documentId: docs[document]?.documentId });
+    t.diagnostic(JSON.stringify({ id, reply: answer.reply, status: answer.status, source: answer.sources[0], telemetry: answer.telemetry }));
+    if (!key) { refused(answer); continue; }
+    assert.equal(answer.status, "SUFFICIENT", id);
+    assert.equal(answer.reply, faq[key].answer);
+    assert.equal(answer.sources[0].pageId, pageId);
+    assert.equal(answer.sources[0].documentId, docs[key].documentId);
+    assert.deepEqual(answer.sourceVersions, [{ id: docs[key].versionId, version: 1 }]);
+    assert.equal(answer.telemetry.model, "qwen3:4b-instruct");
+    assert.equal(answer.telemetry.requestId, id);
+  }
+  await add({ ...faq.hours, answer: "Hiên chỉ mở cửa từ 10h đến 18h." });
+  const conflict = await draftKnowledgeAnswer(db, { pageId, question: faq.hours.question, requestId: "conflict" });
+  refused(conflict, null, "CONFLICT");
+});
