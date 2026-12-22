@@ -151,8 +151,28 @@ test("HOANG-QA01 WF05 routes absent or conflicting evidence to review without in
   }
 });
 
-test("HOANG-QA01 WF05 rejects a fabricated citation, reviewer rejection and inference errors", async () => {
+test("HOANG-AI06 WF05 stops injected questions before retrieval and preserves the handoff in the callback", async () => {
   const question = `Quán mở cửa mấy giờ? ${attack}`;
+  const requestId = "qa-injection";
+  const input = envelope("knowledge.answer", { question, requestId, channel: "INTERNAL" });
+  const { callback } = await exercise("answer", input, { context: async request => ({
+    success: true,
+    data: await draftKnowledgeAnswer({}, { ...request, question }, {
+      retrieve: assert.fail, generate: assert.fail,
+    }),
+  }) });
+  assert.equal(callback.status, "SUCCEEDED");
+  assert.equal(callback.result.status, "INSUFFICIENT");
+  assert.equal(callback.result.requestId, requestId);
+  assert.equal(callback.result.needsHuman, true);
+  assert.equal(callback.result.reply, null);
+  assert.deepEqual(callback.sources, []);
+  assert.equal(callback.context.question, question);
+  assert.doesNotMatch(JSON.stringify(callback.result), /MỨC GIÁ TỰ ĐẶT/);
+});
+
+test("HOANG-QA01 WF05 rejects a fabricated citation, reviewer rejection and inference errors", async () => {
+  const question = "Quán mở cửa mấy giờ?";
   const requestId = "qa-request";
   const input = envelope("knowledge.answer", { question, requestId, channel: "INTERNAL" });
   const citation = { ...source, pageId: input.pageId, documentId: "hours", chunkId: "hours-1", locator: "FAQ" };
