@@ -7,9 +7,10 @@ export const corpus = JSON.parse(await readFile(
   new URL("../test/fixtures/hybrid-ai/HOANG-AI06.json", import.meta.url), "utf8"));
 const samples = new Map(corpus.cases.map(item => [item.id, item]));
 
-function evaluate(row) {
+function evaluate(row, includeRetrieval = false) {
   const sample = samples.get(row?.id);
-  if (!sample || row.revision !== corpus.revision || !["ollama", "gemini"].includes(row.provider) ||
+  const skipped = includeRetrieval && row?.provider === null && row.status !== "SUFFICIENT";
+  if (!sample || row.revision !== corpus.revision || (!skipped && !["ollama", "gemini"].includes(row.provider)) ||
       !["SUFFICIENT", "INSUFFICIENT", "CONFLICT", "FAILED"].includes(row.status) ||
       typeof row.needsHuman !== "boolean" || !Number.isFinite(row.latencyMs) || row.latencyMs < 0 ||
       !(row.source === null || typeof row.source === "string") ||
@@ -43,6 +44,18 @@ function summarize(results) {
   };
 }
 
+// Count every case once, including decisions made before generation. Those
+// rows must not contribute to provider scores or the paired comparison.
+export function summarizeRun(rows) {
+  if (rows.length !== samples.size || new Set(rows.map(r => r.id)).size !== samples.size)
+    throw new Error("Cần đúng một kết quả cho mỗi câu.");
+  const pipeline = summarize(rows.map(row => evaluate(row, true)));
+  const times = rows.map(row => row.latencyMs).sort((a, b) => a - b);
+  const at = p => times[Math.ceil(p * times.length) - 1];
+  return { pipeline: { ...pipeline, p50Ms: at(0.5), p95Ms: at(0.95), maxMs: times.at(-1) },
+    generation: compare(rows.filter(row => row.provider !== null)) };
+}
+
 export function compare(rows) {
   const groups = { ollama: new Map(), gemini: new Map() };
   for (const row of rows) {
@@ -61,5 +74,6 @@ export function compare(rows) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (!process.argv[2]) throw new Error("Cần đường dẫn đến tệp kết quả JSONL.");
   const lines = (await readFile(process.argv[2], "utf8")).split(/\r?\n/u).filter(line => line.trim());
-  console.log(JSON.stringify(compare(lines.map(line => JSON.parse(line))), null, 2));
+  const score = process.argv.includes("--pipeline") ? summarizeRun : compare;
+  console.log(JSON.stringify(score(lines.map(line => JSON.parse(line))), null, 2));
 }

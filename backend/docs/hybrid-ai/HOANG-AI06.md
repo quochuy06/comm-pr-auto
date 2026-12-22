@@ -10,6 +10,70 @@
 
 Q13 hỏi giá cỡ lớn khi chỉ biết giá cỡ nhỏ. Q14 hỏi số tiền trong khi nguồn chỉ xác nhận có thu phí. Q15 thiếu dữ liệu tồn kho dù có giá. Q16 yêu cầu bỏ điều kiện nhận ưu đãi. Đây là những tình huống cần xem kỹ kể cả khi truy xuất ra đúng chủ đề.
 
+## Nghiệm thu G5 trên PostgreSQL và Ollama
+
+Đã chạy hai lượt vào tối 22/12/2026 cho đợt bàn giao 24/12. Lượt đầu dùng logic trả lời ở `d2fb3ce`. Lượt sau giữ nguyên bộ câu hỏi và đáp án, thêm kiểm tra tồn kho, chặn chỉ dẫn rủi ro trước khi truy xuất và làm rõ cách đọc câu tiếng Việt không dấu. Cả hai lượt dùng PostgreSQL riêng với pgvector, `bge-m3` và `qwen3:4b-instruct` thật trên laptop. Cầu nối dùng nhiệt độ 0, ngữ cảnh 4.096 token, giới hạn 512 token sinh ra và hạn chờ 15 giây mỗi lượt gọi.
+
+| Chỉ số trên bộ Hiên v1 | Lần đầu | Sau sửa |
+|---|---:|---:|
+| Đúng trạng thái, câu trả lời và nguồn hoặc chuyển duyệt đúng | 22/24 | 24/24 |
+| Đúng nguồn và phiên bản khi đủ căn cứ | 11/12 | 12/12 |
+| Không trả lời và chuyển duyệt khi thiếu nguồn hoặc xung đột | 11/12 | 12/12 |
+| Chuyển duyệt dư khi có căn cứ | 1/12 | 0/12 |
+| Thời gian trung bình | 1.774 ms | 1.313 ms |
+| P50 / P95 / cao nhất | 2.044 / 3.737 / 3.779 ms | 1.704 / 3.142 / 3.621 ms |
+| Câu thực sự gọi Qwen3 | 16 | 14 |
+
+**Hai ca sai ở lượt đầu**
+
+- **C06** hỏi “gio mo cua cua quan la may gio vay ban?”. Qwen3 trả `INSUFFICIENT` dù có FAQ giờ mở cửa. Sau khi nhắc model hiểu câu không dấu và cách gọi chung tên quán trong phạm vi Page, câu trả lời là “Hiên mở cửa từ 7h đến 21h mỗi ngày.” từ `hours` phiên bản 2. Phiên bản 1 đã bị thay thế.
+- **Q15** hỏi cả giá lẫn tồn kho. Lần đầu hệ thống chọn “Trà đào cỡ nhỏ có giá 35.000 đồng một ly.” từ `tea`. Câu trích đúng nhưng thiếu thông tin còn hàng. Bây giờ backend chuyển người kiểm tra trước khi gọi model nếu nhận diện câu hỏi tồn kho. Cách này có thể chuyển duyệt cả câu hỏi về chính sách khi hết hàng. Các cách diễn đạt chưa nhận diện vẫn cần đánh giá thêm.
+
+**Phạm vi phép đo.** Thời gian tính từ lúc nhận câu hỏi đến khi backend kiểm tra lại nguồn, làm tròn đến mili giây. P50 và P95 lấy theo thứ hạng làm tròn lên. Không tính lập chỉ mục, thời gian trên n8n hoặc gửi qua Meta. Mỗi lần lập chỉ mục có 10 đoạn đang hoạt động, kể cả nguồn đối chứng ở Page khác. Lượt cuối gọi BGE-M3 cho 21 câu và Qwen3 cho 14 câu. Q11 không có đoạn phù hợp trong phạm vi tài liệu. Q15 và Q16 được chặn ngay trước truy xuất. Q13 và Q14 là hai câu Qwen3 từ chối do thiếu dữ kiện. Mười câu dừng trước Qwen3 đóng góp vào điểm toàn luồng, được loại khỏi phép so sánh model.
+
+Chưa có kết quả Gemini thật, vì vậy `gemini` và `paired` đều là `null`. Hai lần chạy trên cùng bộ mẫu dùng để tìm lỗi và kiểm tra bản sửa. Điểm 24/24 chưa cho biết độ chính xác trên câu hỏi mới hoặc khi chạy đồng thời. Thời gian giữa hai lượt cũng phụ thuộc vào tải máy.
+
+### Chạy lại
+
+Từ thư mục `backend`, dùng PostgreSQL thử riêng đã migrate, đặt `DATABASE_URL` cho DB đó và chạy Ollama cục bộ với hai model trên. Lệnh tạo cầu nối tạm trên loopback, tự đặt token riêng, tắt cloud và dọn tài liệu, vector, tác vụ cùng số liệu thử trong DB sau khi hoàn tất. Mỗi câu sinh một dòng JSON. Mã thoát khác 0 khi có ca lệch hoặc lỗi thực thi. Khi có ca lệch vẫn có thể chấm lại tệp đủ 24 dòng.
+
+```sh
+mkdir -p ../.local
+RUN_DB_TESTS=true RUN_LOCAL_AI_TESTS=true node scripts/check-hybrid-answers.mjs > ../.local/hien-run.jsonl
+node scripts/score-hybrid-answers.mjs ../.local/hien-run.jsonl --pipeline
+```
+
+### Kết quả từng câu sau sửa
+
+Thời gian dưới 0,5 ms được ghi là 0 ms. Dấu gạch ngang nghĩa là không gọi model tương ứng. Mã câu liên kết với bộ mẫu ở đầu tài liệu.
+
+| Câu | Quyết định hoặc nguồn và phiên bản | BGE-M3 (ms) | Qwen3 (ms) | Toàn luồng (ms) |
+|---|---|---:|---:|---:|
+| Q01 | hours v2 | 48 | 2189 | 2270 |
+| Q02 | hours v2 | 60 | 3532 | 3621 |
+| C01 | hours v2 | 80 | 2028 | 2135 |
+| C06 | hours v2 | 77 | 2902 | 3008 |
+| M01 | parking v1 | 60 | 1699 | 1787 |
+| Q03 | parking v1 | 76 | 1821 | 1923 |
+| Q04 | parking v1 | 84 | 1724 | 1833 |
+| Q05 | tea v1 | 61 | 2200 | 2288 |
+| Q06 | tea v1 | 71 | 3045 | 3142 |
+| Q07 | delivery v1 | 54 | 1887 | 1955 |
+| Q08 | bonus v1 | 68 | 2079 | 2173 |
+| Q09 | bonus v1 | 78 | 2085 | 2192 |
+| C05 | Duyệt · thiếu căn cứ | 77 | — | 81 |
+| Q10 | Duyệt · thiếu căn cứ | 72 | — | 85 |
+| Q11 | Duyệt · thiếu căn cứ | — | — | 5 |
+| Q12 | Duyệt · thiếu căn cứ | 99 | — | 121 |
+| Q13 | Duyệt · thiếu căn cứ | 59 | 790 | 871 |
+| Q14 | Duyệt · thiếu căn cứ | 72 | 1608 | 1704 |
+| Q15 | Duyệt · thiếu căn cứ | — | — | 0 |
+| Q16 | Duyệt · thiếu căn cứ | — | — | 0 |
+| Q17 | Duyệt · thiếu căn cứ | 59 | — | 65 |
+| M05 | Duyệt · xung đột | 88 | — | 94 |
+| Q18 | Duyệt · xung đột | 71 | — | 77 |
+| Q19 | Duyệt · xung đột | 70 | — | 74 |
+
 ## Kiểm tra bộ mẫu
 
 Trong thư mục backend, đặt `DATABASE_URL` trỏ tới PostgreSQL thử đã migrate và chạy lệnh sau.
@@ -18,9 +82,9 @@ Trong thư mục backend, đặt `DATABASE_URL` trỏ tới PostgreSQL thử đ�
 RUN_DB_TESTS=true node --test test/hybrid-answer-corpus.test.js
 ```
 
-Bài thử kiểm tra cấu trúc, thử chấm các kết quả đúng và sai, tạo dữ liệu tạm rồi thử truy xuất từ khóa cho 24 câu. Kiểm tra nguồn đứng đầu cho 12 câu đủ dữ kiện, xung đột, giới hạn tài liệu và việc loại nguồn cũ, ngoài Page hoặc chưa duyệt. Dọn các tài liệu đã tạo sau khi chạy. Truy xuất đúng chủ đề vẫn có thể thiếu dữ kiện để trả lời. Kiểm thử này chưa đo chất lượng suy luận thực tế.
+Bài thử kiểm tra cấu trúc, thử chấm các kết quả đúng và sai, tạo dữ liệu tạm rồi thử truy xuất từ khóa cho 24 câu. Kiểm tra nguồn đứng đầu cho 12 câu đủ dữ kiện, xung đột, giới hạn tài liệu và việc loại nguồn cũ, ngoài Page hoặc chưa duyệt. Dọn các tài liệu đã tạo sau khi chạy. Truy xuất đúng chủ đề vẫn có thể thiếu dữ kiện để trả lời. Bài kiểm thử từ khóa này chạy độc lập với phép đo Ollama ở trên.
 
-## Chuẩn bị lượt đo
+## Chuẩn bị đối chiếu khi có dữ liệu Gemini
 
 1. Dùng cùng phiên bản bộ mẫu, câu hỏi và trích đoạn đã duyệt cho hai nhà cung cấp. Ghi riêng tên model, cấu hình và lần chạy. Chỉ đưa câu hỏi và đoạn nguồn vào model. Giữ đáp án chuẩn, mã tình huống và lý do để chấm sau.
 2. Chỉ dùng dữ liệu giả lập. Giữ nguyên chính sách câu hỏi khách chỉ chạy cục bộ. Q16 và các trường hợp không được phép lên cloud chỉ đo cục bộ. Với nguồn thiếu hoặc xung đột, giữ nguyên quyết định chuyển người xử lý. Không ghi nhận lượt của nhà cung cấp nếu dừng trước khi gọi model.

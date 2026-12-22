@@ -1,8 +1,9 @@
+import { seedCorpus } from "../scripts/seed-answer-corpus.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { compare, corpus } from "../scripts/score-hybrid-answers.mjs";
+import { compare, corpus, summarizeRun } from "../scripts/score-hybrid-answers.mjs";
 import db from "../src/prisma.js";
 import { answerContext } from "../src/services/knowledgeWorkflow.js";
 
@@ -76,6 +77,31 @@ test("HOANG-AI06 separates missing runs, source errors, unsafe answers and laten
     assert.throws(() => compare([{ ...example, ...invalid }]), /không hợp lệ/);
 });
 
+test("HOANG-AI06 pipeline requires all cases and counts only real generation attempts in provider scores", () => {
+  const rows = cases.map((q, i) => ({
+    revision, id: q.id, status: q.status, latencyMs: i + 1,
+    provider: q.source ? "ollama" : null, needsHuman: !q.source,
+    source: q.source ?? null, version: sources[q.source]?.version ?? null, reply: sources[q.source]?.answer ?? null,
+  }));
+  const { pipeline, generation } = summarizeRun(rows);
+  assert.deepEqual(pipeline.exact, { correct: 24, total: 24 });
+  assert.deepEqual(pipeline.handoff, { correct: 12, total: 12 });
+  assert.deepEqual([pipeline.p50Ms, pipeline.p95Ms, pipeline.maxMs], [12, 23, 24]);
+  assert.equal(generation.ollama.observed, 12);
+  assert.equal(generation.ollama.handoff, null);
+  assert.equal(generation.gemini, null);
+  assert.equal(generation.paired, null);
+  assert.throws(() => summarizeRun(rows.slice(1)), /mỗi câu/);
+  assert.throws(() => summarizeRun(rows.with(0, rows[1])), /mỗi câu/);
+  assert.throws(() => summarizeRun(rows.with(0, { ...rows[0], provider: null })), /không hợp lệ/);
+  assert.throws(() => compare(rows), /không hợp lệ/);
+  const timeout = { ...rows.at(-1), status: "FAILED", provider: "ollama" };
+  const failed = summarizeRun(rows.with(-1, timeout));
+  assert.equal(failed.pipeline.handoff.correct, 11);
+  assert.equal(failed.generation.ollama.observed, 13);
+  assert.equal(failed.pipeline.mismatches[0].id, timeout.id);
+});
+
 test("HOANG-AI06 corpus recall and exclusion checks on isolated PostgreSQL without a model", {
   skip: process.env.RUN_DB_TESTS !== "true",
 }, async t => {
@@ -85,28 +111,7 @@ test("HOANG-AI06 corpus recall and exclusion checks on isolated PostgreSQL witho
     await db.knowledgeDocument.deleteMany({ where: { id: { in: [...docs.values()] }, pageId: { startsWith: prefix } } });
     await db.$disconnect();
   });
-  for (const [set, keys] of Object.entries(sets)) {
-    for (const key of keys) {
-      const source = sources[key];
-      if (source.state === "REPLACED") continue;
-      const versions = [source, ...keys.map(k => sources[k]).filter(v => v.replacedBy === key)];
-      const document = await db.knowledgeDocument.create({ data: {
-        pageId: [prefix, set, source.page].join("-"), title: key,
-        archivedAt: source.state === "ARCHIVED" ? new Date() : null,
-        versions: { create: versions.map(v => ({
-          version: v.version, status: v.state === "DRAFT" ? "DRAFT" : "APPROVED",
-          body: { question: v.question, answer: v.answer }, createdBy: "fixture",
-          ...(v.state !== "DRAFT" && { reviewedBy: "fixture", reviewedAt: new Date() }),
-          chunks: { create: { ordinal: 0, text: v.question + "\n" + v.answer, locator: "FAQ" } },
-        })) },
-      }, include: { versions: true } });
-      docs.set(set + "-" + key, document.id);
-      if (source.state === "APPROVED") {
-        const active = document.versions.find(v => v.version === source.version);
-        await db.knowledgeDocument.update({ where: { id: document.id }, data: { activeVersionId: active.id } });
-      }
-    }
-  }
+  await seedCorpus(db, prefix, docs);
   for (const q of cases) {
     const pageId = [prefix, q.set, corpus.page].join("-");
     const result = await answerContext(db, { pageId, question: q.question, documentId: docs.get(q.set + "-" + q.document) });
