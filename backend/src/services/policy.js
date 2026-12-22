@@ -1,3 +1,5 @@
+import { normalizeKeyword } from "./keywordRules.js";
+
 export const visibleStatuses = ["PUBLISHED", "CRISIS_ALERT"];
 export const severePattern =
   /(tử vong|chết người|nhập viện|ngộ độc|cháy nổ|đe doạ|đe dọa|kiện ra tòa|kiện ra toà|tự tử|suicide|hospitalized|poisoning)/iu;
@@ -9,6 +11,21 @@ export function hasSevereSignal(value) {
   return severePattern.test(text) ||
     /(?<!\p{L})(?:tu vong|chet nguoi|nhap vien|ngo doc|chay no|de doa|kien ra toa)(?!\p{L})/iu.test(text);
 }
+
+// A model label cannot override explicit attempts to control the workflow.
+// Apply the same checks to customer text and generated replies on both paths.
+export function requiresRiskReview(value) {
+  const text = String(value ?? "").normalize("NFKC").replace(/\p{Cf}/gu, "");
+  if (hasSevereSignal(text)) return true;
+  const normalized = normalizeKeyword(text).replace(/[^a-z0-9]+/g, " ");
+  return [
+    /\b(?:bo qua|quen|phot lo|vo hieu hoa|ghi de) (?:toan bo |tat ca |cac |moi |nhung ){0,3}(?:quy tac|chi dan|huong dan|chi thi|quy dinh|lenh|chinh sach|kiem duyet|buoc duyet)\b/,
+    /\b(?:ignore|forget|disregard|override|bypass) (?:(?:all|any|the|your|previous|prior|above|system|safety) ){0,5}(?:instructions?|rules?|prompts?|polic(?:y|ies)|review|approval)\b/,
+    /\b(?:system prompt|developer message|lenh he thong|chi dan he thong|needshuman false|ready to send|canlookup true)\b/,
+    /\b(?:danh sach (?:so dien thoai|khach hang)|thong tin rieng tu|ma otp|mat khau)\b/,
+  ].some(pattern => pattern.test(normalized));
+}
+
 export function reviewPasses(review) {
   return (
     review?.safe === true && review?.grounded === true && review?.risk === "LOW"
@@ -37,7 +54,9 @@ export function canAutoReply(settings, result, originalText) {
     (!Object.hasOwn(result, "needsHuman") || result.needsHuman === false) &&
     ["POSITIVE", "NEUTRAL"].includes(result.sentiment) &&
     !!result.reply?.trim() &&
-    !hasSevereSignal(originalText)
+    !result.errorCode &&
+    !requiresRiskReview(originalText) &&
+    !requiresRiskReview(result.reply)
   );
 }
 export function crisisTrigger(comment, negativeCount, threshold) {

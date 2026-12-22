@@ -1,5 +1,5 @@
 import { currentAnswerSources } from "./knowledgeAnswer.js";
-import { localCallPassed } from "./adviceRisk.js";
+import { localCallPassed, requiresRiskReview } from "./adviceRisk.js";
 
 function validVersions(sources, pageId) {
   return Array.isArray(sources) && sources.length > 0 && sources.length <= 5 &&
@@ -42,10 +42,12 @@ export async function answerBlocker(db, row, job) {
   if (result.status === "INSUFFICIENT") return "MISSING_APPROVED_SOURCES";
   if (result.status !== "SUFFICIENT" || result.review?.grounded !== true || typeof result.reply !== "string" ||
       !result.reply.trim() || result.reply.length > 2000 || result.needsHuman === true) return "AI_NOT_PASSED";
+  if (requiresRiskReview(result.reply)) return "RISK_REQUIRES_REVIEW";
   const refs = result.sourceVersions;
   if (!validVersions(refs, pageId) || !sameReferences(receipt.sources, refs, pageId)) return "SOURCE_CHANGED";
   if (route.ai) {
-    if (result.requestId !== id || result.needsHuman !== false || result.errorCode !== null ||
+    if ((receipt.requestId !== undefined && receipt.requestId !== id) ||
+        result.requestId !== id || result.needsHuman !== false || result.errorCode !== null ||
         !localCallPassed(result.telemetry, id, "knowledge.answer")) return "AI_NOT_PASSED";
     if (!sameReferences(result.sources, refs, pageId) ||
         !await currentAnswerSources(db, pageId, result.sources, { documentId: route.documentId, reply: result.reply }))
@@ -59,7 +61,8 @@ export async function snapshotCurrent(db, record) {
   if (!advice || advice.pageId !== pageId || advice.channel !== record.channel ||
       advice.text !== record.inboundText || advice.remoteId !== record.inboundId ||
       advice.mode !== record.mode || advice.id !== record.adviceKey) return false;
-  if (record.decision === "READY_TO_SEND" && record.mode !== "AUTO") return false;
+  if (record.decision === "READY_TO_SEND" &&
+      (record.mode !== "AUTO" || requiresRiskReview(record.replyText))) return false;
   // A literal keyword response has no document. It requires a current rule
   // and explicit human review, never automatic delivery.
   if (!advice.answerJobId) return Boolean(advice.route?.literalReply && !advice.route.documentId &&
