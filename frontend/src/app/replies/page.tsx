@@ -11,20 +11,7 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/components/shell";
 
-const reasons = new Map([
-  ["ADVICE_CONFIG_CHANGED", "Cấu hình kênh đã thay đổi hoặc kênh đã tắt."],
-  ["MESSENGER_WINDOW_CLOSED", "Đã hết thời hạn trả lời tin nhắn Messenger."],
-  ["MISSING_APPROVED_SOURCES", "Chưa đủ nguồn đã duyệt để trả lời."],
-  ["KNOWLEDGE_CONFLICT", "Các nguồn mâu thuẫn. Cần xác minh thông tin trước khi trả lời."],
-  ["AI_NOT_PASSED", "AI chưa phân loại được nội dung hoặc chưa xác minh được câu trả lời."],
-  ["KEYWORD_CONFLICT", "Nhiều luật từ khóa cùng khớp và cho kết quả khác nhau."],
-  ["HUMAN_REVIEW_REQUIRED", "Nội dung cần người phụ trách xem xét trực tiếp."],
-  ["KEYWORD_REPLY_REQUIRES_REVIEW", "Câu trả lời theo luật từ khóa cần được duyệt trước khi gửi."],
-  ["SOURCE_AND_REVIEW_PASSED", "Nguồn và nội dung đã qua kiểm tra tự động."],
-  ["MODE_REQUIRES_REVIEW", "Chế độ bán tự động yêu cầu người duyệt trước khi gửi."],
-  ["SOURCE_CHANGED", "Nguồn đã đổi phiên bản hoặc không còn hiệu lực."],
-  ["RISK_REQUIRES_REVIEW", "Nội dung có dấu hiệu rủi ro, cần người phụ trách xử lý."],
-]);
+import { explainReview, snapshotMismatch } from "./review";
 
 const intents = {
   INFORMATION: "Hỏi thông tin",
@@ -32,13 +19,6 @@ const intents = {
   COMPLAINT: "Khiếu nại",
   OTHER: "Khác",
 };
-
-function snapshotMismatch(d: ReplyDecision) {
-  const snapshot = d.sourceSnapshot;
-  return (snapshot?.pageId != null && snapshot.pageId !== d.pageId) ||
-    (d.adviceKey && snapshot?.requestId != null && snapshot.requestId !== d.adviceKey) ||
-    snapshot?.sources?.some(s => s.pageId != null && s.pageId !== d.pageId);
-}
 
 function ReviewContext({ decision: d }: { decision: ReplyDecision }) {
   if (snapshotMismatch(d))
@@ -50,8 +30,7 @@ function ReviewContext({ decision: d }: { decision: ReplyDecision }) {
   const linked = d.adviceKey && snapshot?.requestId === d.adviceKey;
   const labels = linked ? snapshot.classification : null;
   const sources = snapshot?.sources;
-  const reason = d.reason ? reasons.get(d.reason) ?? d.reason : null;
-  const pending = d.status === "PENDING" && d.decision !== "SKIPPED";
+  const review = explainReview(d);
 
   return (
     <div className="mb">
@@ -66,10 +45,12 @@ function ReviewContext({ decision: d }: { decision: ReplyDecision }) {
           <p className="hint prose-content">Mã yêu cầu <code>{d.adviceKey}</code></p>
         </>
       )}
-      {reason && (
-        <p className="prose-content mt">
-          <strong>{pending ? "Lý do chờ duyệt" : "Lý do"}</strong> · {reason}
-        </p>
+      {review && (
+        <div className={`notice mt ${review.blocked ? "error" : "info"}`}>
+          <strong>{review.title}</strong>
+          <p className="prose-content">{review.reason}</p>
+          {review.next && <p className="mt">{review.next}</p>}
+        </div>
       )}
       {d.ruleId && <p className="hint prose-content">Luật áp dụng · {d.ruleId}</p>}
       {!sources?.length ? (
@@ -99,7 +80,10 @@ function SendResult({ decision }: { decision: ReplyDecision }) {
     <div>
       <Badge value={decision.sendStatus === "PENDING" ? "QUEUED" : decision.sendStatus} />
       {decision.externalReplyId && <p className="hint">Mã phản hồi Facebook {decision.externalReplyId}</p>}
-      {decision.sendError && <p className="hint">{decision.sendError}</p>}
+      {decision.sendError && <p className="prose-content">{decision.sendError}</p>}
+      {decision.sendStatus === "UNCERTAIN" && (
+        <p className="hint">Kiểm tra {decision.channel === "COMMENT" ? "bình luận trên Page" : "hộp thư Messenger"} trước khi trả lời để tránh gửi trùng.</p>
+      )}
     </div>
   );
 }
@@ -232,7 +216,7 @@ function DecisionCard({
           </button>
           <button
             className="btn small"
-            disabled={busy || !d.replyText || snapshotMismatch(d) || ["NEEDS_HUMAN", "SKIPPED"].includes(d.decision)}
+            disabled={busy || snapshotMismatch(d) || explainReview(d)?.blocked}
             onClick={() => {
               if (d.adviceKey) {
                 const destination = d.channel === "COMMENT"
@@ -303,11 +287,6 @@ function DecisionCard({
         <p className="hint mt">
           Chỉ người duyệt hoặc quản trị viên được sửa, duyệt hoặc từ chối quyết
           định phản hồi.
-        </p>
-      )}
-      {canReview && d.decision === "NEEDS_HUMAN" && actionable && (
-        <p className="hint mt">
-          Phản hồi cần người xử lý. Bạn có thể sửa hoặc từ chối sau khi xem lý do chờ duyệt.
         </p>
       )}
       {canReview && actionable && draft && draft.version !== version && (

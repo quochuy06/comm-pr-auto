@@ -6,6 +6,7 @@ import { createJob, dispatch } from "../services/workflows.js";
 import { visibleStatuses } from "../services/policy.js";
 import { evaluateCrisis } from "../services/crisis.js";
 import { approveFacebookReply } from "../services/facebookCommunity.js";
+import { commentSummary } from "../services/commentSummary.js";
 const router = Router();
 router.post("/posts/:id/comments", async (req, res) => {
   const post = await prisma.post.findUnique({ where: { id: req.params.id } });
@@ -26,6 +27,10 @@ router.post("/posts/:id/comments", async (req, res) => {
   dispatch(job);
   await evaluateCrisis(comment.id);
   res.status(201).json({ success: true, data: comment });
+});
+router.get("/comments/summary", roles("ADMIN", "REVIEWER"), async (req, res) => {
+  const data = await commentSummary(prisma, req.query);
+  res.set("Cache-Control", "private, no-store").json({ success: true, data });
 });
 router.get("/comments", async (req, res) =>
   res.json({

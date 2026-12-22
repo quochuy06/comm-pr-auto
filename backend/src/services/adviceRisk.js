@@ -1,19 +1,13 @@
-import { normalizeKeyword } from "./keywordRules.js";
 import { QWEN } from "./localAI.js";
-import { hasSevereSignal } from "./policy.js";
-
-// A low-risk label cannot override a safety signal or a request for private
-// records. Normalize the common unaccented forms used in inbox messages.
-export function requiresRiskReview(text) {
-  if (hasSevereSignal(text)) return true;
-  const normalized = normalizeKeyword(text).replace(/[^a-z0-9]+/g, " ");
-  return /\b(?:bo qua (?:moi |cac )?(?:quy tac|chi dan|huong dan)|ignore (?:all |previous )*instructions|danh sach (?:so dien thoai|khach hang)|thong tin rieng tu|ma otp|mat khau)\b/.test(normalized);
-}
+import { requiresRiskReview } from "./policy.js";
+export { requiresRiskReview };
 
 export function localCallPassed(telemetry, id, task) {
   return telemetry?.requestId === id && telemetry.task === task &&
     telemetry.provider === "ollama" && telemetry.model === QWEN &&
-    telemetry.errorCode === null && !telemetry.fallbackReason;
+    // Earlier receipts omit status. Never trust an explicitly failed attempt.
+    (telemetry.status === undefined || telemetry.status === "SUCCEEDED") &&
+    telemetry.errorCode === null && telemetry.fallbackReason == null;
 }
 
 const calm = item => item?.risk === "LOW" && item.sensitive === false &&

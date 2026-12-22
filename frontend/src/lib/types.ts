@@ -133,7 +133,16 @@ export type ReplyDecisionKind =
   | "SKIPPED"
   | "NEEDS_HUMAN";
 export type ReplyReviewStatus = "PENDING" | "APPROVED" | "REJECTED";
+type ReplyTelemetry = {
+  requestId: string;
+  task: string;
+  errorCode: string | null;
+  fallbackReason?: string | null;
+  provider?: string;
+};
 export interface ReplySourceSnapshot {
+  classificationTelemetry?: ReplyTelemetry | null;
+  answerTelemetry?: ReplyTelemetry | null;
   sources?: {
     id: string;
     version: number;

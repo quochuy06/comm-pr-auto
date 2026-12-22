@@ -13,6 +13,7 @@ import {
 } from "@/components/ui";
 import { ImageAssessment } from "@/components/image-assessment";
 import { useAuth } from "@/components/shell";
+import { CommentSummary } from "./comment-summary";
 import { FacebookReplyDelivery } from "@/components/facebook";
 function PostReview({
   post,
@@ -184,7 +185,7 @@ function CommentReview({
     }
   }
   return (
-    <article className="card">
+    <article className="card" id={`comment-${c.id}`}>
       <h2>{c.post?.topic}</h2>
       <div className="row wrap">
         <strong>{c.author}</strong>
@@ -284,6 +285,9 @@ export default function ApprovalPage() {
         </Link>
       </div>
       <div className="stack">
+        {tab === "comments" && canReview && !comments.loading && (
+          <CommentSummary comments={pendingComments} />
+        )}
         {tab === "posts" ? (
           pendingPosts.length ? (
             pendingPosts.map((p) => (

@@ -142,11 +142,13 @@ test("WF01 callback stores scope and citations, rechecks active sources before i
     await prisma.settings.upsert({
       where: { id: "default" }, create: { id: "default", mode: "CONDITIONAL" }, update: { mode: "CONDITIONAL" },
     });
-    for (const scenario of ["active", "archived", "other-page"]) {
+    for (const scenario of ["active", "archived", "other-page", "invented", "replaced"]) {
+      const question = "retailmarker mở cửa lúc mấy giờ?";
+      const answer = "Mở cửa lúc 7 giờ sáng.";
       const doc = await prisma.knowledgeDocument.create({
         data: { pageId: scenario === "other-page" ? "912345" : pageId, title: "retailmarker", versions: { create: {
-          version: 1, status: "APPROVED", body: {}, createdBy: "test", reviewedBy: "test", reviewedAt: new Date(),
-          chunks: { create: [{ ordinal: 1, text: "retailmarker mở cửa lúc 7 giờ sáng.", locator: "FAQ" }] },
+          version: 1, status: "APPROVED", body: { question, answer }, createdBy: "test", reviewedBy: "test", reviewedAt: new Date(),
+          chunks: { create: [{ ordinal: 1, text: `${question}\n${answer}`, locator: "FAQ" }] },
         } } },
         include: { versions: true },
       });
@@ -164,7 +166,8 @@ test("WF01 callback stores scope and citations, rechecks active sources before i
       const lookup = await post("/api/workflow-internal/knowledge/answer-context", { question: "retailmarker mở cửa" });
       assert.equal(lookup.data.sources.some(candidate => candidate.id === source.id), scenario !== "other-page");
       const result = {
-        headline: "Giờ mở cửa", content: "Mở cửa lúc 7 giờ sáng.", imagePrompt: "An open coffee shop",
+        headline: "Giờ mở cửa", imagePrompt: "An open coffee shop",
+        content: scenario === "invented" ? answer + " Giảm 50% mỗi ngày." : answer,
         risk: "LOW", review: { safe: true, grounded: true, risk: "LOW", reason: "Khớp nguồn." },
         knowledgeStatus: "SUFFICIENT", groundedSources: [source],
       };
@@ -173,10 +176,23 @@ test("WF01 callback stores scope and citations, rechecks active sources before i
       const textSaved = await prisma.post.findUnique({ where: { id: draft.id } });
       assert.equal(textSaved.status, "PENDING_APPROVAL");
       assert.deepEqual(textSaved.contentReview.groundedSources, [source]);
-      assert.equal(textSaved.contentReview.grounded, scenario !== "other-page");
+      assert.equal(textSaved.contentReview.grounded, !["other-page", "invented"].includes(scenario));
+      const checks = textSaved.contentReview.facts.statements;
+      assert.equal(checks[0].source?.id ?? null, scenario === "other-page" ? null : source.id);
+      if (scenario === "invented") {
+        assert.equal(checks[1].status, "UNSUPPORTED");
+        assert.match(textSaved.reviewReason, /Giảm 50% mỗi ngày/);
+      }
       const imageJobId = textCallback.imageJobId;
       const imageRequest = await waitForDispatch(imageJobId);
       assert.equal(imageRequest.path, "/webhook/generate-image");
+      if (scenario === "replaced") {
+        const next = await prisma.knowledgeVersion.create({ data: {
+          documentId: doc.id, version: 2, status: "APPROVED", body: { question, answer: "Mở cửa muộn." },
+          createdBy: "test", reviewedBy: "test", reviewedAt: new Date(),
+        } });
+        await prisma.knowledgeDocument.update({ where: { id: doc.id }, data: { activeVersionId: next.id } });
+      }
       if (scenario === "archived") {
         await prisma.knowledgeDocument.update({
           where: { id: doc.id },
@@ -203,7 +219,13 @@ test("WF01 callback stores scope and citations, rechecks active sources before i
       assert.equal(saved.status, scenario === "active" ? "APPROVED" : "PENDING_APPROVAL");
       assert.equal(saved.contentReview.grounded, scenario === "active");
       assert.deepEqual(saved.contentReview.groundedSources, [source]);
-      if (scenario === "active")
+      if (scenario === "invented") {
+        assert.equal(saved.reviewReason, textSaved.reviewReason);
+        assert.equal(saved.approvedBy, null);
+      }
+      if (scenario === "replaced" || scenario === "archived")
+        assert.equal(saved.contentReview.facts.statements[0].source, null);
+      if (scenario !== "archived")
         await prisma.knowledgeDocument.update({ where: { id: doc.id }, data: { archivedAt: new Date(), activeVersionId: null } });
     }
   } finally {

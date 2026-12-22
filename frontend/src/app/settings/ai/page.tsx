@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { RefreshCw, ArrowRight } from "lucide-react";
+import { RefreshCw, ArrowRight, ChartColumn } from "lucide-react";
 import { useResource } from "@/lib/api";
 import { Notice, PageTitle } from "@/components/ui";
+import { UsageDashboard } from "./usage";
 
 type AIStatus = {
   provider: "ollama" | "gemini";
@@ -69,9 +70,14 @@ export default function AIStatusPage() {
         title="Trạng thái AI"
         description="Trang này chỉ theo dõi Hybrid AI. Hệ thống kiểm tra Ollama mỗi 15 giây khi bạn mở trang."
       >
-        <button type="button" className="btn secondary" disabled={loading} onClick={refresh}>
-          <RefreshCw size={16} aria-hidden /> Kiểm tra lại
-        </button>
+        <div className="row wrap">
+          <a href="#usage" className="btn secondary">
+            <ChartColumn size={16} aria-hidden /> Xem thống kê
+          </a>
+          <button type="button" className="btn secondary" disabled={loading} onClick={refresh}>
+            <RefreshCw size={16} aria-hidden /> Kiểm tra lại
+          </button>
+        </div>
       </PageTitle>
       {loading ? (
         <p role="status">Đang kiểm tra kết nối với laptop…</p>
@@ -109,6 +115,7 @@ export default function AIStatusPage() {
           </section>
         </div>
       )}
+      <UsageDashboard />
     </>
   );
 }

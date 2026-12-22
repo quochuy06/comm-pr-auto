@@ -1,3 +1,4 @@
+import { saveAttempt } from "./hybridUsage.js";
 import { request } from "node:http";
 import { randomUUID } from "node:crypto";
 import { BGE, QWEN, bridgeToken, port, validGeneration, validInputs, aiError } from "./localAI.js";
@@ -58,13 +59,23 @@ async function localInference(path, data, timeoutMs) {
   if (pending >= 8) throw aiError("LOCAL_BUSY");
   pending++;
   const deadline = performance.now() + timeoutMs;
+  // The caller's deadline can expire while another request still owns
+  // the slot. Settle it immediately and skip it when the queue advances.
+  let timer, expired = false;
+  const waiting = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      expired = true;
+      reject(aiError("LOCAL_TIMEOUT"));
+    }, timeoutMs);
+  });
   const work = tail.then(() => {
+    clearTimeout(timer);
     const remaining = Math.floor(deadline - performance.now());
-    if (remaining < 1) throw aiError("LOCAL_TIMEOUT");
+    if (expired || remaining < 1) throw aiError("LOCAL_TIMEOUT");
     return localRequest(path, data, remaining);
   });
   tail = work.catch(() => {}).finally(() => pending--);
-  return work;
+  return Promise.race([waiting, work]);
 }
 
 export async function modelStatus() {
@@ -86,11 +97,12 @@ export async function modelStatus() {
     latencyMs: Math.round(performance.now() - start), models, errorCode };
 }
 
-function record(attempts, requestId, task, target, attemptedModel, start, model, errorCode = null) {
+async function record(attempts, requestId, task, target, attemptedModel, start, model, errorCode = null, usage) {
   const entry = { requestId, task, provider: target, attemptedModel, model,
     latencyMs: Math.round(performance.now() - start), errorCode, status: errorCode ? "FAILED" : "SUCCEEDED", fallbackReason: null };
   if (attempts.length) entry.fallbackReason = attempts[0].errorCode;
   attempts.push(entry);
+  await saveAttempt(entry, usage);
   if (process.env.HYBRID_AI_LOG === "true") console.info(JSON.stringify({ event: "hybrid-ai", ...entry }));
   return entry;
 }
@@ -111,7 +123,7 @@ export async function embedTexts(texts, { requestId = randomUUID(), onAttempt } 
     code = error.needsHuman ? error.code : "LOCAL_UNAVAILABLE";
     throw aiError(code);
   } finally {
-    const attempt = record([], requestId, "knowledge.embed", "ollama", BGE, start, code ? null : BGE, code);
+    const attempt = await record([], requestId, "knowledge.embed", "ollama", BGE, start, code ? null : BGE, code);
     onAttempt?.(attempt);
   }
 }
@@ -138,11 +150,24 @@ export async function generateJSON({ task, prompt, schema, requestId = randomUUI
       const result = parseResult(data.response, "LOCAL");
       if (task === "knowledge.answer" && (Object.keys(result).length !== 1 || typeof result.reply !== "string" || !result.reply.trim()))
         throw aiError("LOCAL_INVALID_RESPONSE");
-      const telemetry = record(attempts, requestId, task, "ollama", QWEN, start, data.model);
+      // A JSON object can still violate the classifier's closed set of
+      // labels. Reject it before reporting a successful provider attempt.
+      if (task === "community.classify" && Array.isArray(schema.required)) {
+        if (Object.keys(result).length !== schema.required.length ||
+            !schema.required.every(key => Object.hasOwn(result, key)))
+          throw aiError("INVALID_STRUCTURE");
+        for (const key of schema.required) {
+          const spec = schema.properties[key];
+          if (typeof result[key] !== spec?.type || (spec.enum && !spec.enum.includes(result[key])))
+            throw aiError("INVALID_LABEL");
+        }
+      }
+      const telemetry = await record(attempts, requestId, task, "ollama", QWEN, start, data.model);
       return { result, attempts, telemetry, needsHuman: false };
     } catch (error) {
       const code = error.needsHuman ? error.code : "LOCAL_UNAVAILABLE";
-      const telemetry = record(attempts, requestId, task, "ollama", QWEN, start, null, code);
+      const providerCode = ["INVALID_STRUCTURE", "INVALID_LABEL"].includes(code) ? "LOCAL_INVALID_RESPONSE" : code;
+      const telemetry = await record(attempts, requestId, task, "ollama", QWEN, start, null, providerCode);
       if (task !== "knowledge.answer" || !["LOCAL_UNAVAILABLE", "LOCAL_TIMEOUT"].includes(code) ||
           !cloudEnabled() || !cloudInput)
         throw Object.assign(aiError(code), { attempts, telemetry });
@@ -187,13 +212,13 @@ async function generateCloud({ cloudInput, requestId, task, attempts }) {
     const result = parseResult(candidate.content?.parts?.[0]?.text, "CLOUD");
     if (Object.keys(result).length !== 1 || typeof result.reply !== "string" || !result.reply.trim())
       throw aiError("CLOUD_INVALID_RESPONSE");
-    const telemetry = record(attempts, requestId, task, "gemini", model, start, data.modelVersion);
+    const telemetry = await record(attempts, requestId, task, "gemini", model, start, data.modelVersion, null, data.usageMetadata);
     // Cloud drafts are for review only, even if the local attempt failed in AUTO.
     return { result, attempts, telemetry, needsHuman: true };
   } catch (error) {
     const code = signal.aborted ? "CLOUD_TIMEOUT" : error.needsHuman ? error.code :
       error instanceof SyntaxError ? "CLOUD_INVALID_RESPONSE" : "CLOUD_UNAVAILABLE";
-    const telemetry = record(attempts, requestId, task, "gemini", model, start, null, code);
+    const telemetry = await record(attempts, requestId, task, "gemini", model, start, null, code);
     throw Object.assign(aiError(code), { attempts, telemetry });
   }
 }

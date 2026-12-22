@@ -1,3 +1,4 @@
+import { hybridUsage } from "../services/hybridUsage.js";
 import { Router } from "express";
 import prisma from "../prisma.js";
 import { choice, HttpError, text } from "../lib/errors.js";
@@ -8,6 +9,11 @@ import { channelModes } from "../services/automationMode.js";
 
 export const aiInternal = Router();
 export const aiRoutes = Router();
+
+aiRoutes.get("/usage", async (req, res) => {
+  const data = await hybridUsage(prisma, req.query.days);
+  res.set("Cache-Control", "no-store").json({ success: true, data });
+});
 
 aiRoutes.get("/status", async (req, res) => {
   res.set("Cache-Control", "no-store").json({ success: true, data: await modelStatus() });

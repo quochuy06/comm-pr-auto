@@ -39,7 +39,7 @@ export async function handleTextCallback(req, res) {
   const imageJob = await prisma.$transaction(async db => {
     const claim = await db.workflowJob.updateMany({ where: { id: jobId, status: { in: ["QUEUED", "RUNNING"] } }, data: { status: "SUCCEEDED" } });
     if (!claim.count) return null;
-    const review = await verifyContentSources(db, data.contentReview);
+    const review = await verifyContentSources(db, data.contentReview, data);
     const saved = await db.post.updateMany({
       where: { id: entityId, latestJobId: jobId, status: "DRAFT" },
       data: { ...data, contentReview: review, reviewReason: review.reason },
