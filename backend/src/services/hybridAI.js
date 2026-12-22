@@ -59,13 +59,23 @@ async function localInference(path, data, timeoutMs) {
   if (pending >= 8) throw aiError("LOCAL_BUSY");
   pending++;
   const deadline = performance.now() + timeoutMs;
+  // The caller's deadline can expire while another request still owns
+  // the slot. Settle it immediately and skip it when the queue advances.
+  let timer, expired = false;
+  const waiting = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      expired = true;
+      reject(aiError("LOCAL_TIMEOUT"));
+    }, timeoutMs);
+  });
   const work = tail.then(() => {
+    clearTimeout(timer);
     const remaining = Math.floor(deadline - performance.now());
-    if (remaining < 1) throw aiError("LOCAL_TIMEOUT");
+    if (expired || remaining < 1) throw aiError("LOCAL_TIMEOUT");
     return localRequest(path, data, remaining);
   });
   tail = work.catch(() => {}).finally(() => pending--);
-  return work;
+  return Promise.race([waiting, work]);
 }
 
 export async function modelStatus() {
@@ -140,11 +150,24 @@ export async function generateJSON({ task, prompt, schema, requestId = randomUUI
       const result = parseResult(data.response, "LOCAL");
       if (task === "knowledge.answer" && (Object.keys(result).length !== 1 || typeof result.reply !== "string" || !result.reply.trim()))
         throw aiError("LOCAL_INVALID_RESPONSE");
+      // A JSON object can still violate the classifier's closed set of
+      // labels. Reject it before reporting a successful provider attempt.
+      if (task === "community.classify" && Array.isArray(schema.required)) {
+        if (Object.keys(result).length !== schema.required.length ||
+            !schema.required.every(key => Object.hasOwn(result, key)))
+          throw aiError("INVALID_STRUCTURE");
+        for (const key of schema.required) {
+          const spec = schema.properties[key];
+          if (typeof result[key] !== spec?.type || (spec.enum && !spec.enum.includes(result[key])))
+            throw aiError("INVALID_LABEL");
+        }
+      }
       const telemetry = await record(attempts, requestId, task, "ollama", QWEN, start, data.model);
       return { result, attempts, telemetry, needsHuman: false };
     } catch (error) {
       const code = error.needsHuman ? error.code : "LOCAL_UNAVAILABLE";
-      const telemetry = await record(attempts, requestId, task, "ollama", QWEN, start, null, code);
+      const providerCode = ["INVALID_STRUCTURE", "INVALID_LABEL"].includes(code) ? "LOCAL_INVALID_RESPONSE" : code;
+      const telemetry = await record(attempts, requestId, task, "ollama", QWEN, start, null, providerCode);
       if (task !== "knowledge.answer" || !["LOCAL_UNAVAILABLE", "LOCAL_TIMEOUT"].includes(code) ||
           !cloudEnabled() || !cloudInput)
         throw Object.assign(aiError(code), { attempts, telemetry });

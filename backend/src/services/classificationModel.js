@@ -46,7 +46,8 @@ export async function classifyInbound({ channel, text, requestId, mode = "SEMI_A
   try {
     response = await generate({ task: "community.classify", mode, requestId, prompt: promptFor(channel, input), schema });
   } catch (error) {
-    const code = /^(?:LOCAL|CLOUD|AI)_[A-Z_]+$/.test(error?.code) ? error.code : "AI_UNAVAILABLE";
+    const code = /^(?:(?:LOCAL|CLOUD|AI)_[A-Z_]+|INVALID_STRUCTURE|INVALID_LABEL)$/.test(error?.code)
+      ? error.code : "AI_UNAVAILABLE";
     return failed(code, error?.telemetry);
   }
 
