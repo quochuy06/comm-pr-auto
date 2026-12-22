@@ -1,4 +1,8 @@
-# Phân công workflow v2 — 4 thành viên, mỗi người 2 workflow
+# Phân công workflow cuối kỳ
+
+Xem [28 workflow và bốn nhánh hiện tại](FINAL_INTEGRATION.md) cùng [bằng chứng kiểm tra](FINAL_EVIDENCE.md). Phần dưới lưu lịch sử tám workflow của bản v2.
+
+## Phân công workflow v2 — 4 thành viên, mỗi người 2 workflow
 
 Đây là phần mở rộng sau bản giữa kỳ. Mỗi người phụ trách workflow và API/giao diện/kiểm thử đi kèm. Mã được triển khai với hỗ trợ Codex theo yêu cầu của nhóm; tên Git dùng theo chỉ dẫn và lịch sử tác giả đã xác nhận.
 

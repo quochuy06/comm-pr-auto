@@ -1,6 +1,6 @@
 # PR Workspace — Communication & PR
 
-Ứng dụng Next.js + Express + Prisma/PostgreSQL + n8n + Gemini. **8 workflow, mỗi thành viên phụ trách 2 luồng**: Hoàng (văn bản/ảnh), Huy (kế hoạch/lịch đăng), Bảo (chuyển thể/báo cáo), Phúc (cộng đồng/khủng hoảng). Xem [phân công và nhánh Git](n8n/WORKFLOW_OWNERSHIP.md).
+Ứng dụng Next.js, Express, PostgreSQL, n8n và Hybrid AI. Bốn thành viên phụ trách [28 workflow](n8n/FINAL_INTEGRATION.md), mỗi người 7 luồng. Xem [bằng chứng kiểm thử](n8n/FINAL_EVIDENCE.md) và [kịch bản trình diễn](frontend/docs/BAO-QA01.md).
 
 **Trước khi chạy migration Hybrid AI**, cần PostgreSQL có pgvector. Xem [HOANG-AI01](backend/docs/hybrid-ai/HOANG-AI01.md) để khởi động riêng DB thử bằng `docker-compose.pgvector.yml` hoặc chuẩn bị DB hiện có. Bản PostgreSQL Alpine trong Compose cũ chưa có extension này.
 
@@ -75,12 +75,11 @@ npm start
 ```
 
 ## Workflow
-Xem [hướng dẫn n8n](n8n/README.md). Instance hiện tại đã cài tám workflow và credential. Chỉ cài lại khi thay đổi JSON:
+Xem [hướng dẫn n8n](n8n/README.md) và [vận hành Ollama qua SSH](backend/docs/hybrid-ai/HUY-AI06.md). Lệnh sau kiểm tra cấu trúc, ID và bằng chứng trên đĩa mà không kết nối dịch vụ.
+
 ```bash
-node n8n/scripts/build-workflows.mjs
-python3 n8n/scripts/install-local.py
+node scripts/check-final-workflows.mjs
 ```
-Script cài đặt sao lưu trước khi thay đổi và restart n8n. Không chạy lúc workflow đang xử lý yêu cầu. Không commit export chứa API key hoặc dữ liệu thực thi.
 
 ## Chức năng mở rộng
 - `/planning`: lập kế hoạch chiến dịch, duyệt ý tưởng, tạo bài và đặt/hủy lịch đăng.
