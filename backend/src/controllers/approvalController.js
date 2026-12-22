@@ -10,7 +10,7 @@ import {
 } from "../services/policy.js";
 import { communityMetadata, crisisMetadata, applyTriage } from "../services/triage.js";
 import { evaluateCrisis } from "../services/crisis.js";
-import { verifyContentSources } from "../services/contentKnowledgeReview.js";
+import { contentSources, verifyContentSources } from "../services/contentKnowledgeReview.js";
 function validReview(r) {
   return (
     r &&
@@ -82,6 +82,10 @@ export const handleN8nCallback = async (req, res) => {
   let r, analysisMeta;
   try {
     r = checkedResult(kind, req.body.result);
+    if (kind === "content" && job.mode === "CONTENT") {
+      const { safe, grounded, risk, reason } = r.review;
+      r.review = { safe, grounded, risk, reason, ...contentSources(r) };
+    }
     if (job.mode === "V2" && kind === "community") {
       analysisMeta = communityMetadata(r); r = applyTriage(r, analysisMeta);
     }
@@ -144,8 +148,11 @@ export const handleN8nCallback = async (req, res) => {
     if (kind === "content") {
       // The image callback can only judge the image. The text-stage review is
       // authoritative for posts generated with WF01 knowledge provenance.
-      if (job.mode !== "CONTENT" && current.contentReview?.knowledgeStatus) {
-        r.review = await verifyContentSources(db, current.contentReview);
+      if (job.mode === "CONTENT") {
+        // Older combined callbacks must pass the same checks as WF01.
+        r.review = await verifyContentSources(db, r.review, r);
+      } else if (current.contentReview?.knowledgeStatus) {
+        r.review = await verifyContentSources(db, current.contentReview, current);
         r.risk = current.risk;
       }
       const auto = canAutoApprovePost(settings, r, image.imageStatus, visual);
