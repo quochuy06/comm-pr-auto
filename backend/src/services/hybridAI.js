@@ -1,3 +1,4 @@
+import { saveAttempt } from "./hybridUsage.js";
 import { request } from "node:http";
 import { randomUUID } from "node:crypto";
 import { BGE, QWEN, bridgeToken, port, validGeneration, validInputs, aiError } from "./localAI.js";
@@ -86,11 +87,12 @@ export async function modelStatus() {
     latencyMs: Math.round(performance.now() - start), models, errorCode };
 }
 
-function record(attempts, requestId, task, target, attemptedModel, start, model, errorCode = null) {
+async function record(attempts, requestId, task, target, attemptedModel, start, model, errorCode = null, usage) {
   const entry = { requestId, task, provider: target, attemptedModel, model,
     latencyMs: Math.round(performance.now() - start), errorCode, status: errorCode ? "FAILED" : "SUCCEEDED", fallbackReason: null };
   if (attempts.length) entry.fallbackReason = attempts[0].errorCode;
   attempts.push(entry);
+  await saveAttempt(entry, usage);
   if (process.env.HYBRID_AI_LOG === "true") console.info(JSON.stringify({ event: "hybrid-ai", ...entry }));
   return entry;
 }
@@ -111,7 +113,7 @@ export async function embedTexts(texts, { requestId = randomUUID(), onAttempt } 
     code = error.needsHuman ? error.code : "LOCAL_UNAVAILABLE";
     throw aiError(code);
   } finally {
-    const attempt = record([], requestId, "knowledge.embed", "ollama", BGE, start, code ? null : BGE, code);
+    const attempt = await record([], requestId, "knowledge.embed", "ollama", BGE, start, code ? null : BGE, code);
     onAttempt?.(attempt);
   }
 }
@@ -138,11 +140,11 @@ export async function generateJSON({ task, prompt, schema, requestId = randomUUI
       const result = parseResult(data.response, "LOCAL");
       if (task === "knowledge.answer" && (Object.keys(result).length !== 1 || typeof result.reply !== "string" || !result.reply.trim()))
         throw aiError("LOCAL_INVALID_RESPONSE");
-      const telemetry = record(attempts, requestId, task, "ollama", QWEN, start, data.model);
+      const telemetry = await record(attempts, requestId, task, "ollama", QWEN, start, data.model);
       return { result, attempts, telemetry, needsHuman: false };
     } catch (error) {
       const code = error.needsHuman ? error.code : "LOCAL_UNAVAILABLE";
-      const telemetry = record(attempts, requestId, task, "ollama", QWEN, start, null, code);
+      const telemetry = await record(attempts, requestId, task, "ollama", QWEN, start, null, code);
       if (task !== "knowledge.answer" || !["LOCAL_UNAVAILABLE", "LOCAL_TIMEOUT"].includes(code) ||
           !cloudEnabled() || !cloudInput)
         throw Object.assign(aiError(code), { attempts, telemetry });
@@ -187,13 +189,13 @@ async function generateCloud({ cloudInput, requestId, task, attempts }) {
     const result = parseResult(candidate.content?.parts?.[0]?.text, "CLOUD");
     if (Object.keys(result).length !== 1 || typeof result.reply !== "string" || !result.reply.trim())
       throw aiError("CLOUD_INVALID_RESPONSE");
-    const telemetry = record(attempts, requestId, task, "gemini", model, start, data.modelVersion);
+    const telemetry = await record(attempts, requestId, task, "gemini", model, start, data.modelVersion, null, data.usageMetadata);
     // Cloud drafts are for review only, even if the local attempt failed in AUTO.
     return { result, attempts, telemetry, needsHuman: true };
   } catch (error) {
     const code = signal.aborted ? "CLOUD_TIMEOUT" : error.needsHuman ? error.code :
       error instanceof SyntaxError ? "CLOUD_INVALID_RESPONSE" : "CLOUD_UNAVAILABLE";
-    const telemetry = record(attempts, requestId, task, "gemini", model, start, null, code);
+    const telemetry = await record(attempts, requestId, task, "gemini", model, start, null, code);
     throw Object.assign(aiError(code), { attempts, telemetry });
   }
 }

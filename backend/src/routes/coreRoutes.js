@@ -1,3 +1,4 @@
+import { usageAction } from "../services/hybridUsage.js";
 import { Router } from "express";
 import prisma from "../prisma.js";
 import { roles } from "../middleware/auth.js";
@@ -95,7 +96,7 @@ router.get("/dashboard", async (req, res) => {
       _count: { _all: true },
     }),
     prisma.workflowJob.findMany({ orderBy: { createdAt: "desc" }, take: 15 }),
-    prisma.auditLog.findMany({ orderBy: { createdAt: "desc" }, take: 15 }),
+    prisma.auditLog.findMany({ where: { action: { not: usageAction } }, orderBy: { createdAt: "desc" }, take: 15 }),
     prisma.comment.findMany({
       where: {
         createdAt: { gte: new Date(Date.now() - 7 * 86400000) },
