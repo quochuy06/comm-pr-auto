@@ -1,5 +1,7 @@
 # Kết nối riêng và điều phối Hybrid AI · 21/12/2026
 
+> Đây là ghi nhận tại thời điểm thử riêng. Xem [HUY-AI06](HUY-AI06.md) để vận hành kết nối VPS hiện tại và diễn tập mất kết nối.
+
 Backend thử đã gọi được Qwen3 và BGE-M3 qua cầu nối có xác thực trên laptop. Đã thử đường socket Unix trên chính máy này. Cấu hình cho VPS ở phần cuối chưa được triển khai. Các workflow n8n vẫn dùng cấu hình riêng. Không có thao tác gửi bình luận hay tin nhắn trong dịch vụ này.
 
 ## Chạy trên laptop
