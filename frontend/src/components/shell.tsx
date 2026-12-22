@@ -102,7 +102,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           <div className="sidebar-note">
             <strong>Quy trình PR</strong>
             <p>
-              8 workflow · AI hỗ trợ
+              28 workflow · AI hỗ trợ
               <br />
               Người dùng kiểm soát quyết định
             </p>
