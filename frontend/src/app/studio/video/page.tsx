@@ -1,10 +1,13 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { Clapperboard, Download, RefreshCw, Video } from "lucide-react";
+import { CoffeeIllustration } from "@/components/brand";
 import { api, send, errorMessage, useResource } from "@/lib/api";
 import type { VideoJob } from "@/lib/types";
 import { PageTitle, Notice, Empty, dateTime } from "@/components/ui";
 import { useAuth } from "@/components/shell";
 import VideoScriptPanel from "./script-panel";
+import styles from "../studio.module.css";
 
 const statusLabel: Record<string, string> = {
   QUEUED: "Đang chờ trong hàng đợi",
@@ -74,13 +77,21 @@ function JobDetail({
 }) {
   const width = job.result?.width;
   const height = job.result?.height;
-  const unsupportedReel = !!(width && height && (width < 540 || height < 960 || width * 16 !== height * 9));
+  const unsupportedReel = !!(
+    width &&
+    height &&
+    (width < 540 || height < 960 || width * 16 !== height * 9)
+  );
   return (
     <div className="stack">
       {job.status === "PENDING" && (
         <p className="notice info">
-          {job.params.phase === "STUDIO_QUEUED" ? "Studio đang chờ gửi yêu cầu." : job.params.phase === "QUEUED" ? "Nhà cung cấp đã nhận yêu cầu và đang xếp hàng." : "Video đang được sinh."} Trang tự cập nhật trạng thái mỗi 10 giây cho
-          đến khi hoàn tất.
+          {job.params.phase === "STUDIO_QUEUED"
+            ? "Studio đang chờ gửi yêu cầu."
+            : job.params.phase === "QUEUED"
+              ? "Nhà cung cấp đã nhận yêu cầu và đang xếp hàng."
+              : "Video đang được sinh."}{" "}
+          Trang tự cập nhật trạng thái mỗi 10 giây cho đến khi hoàn tất.
         </p>
       )}
       {job.status === "FAILED" && (
@@ -90,14 +101,10 @@ function JobDetail({
       )}
       {job.result && (
         <>
-          <video
-            controls
-            src={job.result.url}
-            style={{ width: "100%", maxWidth: 560, borderRadius: 8 }}
-          />
+          <video controls src={job.result.url} className={styles.player} />
           <div className="row wrap">
             <a className="btn secondary" href={job.result.url} download>
-              Tải video xuống
+              <Download size={17} aria-hidden /> Tải video xuống
             </a>
           </div>
           <p className="muted">
@@ -121,12 +128,19 @@ function JobDetail({
         <>
           <div className="row wrap">
             {job.approval ? (
-              <span className="badge good">Đã duyệt · {dateTime(job.approval.reviewedAt)}</span>
+              <span className="badge good">
+                Đã duyệt · {dateTime(job.approval.reviewedAt)}
+              </span>
             ) : (
               <span className="badge">Chờ duyệt video</span>
             )}
             {canApprove && !job.approval && job.result.sha256 && (
-              <button className="btn" type="button" onClick={onApprove} disabled={busy}>
+              <button
+                className="btn"
+                type="button"
+                onClick={onApprove}
+                disabled={busy}
+              >
                 Duyệt bản video này
               </button>
             )}
@@ -134,62 +148,131 @@ function JobDetail({
           {schedule ? (
             <div className="stack">
               <div className="row wrap">
-                <span className={`badge ${schedule.status === "PUBLISHED" ? "good" : schedule.status === "FAILED" ? "danger" : ""}`}>
+                <span
+                  className={`badge ${schedule.status === "PUBLISHED" ? "good" : schedule.status === "FAILED" ? "danger" : ""}`}
+                >
                   {publicationStatusLabel[schedule.status] || schedule.status}
                 </span>
-                <span className="muted">Giờ hẹn {dateTime(schedule.scheduledAt)}</span>
+                <span className="muted">
+                  Giờ hẹn {dateTime(schedule.scheduledAt)}
+                </span>
               </div>
-              {schedule.status === "PENDING" && (!schedule.approvalCurrent || !schedule.pageId) && (
-                <p className="hint">Hãy hủy lịch cũ và đặt lại lịch với bản đã duyệt và xác nhận đăng công khai.</p>
+              {schedule.status === "PENDING" &&
+                (!schedule.approvalCurrent || !schedule.pageId) && (
+                  <p className="hint">
+                    Hãy hủy lịch cũ và đặt lại lịch với bản đã duyệt và xác nhận
+                    đăng công khai.
+                  </p>
+                )}
+              {schedule.error && (
+                <p role="status" className="notice error">
+                  {schedule.error}
+                </p>
               )}
-              {schedule.error && <p role="status" className="notice error">{schedule.error}</p>}
               {schedule.status === "PUBLISHED" && (
                 <div className="row wrap">
-                  {schedule.permalink && <a className="btn secondary" href={schedule.permalink} target="_blank" rel="noreferrer">Xem trên Facebook</a>}
+                  {schedule.permalink && (
+                    <a
+                      className="btn secondary"
+                      href={schedule.permalink}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Xem trên Facebook
+                    </a>
+                  )}
                   <span className="muted">
                     {schedule.publishedAt
                       ? `Giờ Meta đăng ${dateTime(schedule.publishedAt)}`
-                      : schedule.verifiedAt && `Đã xác minh lúc ${dateTime(schedule.verifiedAt)}`}
+                      : schedule.verifiedAt &&
+                        `Đã xác minh lúc ${dateTime(schedule.verifiedAt)}`}
                   </span>
                 </div>
               )}
               {schedule.cancelable && canSchedule && (
                 <div>
-                  <button className="btn secondary" type="button" disabled={busy} onClick={() => onCancelSchedule(schedule.id)}>
+                  <button
+                    className="btn secondary"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onCancelSchedule(schedule.id)}
+                  >
                     Hủy lịch
                   </button>
                 </div>
               )}
               {schedule.status === "UNCERTAIN" && canReconcile && (
                 <div>
-                  <button className="btn secondary" type="button" disabled={busy} onClick={() => onReconcile(schedule.id)}>
+                  <button
+                    className="btn secondary"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onReconcile(schedule.id)}
+                  >
                     Kiểm tra lại trên Facebook
                   </button>
                 </div>
               )}
             </div>
-          ) : canSchedule && job.approval ? unsupportedReel ? (
-            <p className="hint">Đăng Facebook Reel cần video dọc 9:16, từ 540 × 960.</p>
-          ) : (
-            <form className="stack" onSubmit={(e) => {
-              e.preventDefault();
-              const fields = new FormData(e.currentTarget);
-              onSchedule(String(fields.get("scheduledAt")), String(fields.get("caption") ?? ""), fields.has("confirmFacebook"));
-            }}>
-              <div>
-                <label htmlFor={`video-schedule-${job.jobId}`}>Giờ đăng theo múi giờ trên thiết bị</label>
-                <input id={`video-schedule-${job.jobId}`} name="scheduledAt" type="datetime-local" required disabled={busy} />
-              </div>
-              <div>
-                <label htmlFor={`video-caption-${job.jobId}`}>Caption trên Facebook (tùy chọn)</label>
-                <textarea id={`video-caption-${job.jobId}`} name="caption" rows={2} maxLength={2200} disabled={busy} />
-              </div>
-              <label className="row">
-                <input name="confirmFacebook" type="checkbox" required disabled={busy} />
-                Đăng video công khai dưới dạng Reel trên Facebook Page đã kết nối
-              </label>
-              <div><button className="btn secondary" disabled={busy}>Đặt lịch video</button></div>
-            </form>
+          ) : canSchedule && job.approval ? (
+            unsupportedReel ? (
+              <p className="hint">
+                Đăng Facebook Reel cần video dọc 9:16, từ 540 × 960.
+              </p>
+            ) : (
+              <form
+                className="stack"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const fields = new FormData(e.currentTarget);
+                  onSchedule(
+                    String(fields.get("scheduledAt")),
+                    String(fields.get("caption") ?? ""),
+                    fields.has("confirmFacebook"),
+                  );
+                }}
+              >
+                <div>
+                  <label htmlFor={`video-schedule-${job.jobId}`}>
+                    Giờ đăng theo múi giờ trên thiết bị
+                  </label>
+                  <input
+                    id={`video-schedule-${job.jobId}`}
+                    name="scheduledAt"
+                    type="datetime-local"
+                    required
+                    disabled={busy}
+                  />
+                </div>
+                <div>
+                  <label htmlFor={`video-caption-${job.jobId}`}>
+                    Caption trên Facebook (tùy chọn)
+                  </label>
+                  <textarea
+                    id={`video-caption-${job.jobId}`}
+                    name="caption"
+                    rows={2}
+                    maxLength={2200}
+                    disabled={busy}
+                  />
+                </div>
+                <label className="check-row">
+                  <input
+                    name="confirmFacebook"
+                    type="checkbox"
+                    required
+                    disabled={busy}
+                  />
+                  Đăng video công khai dưới dạng Reel trên Facebook Page đã kết
+                  nối
+                </label>
+                <div>
+                  <button className="btn secondary" disabled={busy}>
+                    Đặt lịch video
+                  </button>
+                </div>
+              </form>
+            )
           ) : null}
         </>
       )}
@@ -208,9 +291,17 @@ export default function VideoStudioPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [expanded, setExpanded] = useState("");
-  const { data: schedules, error: scheduleError, refresh: refreshSchedules } = useResource<Schedule[]>("/video/schedules", 10000);
+  const {
+    data: schedules,
+    error: scheduleError,
+    refresh: refreshSchedules,
+  } = useResource<Schedule[]>("/video/schedules", 10000);
 
-  const { data: options, error: optionsError } = useResource<{ provider: string; enabled: boolean; maxDuration: number }>("/video/options");
+  const { data: options, error: optionsError } = useResource<{
+    provider: string;
+    enabled: boolean;
+    maxDuration: number;
+  }>("/video/options");
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     let active = true;
@@ -276,13 +367,23 @@ export default function VideoStudioPage() {
     e.preventDefault();
     const form = e.currentTarget;
     const f = new FormData(form);
-    await submitVideo({
-      prompt: f.get("prompt"), duration: Number(f.get("duration")), aspectRatio: f.get("aspectRatio"),
-    }, () => form.reset());
+    await submitVideo(
+      {
+        prompt: f.get("prompt"),
+        duration: Number(f.get("duration")),
+        aspectRatio: f.get("aspectRatio"),
+      },
+      () => form.reset(),
+    );
   }
 
   async function submitVideo(
-    input: { prompt: FormDataEntryValue | null; duration: number; aspectRatio: FormDataEntryValue | null }
+    input:
+      | {
+          prompt: FormDataEntryValue | null;
+          duration: number;
+          aspectRatio: FormDataEntryValue | null;
+        }
       | { scriptJobId: string; scriptVersion: number },
     afterSubmit?: () => void,
   ) {
@@ -294,13 +395,17 @@ export default function VideoStudioPage() {
       const signature = JSON.stringify(input);
       if (submission.current?.signature !== signature)
         submission.current = { signature, id: crypto.randomUUID() };
-      const job = await send<VideoJob>("/video/jobs", "POST", { ...input, requestId: submission.current.id });
+      const job = await send<VideoJob>("/video/jobs", "POST", {
+        ...input,
+        requestId: submission.current.id,
+      });
       submission.current = null;
       setJobs((prev) =>
         prev ? [job, ...prev.filter((j) => j.jobId !== job.jobId)] : [job],
       );
       setExpanded(job.jobId);
-      if (job.status === "FAILED") setError(job.error || "Tác vụ video thất bại.");
+      if (job.status === "FAILED")
+        setError(job.error || "Tác vụ video thất bại.");
       else setNotice("Đã ghi nhận yêu cầu tạo video.");
       afterSubmit?.();
     } catch (err) {
@@ -314,94 +419,124 @@ export default function VideoStudioPage() {
     <>
       <PageTitle
         title="Video Studio"
-        description="Tạo video PR bằng AI, theo dõi tiến độ sinh video và xem trước kết quả trước khi đưa vào kịch bản đăng bài."
-      />
-      <p className="notice info">
-        Lịch đã lưu sẽ dùng khi kết nối workflow đăng video lên Facebook (HUY-WF03).
-      </p>
+        description="Từ bài đã duyệt đến kịch bản, video và lịch đăng Reel."
+      >
+        {options && (
+          <span
+            className={`badge ${styles.videoStatus} ${options.enabled ? "" : "warn"}`}
+          >
+            <Clapperboard size={17} aria-hidden />
+            {options.enabled ? "Đã bật tạo video" : "Đang tắt tạo video"}
+          </span>
+        )}
+      </PageTitle>
       <Notice error={error || loadError || scheduleError || optionsError} />
       {notice && (
         <p role="status" className="notice success">
           {notice}
         </p>
       )}
-      <VideoScriptPanel canGenerate={writable && !!options?.enabled && !busy}
-        onGenerate={(scriptJobId, scriptVersion) => void submitVideo({ scriptJobId, scriptVersion })} />
-      <div className="grid two">
-        <section className="card">
-          <h2>Tạo video mới</h2>
-          {options?.provider === "fal" && (
-            <p className="notice info">
-              Wan 3 · 720p. {options.enabled ? "Tạo từ Studio dùng API tính phí theo thời lượng." : "API tính phí đang tắt."}{" "}
-              <a href="https://fal.ai/sandbox?models=d9ohpgcregj2ncqltp7g&op=video.text_to_video" target="_blank" rel="noreferrer">Mở fal Sandbox</a> để kiểm tra lượt miễn phí.
-            </p>
-          )}
-          {!writable && (
-            <p className="notice">
-              Tạo video cần tài khoản biên tập viên hoặc quản trị viên.
-            </p>
-          )}
-          <form onSubmit={create}>
-            <fieldset
-              disabled={busy || !writable || !options?.enabled}
-              style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
-            >
-              <div className="field">
-                <label htmlFor="video-prompt">Mô tả video (prompt)</label>
-                <textarea
-                  id="video-prompt"
-                  name="prompt"
-                  rows={4}
-                  required
-                  maxLength={2000}
-                  placeholder="Ví dụ: Quay ly cà phê tái sử dụng trên bàn gỗ, ánh sáng ban ngày, camera di chuyển chậm, không có chữ trong khung hình."
-                />
-                <p className="hint">
-                  Mô tả rõ chủ thể, bối cảnh và chuyển động mong muốn (tối đa
-                  2000 ký tự).
-                </p>
-              </div>
-              <div className="grid two">
+      {options?.provider === "fal" && (
+        <p className="notice info">
+          Wan 3 · 720p.{" "}
+          {options.enabled
+            ? "Tạo từ Studio dùng API tính phí theo thời lượng."
+            : "API tính phí đang tắt."}{" "}
+          <a
+            href="https://fal.ai/sandbox?models=d9ohpgcregj2ncqltp7g&op=video.text_to_video"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Mở fal Sandbox
+          </a>{" "}
+          để kiểm tra lượt miễn phí.
+        </p>
+      )}
+      <div className={`grid two ${styles.columns}`}>
+        <div className="stack">
+          <VideoScriptPanel
+            canGenerate={writable && !!options?.enabled && !busy}
+            onGenerate={(scriptJobId, scriptVersion) =>
+              void submitVideo({ scriptJobId, scriptVersion })
+            }
+          />
+          <section className="card">
+            <h2>Tạo video mới</h2>
+            {!writable && (
+              <p className="notice">
+                Tạo video cần tài khoản biên tập viên hoặc quản trị viên.
+              </p>
+            )}
+            <form onSubmit={create}>
+              <fieldset
+                disabled={busy || !writable || !options?.enabled}
+                style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
+              >
                 <div className="field">
-                  <label htmlFor="video-duration">Thời lượng</label>
-                  <input type="number" required min={3} max={options?.maxDuration ?? 30}
-                    id="video-duration"
-                    name="duration"
-                    defaultValue="5"
+                  <label htmlFor="video-prompt">Mô tả video (prompt)</label>
+                  <textarea
+                    id="video-prompt"
+                    name="prompt"
+                    rows={4}
+                    required
+                    maxLength={2000}
+                    placeholder="Ví dụ: Quay ly cà phê tái sử dụng trên bàn gỗ, ánh sáng ban ngày, camera di chuyển chậm, không có chữ trong khung hình."
                   />
+                  <p className="hint">
+                    Mô tả rõ chủ thể, bối cảnh và chuyển động mong muốn (tối đa
+                    2000 ký tự).
+                  </p>
                 </div>
-                <div className="field">
-                  <label htmlFor="video-aspect">Tỷ lệ khung hình</label>
-                  <select
-                    id="video-aspect"
-                    name="aspectRatio"
-                    defaultValue="9:16"
-                  >
-                    <option value="16:9">16:9 — ngang</option>
-                    <option value="9:16">9:16 — dọc</option>
-                    <option value="1:1">1:1 — vuông</option>
-                  </select>
+                <div className="grid two">
+                  <div className="field">
+                    <label htmlFor="video-duration">Thời lượng</label>
+                    <input
+                      type="number"
+                      required
+                      min={3}
+                      max={options?.maxDuration ?? 30}
+                      id="video-duration"
+                      name="duration"
+                      defaultValue="5"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="video-aspect">Tỷ lệ khung hình</label>
+                    <select
+                      id="video-aspect"
+                      name="aspectRatio"
+                      defaultValue="9:16"
+                    >
+                      <option value="16:9">16:9 — ngang</option>
+                      <option value="9:16">9:16 — dọc</option>
+                      <option value="1:1">1:1 — vuông</option>
+                    </select>
+                  </div>
                 </div>
-              </div>
-              <button disabled={busy || !writable || !options?.enabled} className="btn full">
-                {busy ? "Đang gửi yêu cầu…" : "Tạo video"}
-              </button>
-            </fieldset>
-            <p className="hint mt">
-              Mỗi yêu cầu tạo một video mới. Quá trình sinh có thể mất vài
-              phút; bạn có thể rời trang và quay lại sau.
-            </p>
-          </form>
-        </section>
+                <button
+                  disabled={busy || !writable || !options?.enabled}
+                  className="btn full"
+                >
+                  <Video size={18} aria-hidden />{" "}
+                  {busy ? "Đang gửi yêu cầu…" : "Tạo video"}
+                </button>
+              </fieldset>
+              <p className="hint mt">
+                Mỗi yêu cầu tạo một video mới. Quá trình sinh có thể mất vài
+                phút. Bạn có thể rời trang và quay lại sau.
+              </p>
+            </form>
+          </section>
+        </div>
         <section className="card">
-          <div className="row between wrap">
+          <div className="row between wrap mb">
             <h2>Danh sách video</h2>
             <button
               className="btn secondary"
               type="button"
               onClick={() => setRevision((x) => x + 1)}
             >
-              Tải lại
+              <RefreshCw size={17} aria-hidden /> Tải lại
             </button>
           </div>
           {jobs === null ? (
@@ -411,25 +546,42 @@ export default function VideoStudioPage() {
               <p>Đang tải danh sách video…</p>
             )
           ) : jobs.length === 0 ? (
-            <Empty>
-              Chưa có video nào. Hãy tạo video đầu tiên bằng biểu mẫu bên trái.
-            </Empty>
+            <div className={styles.placeholder}>
+              <CoffeeIllustration />
+              <h3>Chưa có video nào</h3>
+              <p>
+                Video và tiến độ xử lý sẽ xuất hiện ở đây sau khi bạn gửi yêu
+                cầu.
+              </p>
+            </div>
           ) : (
             <>
               {jobs.map((job) => {
-                const schedule = schedules?.find((item) => item.videoJobId === job.jobId && item.status !== "CANCELLED");
+                const schedule = schedules?.find(
+                  (item) =>
+                    item.videoJobId === job.jobId &&
+                    item.status !== "CANCELLED",
+                );
                 return (
-                  <article className="card" key={job.jobId}>
+                  <article className={styles.job} key={job.jobId}>
                     <div className="row between wrap">
                       <div className="row wrap">
-                        <VideoStatusBadge status={job.status === "PENDING" && (job.params.phase === "QUEUED" || job.params.phase === "STUDIO_QUEUED") ? "QUEUED" : job.status} />
+                        <VideoStatusBadge
+                          status={
+                            job.status === "PENDING" &&
+                            (job.params.phase === "QUEUED" ||
+                              job.params.phase === "STUDIO_QUEUED")
+                              ? "QUEUED"
+                              : job.status
+                          }
+                        />
                         <span className="muted">
                           Nhà cung cấp: {job.provider}
                         </span>
                       </div>
                       <span className="muted">{dateTime(job.createdAt)}</span>
                     </div>
-                    <p className="prose-content">{job.prompt}</p>
+                    <p className="prose-content mt">{job.prompt}</p>
                     <p className="muted">
                       {job.params.duration} giây · tỷ lệ{" "}
                       {job.params.aspectRatio} · {job.params.width}×
@@ -439,6 +591,7 @@ export default function VideoStudioPage() {
                       <button
                         className="btn secondary"
                         type="button"
+                        aria-expanded={expanded === job.jobId}
                         onClick={() =>
                           setExpanded(expanded === job.jobId ? "" : job.jobId)
                         }
@@ -454,26 +607,52 @@ export default function VideoStudioPage() {
                         canSchedule={writable}
                         canReconcile={user?.role === "ADMIN"}
                         busy={busy}
-                        onApprove={() => void applyVideoAction(
-                          `/video/jobs/${job.jobId}/approve`,
-                          { expectedSha256: job.result?.sha256 },
-                          "Đã duyệt bản video này.",
-                        )}
-                        onSchedule={(date, caption, confirmFacebook) => void applyVideoAction(
-                          "/video/schedules",
-                          { videoJobId: job.jobId, scheduledAt: new Date(date).toISOString(), expectedSha256: job.approval?.sha256, caption, confirmFacebook },
-                          "Đã đặt lịch đăng Reel lên Facebook.",
-                        )}
-                        onCancelSchedule={(id) => void applyVideoAction(`/video/schedules/${id}/cancel`, {}, "Đã hủy lịch đăng video.")}
-                        onReconcile={(id) => void applyVideoAction(`/video/schedules/${id}/reconcile`, {}, "Đã kiểm tra trạng thái trên Facebook.")}
+                        onApprove={() =>
+                          void applyVideoAction(
+                            `/video/jobs/${job.jobId}/approve`,
+                            { expectedSha256: job.result?.sha256 },
+                            "Đã duyệt bản video này.",
+                          )
+                        }
+                        onSchedule={(date, caption, confirmFacebook) =>
+                          void applyVideoAction(
+                            "/video/schedules",
+                            {
+                              videoJobId: job.jobId,
+                              scheduledAt: new Date(date).toISOString(),
+                              expectedSha256: job.approval?.sha256,
+                              caption,
+                              confirmFacebook,
+                            },
+                            "Đã đặt lịch đăng Reel lên Facebook.",
+                          )
+                        }
+                        onCancelSchedule={(id) =>
+                          void applyVideoAction(
+                            `/video/schedules/${id}/cancel`,
+                            {},
+                            "Đã hủy lịch đăng video.",
+                          )
+                        }
+                        onReconcile={(id) =>
+                          void applyVideoAction(
+                            `/video/schedules/${id}/reconcile`,
+                            {},
+                            "Đã kiểm tra trạng thái trên Facebook.",
+                          )
+                        }
                       />
                     )}
                   </article>
                 );
               })}
-              <p className="muted">Đang hiển thị 50 video mới nhất.</p>
+              <p className="hint">Hiển thị tối đa 50 video mới nhất.</p>
             </>
           )}
+          <p className="notice mt">
+            Lịch đã lưu sẽ được xử lý khi kết nối với quy trình đăng video lên
+            Facebook.
+          </p>
         </section>
       </div>
     </>

@@ -44,13 +44,13 @@ export function CampaignMetrics({ metrics }: { metrics: Record<string, number | 
     if (!rows.length) return null;
     return <section key={title} className="mt">
       <h4>{title}</h4>
-      <div className="grid stats">
+      <div className="report-metrics">
         {rows.map(([key, label]) => {
           const value = metrics[key];
           const fraction = key === "replyRate" ? [metrics.replySent, metrics.replyTotal]
             : key === "simulatorNegativeRate" ? [metrics.simulatorNegativeComments, metrics.simulatorAnalyzedComments]
             : key === "negativeRate" ? [metrics.negativeComments, metrics.analyzedComments] : null;
-          return <div key={key} className="comment">
+          return <div key={key} className="report-value">
             <small>{label}</small>
             <strong className="block">{value == null ? "Chưa đủ dữ liệu"
               : fraction ? `${value}% (${fraction.join("/")})` : value}</strong>

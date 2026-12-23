@@ -1,6 +1,8 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
+import { ArrowLeft, FilePlus2, Save } from "lucide-react";
+import styles from "../studio.module.css";
 import { useResource, send, errorMessage } from "@/lib/api";
 import type { PrConfig, PrContent, PrOutbox } from "@/lib/types";
 import { PageTitle, Notice, Badge, Empty, dateTime } from "@/components/ui";
@@ -14,12 +16,14 @@ function PrConfigCard() {
   const [message, setMessage] = useState("");
   return (
     <section className="card">
-      <h2>Chế độ PR của Page</h2>
+      <h2>Chế độ PR</h2>
       {config ? (
         <div className="row wrap">
           <span>Chế độ hiện tại:</span>
           <Badge value={config.mode} />
-          {config.pageId !== "default" && <span className="muted">Page {config.pageId}</span>}
+          {config.pageId !== "default" && (
+            <span className="muted">Page {config.pageId}</span>
+          )}
           <span className="muted">
             Phiên bản cấu hình: {config.version ?? "—"}
           </span>
@@ -55,13 +59,19 @@ function PrConfigCard() {
         >
           <div className="field">
             <label htmlFor="pr-mode">Đổi chế độ PR</label>
-            <select id="pr-mode" name="mode" defaultValue={config.mode} disabled={busy}>
+            <select
+              id="pr-mode"
+              name="mode"
+              defaultValue={config.mode}
+              disabled={busy}
+            >
               <option value="OFF">Tắt</option>
               <option value="SEMI_AUTO">Bán tự động</option>
               <option value="AUTO">Tự động</option>
             </select>
           </div>
           <button className="btn" disabled={busy}>
+            <Save size={17} aria-hidden />
             {busy ? "Đang lưu…" : "Lưu chế độ PR"}
           </button>
           <p className="hint mt">
@@ -70,9 +80,7 @@ function PrConfigCard() {
           </p>
         </form>
       ) : !isAdmin ? (
-        <p className="hint mt">
-          Chỉ quản trị viên được đổi chế độ PR.
-        </p>
+        <p className="hint mt">Chỉ quản trị viên được đổi chế độ PR.</p>
       ) : null}
     </section>
   );
@@ -91,7 +99,12 @@ function PrContentCard() {
   const [actionError, setError] = useState("");
   const [message, setMessage] = useState("");
   const [editing, setEditing] = useState<PrContent | null>(null);
-  async function act(path: string, body: unknown, okMessage: string, method: "POST" | "PATCH" = "POST") {
+  async function act(
+    path: string,
+    body: unknown,
+    okMessage: string,
+    method: "POST" | "PATCH" = "POST",
+  ) {
     setBusy(true);
     setError("");
     setMessage("");
@@ -110,7 +123,7 @@ function PrContentCard() {
   }
   return (
     <section className="card">
-      <h2>Nội dung PR của Page</h2>
+      <h2>Nội dung bình luận</h2>
       <Notice error={actionError || error} message={message} />
       {canCreate ? (
         <form
@@ -130,12 +143,18 @@ function PrContentCard() {
           <textarea
             id="pr-text"
             name="text"
-            rows={3}
+            rows={5}
+            placeholder="Viết bình luận của Page cho bài đăng…"
             maxLength={2000}
             required
             disabled={busy}
           />
-          <button className="btn mt" disabled={busy}>
+          <p className="notice mt">
+            Bạn đang tạo bản nháp nội bộ. Duyệt nội dung rồi chọn bình luận khi
+            đặt lịch đăng bài.
+          </p>
+          <button className="btn" disabled={busy}>
+            <FilePlus2 size={17} aria-hidden />
             {busy ? "Đang gửi…" : "Tạo nội dung PR"}
           </button>
         </form>
@@ -172,22 +191,50 @@ function PrContentCard() {
                     if (saved) setEditing(null);
                   }}
                 >
-                  <label htmlFor={`pr-edit-${c.id}`}>Sửa nội dung phiên bản {editing.version}</label>
-                  <textarea id={`pr-edit-${c.id}`} name="text" defaultValue={editing.text} rows={3} maxLength={2000} required disabled={busy} />
+                  <label htmlFor={`pr-edit-${c.id}`}>
+                    Sửa nội dung phiên bản {editing.version}
+                  </label>
+                  <textarea
+                    id={`pr-edit-${c.id}`}
+                    name="text"
+                    defaultValue={editing.text}
+                    rows={3}
+                    maxLength={2000}
+                    required
+                    disabled={busy}
+                  />
                   <div className="actions">
-                    <button className="btn small" disabled={busy}>Lưu</button>
-                    <button className="btn secondary small" type="button" onClick={() => setEditing(null)} disabled={busy}>Hủy</button>
+                    <button className="btn small" disabled={busy}>
+                      Lưu
+                    </button>
+                    <button
+                      className="btn secondary small"
+                      type="button"
+                      onClick={() => setEditing(null)}
+                      disabled={busy}
+                    >
+                      Hủy
+                    </button>
                   </div>
                 </form>
-              ) : <p className="prose-content mt">{c.text || "—"}</p>}
+              ) : (
+                <p className="prose-content mt">{c.text || "—"}</p>
+              )}
               <p className="hint">
-                Người tạo: {c.createdBy || "—"} · Người duyệt: {c.reviewedBy || "—"}
-                {c.pageId === "default" && " · Bản dùng trong môi trường mô phỏng"}
+                Người tạo: {c.createdBy || "—"} · Người duyệt:{" "}
+                {c.reviewedBy || "—"}
+                {c.pageId === "default" &&
+                  " · Bản dùng trong môi trường mô phỏng"}
               </p>
               {c.status !== "ARCHIVED" && editing?.id !== c.id && (
                 <div className="actions">
                   {canCreate && (
-                    <button className="btn secondary small" type="button" disabled={busy} onClick={() => setEditing(c)}>
+                    <button
+                      className="btn secondary small"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setEditing(c)}
+                    >
                       Sửa nội dung
                     </button>
                   )}
@@ -196,11 +243,13 @@ function PrContentCard() {
                       className="btn small"
                       type="button"
                       disabled={busy}
-                      onClick={() => void act(
-                        `/pr/content/${c.id}/approve`,
-                        { expectedVersion: c.version },
-                        `Đã duyệt nội dung PR phiên bản ${c.version}.`,
-                      )}
+                      onClick={() =>
+                        void act(
+                          `/pr/content/${c.id}/approve`,
+                          { expectedVersion: c.version },
+                          `Đã duyệt nội dung PR phiên bản ${c.version}.`,
+                        )
+                      }
                     >
                       Duyệt phiên bản {c.version}
                     </button>
@@ -210,9 +259,7 @@ function PrContentCard() {
             </article>
           ))
         ) : (
-          <Empty>
-            {loading ? "Đang tải…" : "Chưa có nội dung PR nào."}
-          </Empty>
+          <Empty>{loading ? "Đang tải…" : "Chưa có nội dung PR nào."}</Empty>
         )}
       </div>
     </section>
@@ -230,7 +277,12 @@ function PrOutboxCard() {
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState("");
   const [message, setMessage] = useState("");
-  async function act(id: string, action: "confirm" | "reconcile", body: unknown, notice: string) {
+  async function act(
+    id: string,
+    action: "confirm" | "reconcile",
+    body: unknown,
+    notice: string,
+  ) {
     setBusy(true);
     setFormError("");
     setMessage("");
@@ -249,8 +301,8 @@ function PrOutboxCard() {
       <h2>Hàng đợi gửi PR</h2>
       <Notice error={formError || error} message={message} />
       {outbox?.length ? (
-        <div className="table-scroll">
-          <table>
+        <div className={styles.outbox}>
+          <table aria-label="Hàng đợi gửi PR">
             <thead>
               <tr>
                 <th>Thời điểm tạo</th>
@@ -265,20 +317,18 @@ function PrOutboxCard() {
             <tbody>
               {outbox.map((o) => (
                 <tr key={o.id}>
-                  <td>{dateTime(o.createdAt)}</td>
-                  <td>{o.publicationKey || "—"}</td>
-                  <td>
+                  <td data-label="Thời điểm tạo">{dateTime(o.createdAt)}</td>
+                  <td data-label="Mã xuất bản">{o.publicationKey || "—"}</td>
+                  <td data-label="Bài đăng">
                     {o.postId || "—"}
                     {o.scheduleId ? (
                       <>
                         <br />
-                        <small className="muted">
-                          lịch: {o.scheduleId}
-                        </small>
+                        <small className="muted">lịch: {o.scheduleId}</small>
                       </>
                     ) : null}
                   </td>
-                  <td>
+                  <td data-label="Nội dung PR tại thời điểm tạo">
                     {o.contentSnapshot?.text || "—"}
                     {o.contentId ? (
                       <>
@@ -290,33 +340,81 @@ function PrOutboxCard() {
                       </>
                     ) : null}
                   </td>
-                  <td>
+                  <td data-label="Trạng thái">
                     <Badge value={o.status} />
                   </td>
-                  <td>{o.externalId || "—"}</td>
-                  <td>
-                    {o.error || (o.status === "WAITING_APPROVAL" ? "Chờ xác nhận gửi" : "—")}
-                    {canConfirm && o.status === "WAITING_APPROVAL" && o.contentSnapshot && (
-                      <form onSubmit={event => {
-                        event.preventDefault();
-                        const form = new FormData(event.currentTarget);
-                        void act(o.id, "confirm", { expectedVersion: o.contentSnapshot?.version, confirmFacebook: form.get("confirmFacebook") === "on" },
-                          "Đã xác nhận. Workflow sẽ gửi comment PR.");
-                      }}>
-                        <label className="check-row"><input name="confirmFacebook" type="checkbox" required /> Gửi công khai phiên bản {o.contentSnapshot.version}</label>
-                        <button type="submit" className="btn small" disabled={busy}>Xác nhận gửi</button>
-                      </form>
-                    )}
+                  <td data-label="Mã Facebook">{o.externalId || "—"}</td>
+                  <td data-label="Chi tiết">
+                    {o.error ||
+                      (o.status === "WAITING_APPROVAL"
+                        ? "Chờ xác nhận gửi"
+                        : "—")}
+                    {canConfirm &&
+                      o.status === "WAITING_APPROVAL" &&
+                      o.contentSnapshot && (
+                        <form
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            const form = new FormData(event.currentTarget);
+                            void act(
+                              o.id,
+                              "confirm",
+                              {
+                                expectedVersion: o.contentSnapshot?.version,
+                                confirmFacebook:
+                                  form.get("confirmFacebook") === "on",
+                              },
+                              "Đã xác nhận. Workflow sẽ gửi comment PR.",
+                            );
+                          }}
+                        >
+                          <label className="check-row">
+                            <input
+                              name="confirmFacebook"
+                              type="checkbox"
+                              required
+                            />{" "}
+                            Gửi công khai phiên bản {o.contentSnapshot.version}
+                          </label>
+                          <button
+                            type="submit"
+                            className="btn small"
+                            disabled={busy}
+                          >
+                            Xác nhận gửi
+                          </button>
+                        </form>
+                      )}
                     {user?.role === "ADMIN" && o.status === "UNCERTAIN" && (
-                      <form onSubmit={event => {
-                        event.preventDefault();
-                        const form = new FormData(event.currentTarget);
-                        void act(o.id, "reconcile", { externalId: form.get("externalId") },
-                          "Đã xác minh comment trên Facebook.");
-                      }}>
-                        <label htmlFor={`pr-verify-${o.id}`}>ID comment đã có trên Facebook</label>
-                        <input id={`pr-verify-${o.id}`} name="externalId" pattern="[0-9]+_[0-9]+" maxLength={100} required />
-                        <button type="submit" className="btn secondary small" disabled={busy}>Đối soát</button>
+                      <form
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          const form = new FormData(event.currentTarget);
+                          void act(
+                            o.id,
+                            "reconcile",
+                            { externalId: form.get("externalId") },
+                            "Đã xác minh comment trên Facebook.",
+                          );
+                        }}
+                      >
+                        <label htmlFor={`pr-verify-${o.id}`}>
+                          ID comment đã có trên Facebook
+                        </label>
+                        <input
+                          id={`pr-verify-${o.id}`}
+                          name="externalId"
+                          pattern="[0-9]+_[0-9]+"
+                          maxLength={100}
+                          required
+                        />
+                        <button
+                          type="submit"
+                          className="btn secondary small"
+                          disabled={busy}
+                        >
+                          Đối soát
+                        </button>
                       </form>
                     )}
                   </td>
@@ -337,17 +435,19 @@ export default function StudioPrPage() {
   return (
     <>
       <PageTitle
-        title="Bình luận PR của Page (nội bộ)"
-        description="Soạn và duyệt bình luận PR của Page dưới bài do hệ thống đăng."
+        title="Bình luận PR của Page"
+        description="Soạn và duyệt nội dung nội bộ trước khi gửi bình luận công khai dưới bài đăng."
       >
         <Link className="btn secondary" href="/studio">
-          Quay lại Studio
+          <ArrowLeft size={18} aria-hidden /> Quay lại Studio
         </Link>
       </PageTitle>
-      <div className="stack">
-        <PrConfigCard />
+      <div className="split">
         <PrContentCard />
-        <PrOutboxCard />
+        <div className="stack">
+          <PrConfigCard />
+          <PrOutboxCard />
+        </div>
       </div>
     </>
   );

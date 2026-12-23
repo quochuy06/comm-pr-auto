@@ -11,6 +11,7 @@ import { useResource } from "@/lib/api";
 import type { Dashboard } from "@/lib/types";
 import { PageTitle, Badge, Notice, dateTime, Empty } from "@/components/ui";
 import { useAuth } from "@/components/shell";
+import { Activity, UpcomingSchedules } from "./dashboard-panels";
 import WorkDigestCard from "./work-digest";
 export default function Home() {
   const { data, error, loading } = useResource<Dashboard>("/dashboard", 8000);
@@ -19,12 +20,15 @@ export default function Home() {
     <>
       <PageTitle
         title="Tổng quan truyền thông"
-        description="Theo dõi nội dung, phản hồi cộng đồng và các trường hợp cần chú ý."
+        description={new Intl.DateTimeFormat("vi-VN", {
+          dateStyle: "full",
+          timeZone: "Asia/Ho_Chi_Minh",
+        }).format(new Date())}
       >
         {user?.role !== "REVIEWER" && (
           <Link className="btn" href="/studio">
             <Plus size={17} />
-            Tạo bài PR
+            Tạo bài viết
           </Link>
         )}
       </PageTitle>
@@ -36,100 +40,45 @@ export default function Home() {
           <div className="stack">
             <div className="grid stats">
               {[
-                { label: "Bài viết", value: data.posts, icon: FileText },
+                {
+                  label: "Bài viết",
+                  value: data.posts,
+                  href: "/studio",
+                  icon: FileText,
+                },
                 {
                   label: "Chiến dịch",
                   value: data.campaigns,
+                  href: "/campaigns",
                   icon: FolderOpen,
                 },
                 {
                   label: "Bình luận",
                   value: data.comments,
+                  href: "/replies",
                   icon: MessageSquare,
                 },
                 {
                   label: "Cảnh báo chưa đóng",
                   value: data.alerts,
+                  href: "/alerts",
                   icon: ShieldAlert,
                 },
-              ].map(({ label, value, icon: Icon }) => (
-                <div key={label} className="card stat">
+              ].map(({ label, value, href, icon: Icon }) => (
+                <Link href={href} key={label} className="card stat">
                   <span className="stat-label">
                     <Icon size={18} />
                     {label}
                   </span>
-                  <strong>{value}</strong>
-                </div>
+                  <strong>{value.toLocaleString("vi-VN")}</strong>
+                </Link>
               ))}
             </div>
-            <div className="notice info row between wrap">
-              <span>
-                <strong>{data.pending} bài viết</strong> đang chờ người duyệt.
-                Thông cáo khủng hoảng luôn được duyệt thủ công.
-              </span>
-              <Link href="/approval" className="btn secondary small">
-                Mở hàng đợi
-              </Link>
+            <div className="dashboard-top">
+              <Activity data={data} />
+              <WorkDigestCard pending={data.pending} />
             </div>
-            <WorkDigestCard />
-            <div className="grid two">
-              <section className="card">
-                <h2>Hoạt động 7 ngày</h2>
-                <p className="hint mb">
-                  Bình luận đã phân tích · số tiêu cực/nghiêm trọng ở bên phải.
-                </p>
-                {data.trend.map((d) => (
-                  <div className="chart-row" key={d.date}>
-                    <span>{d.date.slice(5)}</span>
-                    <div className="chart-bar">
-                      <span
-                        style={{
-                          width: `${(d.total / Math.max(1, ...data.trend.map((x) => x.total))) * 100}%`,
-                        }}
-                      />
-                    </div>
-                    <span>
-                      {d.total} / {d.negative}
-                    </span>
-                  </div>
-                ))}
-                <div className="row wrap mt">
-                  {data.sentiments.map((s) => (
-                    <span key={s.sentiment}>
-                      <Badge value={s.sentiment} /> {s._count._all}
-                    </span>
-                  ))}
-                </div>
-              </section>
-              <section className="card">
-                <h2>Ba workflow đang phục vụ</h2>
-                {[
-                  [
-                    "01",
-                    "Nội dung & hình ảnh",
-                    "Soạn bài, tạo mô tả ảnh và kiểm tra độc lập.",
-                  ],
-                  [
-                    "02",
-                    "Cộng đồng & cảm xúc",
-                    "Phân tích bình luận, đề xuất phản hồi phù hợp.",
-                  ],
-                  [
-                    "03",
-                    "Phản hồi khủng hoảng",
-                    "Tổng hợp bằng chứng, soạn thông cáo chờ duyệt.",
-                  ],
-                ].map(([n, title, detail]) => (
-                  <div key={n} className="workflow-item row">
-                    <span className="user-avatar">{n}</span>
-                    <div>
-                      <strong>{title}</strong>
-                      <small className="block muted">{detail}</small>
-                    </div>
-                  </div>
-                ))}
-              </section>
-            </div>
+            <UpcomingSchedules />
             <section className="card">
               <div className="row between mb">
                 <h2>Yêu cầu xử lý gần đây</h2>
@@ -170,27 +119,57 @@ export default function Home() {
                 </div>
               )}
             </section>
-            <section className="card">
-              <h2>Nhật ký quyết định</h2>
-              {data.audits.length ? (
-                data.audits.map((a) => (
-                  <div key={a.id} className="workflow-item">
-                    <div className="row between wrap">
-                      <strong className="compact">{a.action}</strong>
-                      <small className="muted">{dateTime(a.createdAt)}</small>
+            <div className="grid two">
+              <section className="card">
+                <h2>Nhóm nghiệp vụ</h2>
+                {[
+                  [
+                    "01",
+                    "Nội dung & hình ảnh",
+                    "Soạn bài, tạo mô tả ảnh và kiểm tra độc lập.",
+                  ],
+                  [
+                    "02",
+                    "Cộng đồng & cảm xúc",
+                    "Phân tích bình luận, đề xuất phản hồi phù hợp.",
+                  ],
+                  [
+                    "03",
+                    "Phản hồi khủng hoảng",
+                    "Tổng hợp bằng chứng, soạn thông cáo chờ duyệt.",
+                  ],
+                ].map(([n, title, detail]) => (
+                  <div key={n} className="workflow-item row">
+                    <span className="user-avatar">{n}</span>
+                    <div>
+                      <strong>{title}</strong>
+                      <small className="block muted">{detail}</small>
                     </div>
-                    <small>
-                      {a.actor}
-                      {a.detail ? ` · ${a.detail}` : ""}
-                    </small>
                   </div>
-                ))
-              ) : (
-                <p className="muted">
-                  Các quyết định duyệt và thao tác sẽ xuất hiện tại đây.
-                </p>
-              )}
-            </section>
+                ))}
+              </section>
+              <section className="card">
+                <h2>Nhật ký quyết định</h2>
+                {data.audits.length ? (
+                  data.audits.map((a) => (
+                    <div key={a.id} className="workflow-item">
+                      <div className="row between wrap">
+                        <strong className="compact">{a.action}</strong>
+                        <small className="muted">{dateTime(a.createdAt)}</small>
+                      </div>
+                      <small>
+                        {a.actor}
+                        {a.detail ? ` · ${a.detail}` : ""}
+                      </small>
+                    </div>
+                  ))
+                ) : (
+                  <p className="muted">
+                    Các quyết định duyệt và thao tác sẽ xuất hiện tại đây.
+                  </p>
+                )}
+              </section>
+            </div>
           </div>
         )
       )}

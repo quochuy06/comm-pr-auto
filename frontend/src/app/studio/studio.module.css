@@ -1,0 +1,77 @@
+.columns {
+  align-items: start;
+}
+.placeholder {
+  text-align: center;
+  color: var(--muted);
+}
+.placeholder svg {
+  margin-bottom: 20px;
+  border-radius: 12px;
+}
+.placeholder h3 {
+  margin-bottom: 6px;
+  color: var(--text);
+}
+.placeholder p {
+  max-width: 40ch;
+  margin: 0 auto;
+}
+.player {
+  width: 100%;
+  max-height: 65vh;
+  border-radius: 12px;
+  background: var(--text);
+}
+.videoStatus {
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.job {
+  padding-block: 16px;
+  border-top: 1px solid var(--border);
+}
+.job > div + div,
+.job > div + p {
+  margin-top: 12px;
+}
+.scriptForm label {
+  display: block;
+}
+.scriptForm label:first-child:has(:disabled) {
+  margin-bottom: 8px;
+}
+
+/* Present the same queue fields as labelled rows in the narrow PR rail. */
+.outbox thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.outbox :is(table, tbody, tr, td) {
+  display: block;
+}
+.outbox tr {
+  border-top: 1px solid var(--border);
+  padding: 12px 0;
+}
+.outbox td {
+  padding: 6px 0;
+  border: none;
+}
+.outbox td::before {
+  display: block;
+  margin-bottom: 2px;
+  content: attr(data-label);
+  font-weight: 600;
+  color: var(--muted);
+}
+.outbox form {
+  margin-top: 10px;
+}
+.outbox form button {
+  margin-top: 8px;
+}

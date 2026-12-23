@@ -50,7 +50,7 @@ export const label = (value: string) => labels[value] || value;
 export function Badge({ value }: { value: string }) {
   return (
     <span
-      className={`badge ${["APPROVED", "SUCCEEDED", "COMPLETED", "LOW", "POSITIVE", "RESOLVED", "VERIFIED", "DONE", "READY_TO_SEND", "SENT"].includes(value) ? "good" : ["FAILED", "HIGH", "CRISIS", "NEGATIVE", "REJECTED", "CRISIS_ALERT", "NEEDS_HUMAN"].includes(value) ? "danger" : ""}`}
+      className={`badge ${["APPROVED", "SUCCEEDED", "COMPLETED", "LOW", "POSITIVE", "RESOLVED", "VERIFIED", "DONE", "READY_TO_SEND", "SENT"].includes(value) ? "good" : ["FAILED", "HIGH", "CRISIS", "NEGATIVE", "REJECTED", "CRISIS_ALERT", "NEEDS_HUMAN"].includes(value) ? "danger" : ["PENDING", "PENDING_APPROVAL", "QUEUED", "MEDIUM", "UNCERTAIN", "PARTIAL"].includes(value) ? "warn" : ""}`}
     >
       {label(value)}
     </span>

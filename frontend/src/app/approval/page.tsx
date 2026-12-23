@@ -1,6 +1,10 @@
 "use client";
 import { useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
+import { Check, FileText, ShieldAlert } from "lucide-react";
+import { ReviewQueue } from "./review-queue";
+import styles from "./review.module.css";
 import { useResource, send, errorMessage } from "@/lib/api";
 import type { Post, ReviewComment } from "@/lib/types";
 import {
@@ -25,6 +29,11 @@ function PostReview({
   canReview: boolean;
 }) {
   const [busy, setBusy] = useState(false);
+  const disabled =
+    !canReview ||
+    busy ||
+    post.status === "DRAFT" ||
+    post.imageReviewStatus === "PENDING";
   const [error, setError] = useState("");
   async function act(action: string, body: unknown = {}) {
     setBusy(true);
@@ -51,7 +60,32 @@ function PostReview({
         <Badge value={post.status} />
       </div>
       <Notice error={error} />
-      <div className="grid two">
+      <fieldset disabled={disabled}>
+        <div className="field">
+          <label htmlFor={`headline-${post.id}`}>Tiêu đề</label>
+          <input
+            form={`approve-${post.id}`}
+            id={`headline-${post.id}`}
+            name="headline"
+            defaultValue={post.headline || ""}
+            required
+            maxLength={500}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor={`content-${post.id}`}>Nội dung</label>
+          <textarea
+            form={`approve-${post.id}`}
+            id={`content-${post.id}`}
+            name="content"
+            defaultValue={post.content || ""}
+            rows={5}
+            required
+            maxLength={12000}
+          />
+        </div>
+      </fieldset>
+      <div className="stack">
         <div>
           <Banner key={post.bannerUrl} src={post.bannerUrl} alt={post.topic} />
           <div className="row wrap mt">
@@ -71,6 +105,7 @@ function PostReview({
           )}
         </div>
         <form
+          id={`approve-${post.id}`}
           onSubmit={(e) => {
             e.preventDefault();
             void act(
@@ -79,35 +114,7 @@ function PostReview({
             );
           }}
         >
-          <fieldset
-            disabled={
-              !canReview ||
-              busy ||
-              post.status === "DRAFT" ||
-              post.imageReviewStatus === "PENDING"
-            }
-          >
-            <div className="field">
-              <label htmlFor={`headline-${post.id}`}>Tiêu đề</label>
-              <input
-                id={`headline-${post.id}`}
-                name="headline"
-                defaultValue={post.headline || ""}
-                required
-                maxLength={500}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor={`content-${post.id}`}>Nội dung</label>
-              <textarea
-                id={`content-${post.id}`}
-                name="content"
-                defaultValue={post.content || ""}
-                rows={8}
-                required
-                maxLength={12000}
-              />
-            </div>
+          <fieldset disabled={disabled}>
             <div className="field">
               <label htmlFor={`banner-${post.id}`}>URL banner</label>
               <input
@@ -123,11 +130,11 @@ function PostReview({
                 duyệt.
               </p>
             </div>
-            <button className="btn" disabled={busy}>
-              Duyệt bài để lên lịch
-            </button>
           </fieldset>
-          <div className="row wrap mt">
+          <p className="notice info">
+            Sau khi duyệt, bài viết cần được đặt lịch trước khi đăng.
+          </p>
+          <div className="row between wrap mt">
             {canReview && (
               <button
                 disabled={busy}
@@ -141,6 +148,9 @@ function PostReview({
             <Link className="btn secondary" href="/studio">
               Mở Studio
             </Link>
+            <button className="btn" disabled={disabled}>
+              <Check size={18} aria-hidden="true" /> Duyệt bài để lên lịch
+            </button>
           </div>
           {post.status === "DRAFT" && (
             <p className="hint mt">
@@ -193,8 +203,14 @@ function CommentReview({
         <Badge value={c.risk} />
         <Badge value={c.analysisStatus} />
       </div>
-      <p className="prose-content mt">{c.text}</p>
-      <p className="hint">Nguồn: {c.source === "FACEBOOK" ? "Facebook Page · phản hồi sẽ được gửi công khai sau khi duyệt" : "Mô phỏng"}{c.remoteDeleted ? " · Bình luận đã bị xóa" : ""}</p>
+      <blockquote className={styles.quote}>{c.text}</blockquote>
+      <p className="hint">
+        Nguồn:{" "}
+        {c.source === "FACEBOOK"
+          ? "Facebook Page · phản hồi sẽ được gửi công khai sau khi duyệt"
+          : "Mô phỏng"}
+        {c.remoteDeleted ? " · Bình luận đã bị xóa" : ""}
+      </p>
       <FacebookReplyDelivery comment={c} refresh={refresh} />
       <Notice error={error} />
       <p className="hint mb">{c.reason || "Chờ kết quả phân tích."}</p>
@@ -204,7 +220,14 @@ function CommentReview({
             e.preventDefault();
             void act("reply", {
               replyText: new FormData(e.currentTarget).get("replyText"),
-              ...(c.source === "FACEBOOK" ? { confirmFacebook: new FormData(e.currentTarget).get("confirmFacebook") === "on", sourceHash: c.sourceHash } : {}),
+              ...(c.source === "FACEBOOK"
+                ? {
+                    confirmFacebook:
+                      new FormData(e.currentTarget).get("confirmFacebook") ===
+                      "on",
+                    sourceHash: c.sourceHash,
+                  }
+                : {}),
             });
           }}
         >
@@ -218,10 +241,23 @@ function CommentReview({
             required
             disabled={!canReview || busy}
           />
-          {c.source === "FACEBOOK" && <label className="mt"><input type="checkbox" name="confirmFacebook" required disabled={!canReview || busy} /> Tôi đã kiểm tra nội dung và xác nhận gửi phản hồi công khai lên Facebook.</label>}
+          {c.source === "FACEBOOK" && (
+            <label className="check-row mt">
+              <input
+                type="checkbox"
+                name="confirmFacebook"
+                required
+                disabled={!canReview || busy}
+              />{" "}
+              Tôi đã kiểm tra nội dung và xác nhận gửi phản hồi công khai lên
+              Facebook.
+            </label>
+          )}
           <div className="row wrap mt">
             <button disabled={!canReview || busy} className="btn">
-              {c.source === "FACEBOOK" ? "Duyệt và gửi Facebook" : "Duyệt phản hồi"}
+              {c.source === "FACEBOOK"
+                ? "Duyệt và gửi Facebook"
+                : "Duyệt phản hồi"}
             </button>
             <button
               disabled={!canReview || busy}
@@ -258,7 +294,13 @@ export default function ApprovalPage() {
     ) || [];
   const pendingComments =
     comments.data?.filter(
-      (c) => !c.remoteDeleted && (c.replyStatus === "PENDING" || c.analysisStatus === "FAILED" || ["PENDING", "SENDING", "FAILED", "UNCERTAIN"].includes(c.facebookReply?.status || "")),
+      (c) =>
+        !c.remoteDeleted &&
+        (c.replyStatus === "PENDING" ||
+          c.analysisStatus === "FAILED" ||
+          ["PENDING", "SENDING", "FAILED", "UNCERTAIN"].includes(
+            c.facebookReply?.status || "",
+          )),
     ) || [];
   return (
     <>
@@ -270,18 +312,20 @@ export default function ApprovalPage() {
       <div className="tabs">
         <button
           className={tab === "posts" ? "active" : ""}
+          aria-pressed={tab === "posts"}
           onClick={() => setTab("posts")}
         >
           Bài PR ({pendingPosts.length})
         </button>
         <button
           className={tab === "comments" ? "active" : ""}
+          aria-pressed={tab === "comments"}
           onClick={() => setTab("comments")}
         >
           Phản hồi bình luận ({pendingComments.length})
         </button>
         <Link className="btn secondary" href="/alerts">
-          Thông cáo khủng hoảng
+          <ShieldAlert size={18} aria-hidden="true" /> Thông cáo khủng hoảng
         </Link>
       </div>
       <div className="stack">
@@ -290,26 +334,47 @@ export default function ApprovalPage() {
         )}
         {tab === "posts" ? (
           pendingPosts.length ? (
-            pendingPosts.map((p) => (
-              <PostReview
-                key={
-                  p.id +
-                  p.status +
-                  (p.bannerUrl || "") +
-                  (p.headline || "") +
-                  (p.content || "")
-                }
-                post={p}
-                refresh={posts.refresh}
-                canReview={canReview}
-              />
-            ))
+            <ReviewQueue
+              key="posts"
+              title="Bài trong hàng đợi"
+              items={pendingPosts.map((p) => ({
+                id: p.id,
+                title: p.topic,
+                subtitle: `${p.status === "DRAFT" ? "Đang soạn" : "Chờ duyệt"} · ${dateTime(p.createdAt)}`,
+                icon: p.bannerUrl ? (
+                  <Image
+                    src={p.bannerUrl}
+                    alt=""
+                    width={58}
+                    height={42}
+                    unoptimized
+                  />
+                ) : (
+                  <FileText size={19} />
+                ),
+                detail: (
+                  <PostReview
+                    key={
+                      p.id +
+                      p.status +
+                      (p.bannerUrl || "") +
+                      (p.headline || "") +
+                      (p.content || "")
+                    }
+                    post={p}
+                    refresh={posts.refresh}
+                    canReview={canReview}
+                  />
+                ),
+              }))}
+            />
           ) : (
             <Empty>
               {posts.loading ? "Đang tải…" : "Không có bài viết chờ duyệt."}
             </Empty>
           )
-        ) : pendingComments.length ? (
+        ) : /* Keep evidence targets visible for the summary’s #comment links. */
+        pendingComments.length ? (
           pendingComments.map((c) => (
             <CommentReview
               key={c.id + c.replyStatus + c.analysisStatus + c.sourceHash}

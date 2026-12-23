@@ -1,5 +1,8 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
+import { ArrowRight, ShieldAlert } from "lucide-react";
+import styles from "../approval/review.module.css";
 import { useResource, send, errorMessage } from "@/lib/api";
 import type { Alert, Job } from "@/lib/types";
 import { PageTitle, Notice, Badge, Empty, dateTime } from "@/components/ui";
@@ -36,128 +39,144 @@ function AlertCard({
     }
   }
   return (
-    <article className="card">
-      <div className="row between wrap">
-        <div>
-          <h2>{a.post?.topic}</h2>
-          <small className="muted">{dateTime(a.createdAt)}</small>
+    <article className={styles.alertGrid}>
+      <section className="card">
+        <div className="row between wrap">
+          <div>
+            <h2>{a.post?.topic}</h2>
+            <small className="muted">{dateTime(a.createdAt)}</small>
+          </div>
+          <Badge value={a.status} />
         </div>
-        <Badge value={a.status} />
-      </div>
-      <Notice error={error} />
-      <p className="notice error mt">{a.trigger}</p>
-      {job && (
-        <div className="row wrap mb">
-          <span>Workflow:</span>
-          <Badge value={job.status} />
-          {job.error && <span className="muted">{job.error}</span>}
-        </div>
-      )}
-      <div className="grid two">
-        <section>
-          <h3>Bằng chứng kích hoạt</h3>
-          <p className="hint mb">
-            Các phản ánh bên dưới chưa được coi là sự thật đã xác minh.
-          </p>
-          {a.evidence.map((c) => (
-            <blockquote className="evidence" key={c.id}>
-              <p className="prose-content">{c.text}</p>
-              <Badge value={c.sentiment} />
-            </blockquote>
-          ))}
-          {a.summary && (
-            <>
-              <h3 className="mt">Tóm tắt AI</h3>
-              <p className="prose-content">{a.summary}</p>
-            </>
-          )}
-          {a.analysisMeta && <div className="mt"><h3>Cần xác minh trước khi phát ngôn</h3><ol>{a.analysisMeta.verificationSteps.map((step, i) => <li key={i}>{step}</li>)}</ol><p className="hint">Bản nháp dẫn chiếu {a.analysisMeta.evidenceIds.length} phản ánh trong danh sách bằng chứng.</p></div>}
-          {a.actions?.length ? (
-            <>
-              <h3>Hành động đề xuất</h3>
-              <ol className="list-decimal pl-5">
-                {a.actions.map((action, i) => (
-                  <li key={i}>{action}</li>
-                ))}
-              </ol>
-            </>
-          ) : null}
-        </section>
-        <section>
-          <h3>Thông cáo phản hồi</h3>
-          {a.statement ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void act("approve", {
-                  statement: new FormData(e.currentTarget).get("statement"),
-                });
-              }}
-            >
-              <label htmlFor={`statement-${a.id}`} className="hint mb">
-                Kiểm tra dữ kiện và hiệu đính trước khi duyệt nội bộ.
-              </label>
-              <textarea
-                id={`statement-${a.id}`}
-                name="statement"
-                defaultValue={a.statement}
-                rows={12}
-                maxLength={12000}
-                required
-                disabled={!canReview || busy || a.status !== "PENDING_APPROVAL"}
-              />
-              <p className="hint mt">
-                Kiểm tra AI: {a.reviewReason || "Chưa có"}
-              </p>
-              {a.status === "PENDING_APPROVAL" && canReview && (
-                <div className="row wrap mt">
-                  <button className="btn" disabled={busy}>
-                    Duyệt thông cáo nội bộ
-                  </button>
-                  <button
-                    type="button"
-                    className="btn danger"
-                    disabled={busy}
-                    onClick={() => void act("reject")}
-                  >
-                    Từ chối
-                  </button>
-                </div>
-              )}
-            </form>
-          ) : (
-            <Empty>
-              Đang chờ bản nháp từ workflow khủng hoảng. Nếu có lỗi, hãy thử
-              lại.
-            </Empty>
-          )}
-          {canReview && (
-            <div className="row wrap mt">
-              {["OPEN", "PENDING_APPROVAL", "REJECTED"].includes(a.status) && (
-                <button
-                  className="btn secondary"
-                  disabled={busy || !!processing}
-                  onClick={() => void act("retry")}
-                >
-                  Soạn lại thông cáo
+        <Notice error={error} />
+        <p className="notice error row mt">
+          <ShieldAlert size={18} aria-hidden="true" />
+          {a.trigger === "HIGH_RISK" ? "Rủi ro cao" : a.trigger}
+        </p>
+        {job && (
+          <div className="row wrap mb">
+            <span>Workflow:</span>
+            <Badge value={job.status} />
+            {job.error && <span className="muted">{job.error}</span>}
+          </div>
+        )}
+        <h3>Bằng chứng kích hoạt · {a.evidence.length}</h3>
+        <p className="hint mb">
+          Các phản ánh bên dưới chưa được coi là sự thật đã xác minh.
+        </p>
+        {a.evidence.map((c) => (
+          <blockquote className={styles.quote} key={c.id}>
+            <p className="prose-content">{c.text}</p>
+            <Badge value={c.sentiment} />
+          </blockquote>
+        ))}
+        {a.summary && (
+          <div className={styles.summary}>
+            <h3>Tóm tắt AI</h3>
+            <p>{a.summary}</p>
+          </div>
+        )}
+        {a.analysisMeta && (
+          <div className="mt">
+            <h3>Cần xác minh trước khi phát ngôn</h3>
+            <ol>
+              {a.analysisMeta.verificationSteps.map((step, i) => (
+                <li key={i}>{step}</li>
+              ))}
+            </ol>
+            <p className="hint">
+              Bản nháp dẫn chiếu {a.analysisMeta.evidenceIds.length} phản ánh
+              trong danh sách bằng chứng.
+            </p>
+          </div>
+        )}
+        {a.actions?.length ? (
+          <>
+            <h3>Hành động đề xuất</h3>
+            <ol className="list-decimal pl-5">
+              {a.actions.map((action, i) => (
+                <li key={i}>{action}</li>
+              ))}
+            </ol>
+          </>
+        ) : null}
+        <Link className="btn secondary mt" href="/replies">
+          Xem phản hồi <ArrowRight size={16} aria-hidden="true" />
+        </Link>
+      </section>
+      <section className="card">
+        <h2>Thông cáo phản hồi</h2>
+        {a.statement ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void act("approve", {
+                statement: new FormData(e.currentTarget).get("statement"),
+              });
+            }}
+          >
+            <label htmlFor={`statement-${a.id}`} className="hint mb">
+              Kiểm tra dữ kiện và hiệu đính trước khi duyệt nội bộ.
+            </label>
+            <textarea
+              id={`statement-${a.id}`}
+              name="statement"
+              defaultValue={a.statement}
+              rows={8}
+              maxLength={12000}
+              required
+              disabled={!canReview || busy || a.status !== "PENDING_APPROVAL"}
+            />
+            <p className="hint mt">
+              Kiểm tra AI: {a.reviewReason || "Chưa có"}
+            </p>
+            {a.status === "PENDING_APPROVAL" && canReview && (
+              <div className="row wrap mt">
+                <button className="btn" disabled={busy}>
+                  Duyệt thông cáo nội bộ
                 </button>
-              )}
-              {a.status !== "RESOLVED" && (
                 <button
-                  className="btn secondary"
+                  type="button"
+                  className="btn danger"
                   disabled={busy}
-                  onClick={() => void act("resolve")}
+                  onClick={() => void act("reject")}
                 >
-                  Đánh dấu đã xử lý
+                  Từ chối
                 </button>
-              )}
-            </div>
-          )}
-          <p className="hint mt">
-            Thông cáo khủng hoảng không bao giờ được AI tự đăng.
-          </p>
-        </section>
-      </div>
+              </div>
+            )}
+          </form>
+        ) : (
+          <Empty>
+            Đang chờ bản nháp từ workflow khủng hoảng. Nếu có lỗi, hãy thử lại.
+          </Empty>
+        )}
+        {canReview && (
+          <div className="row wrap mt">
+            {["OPEN", "PENDING_APPROVAL", "REJECTED"].includes(a.status) && (
+              <button
+                className="btn secondary"
+                disabled={busy || !!processing}
+                onClick={() => void act("retry")}
+              >
+                Soạn lại thông cáo
+              </button>
+            )}
+            {a.status !== "RESOLVED" && (
+              <button
+                className="btn secondary"
+                disabled={busy}
+                onClick={() => void act("resolve")}
+              >
+                Đánh dấu đã xử lý
+              </button>
+            )}
+          </div>
+        )}
+        <p className="hint mt">
+          Thông cáo khủng hoảng luôn cần người duyệt. AI không được tự đăng.
+        </p>
+      </section>
     </article>
   );
 }
@@ -174,17 +193,18 @@ export default function AlertsPage() {
     <>
       <PageTitle
         title="Cảnh báo rủi ro"
-        description="Theo dõi tín hiệu nghiêm trọng, xác minh tình huống và duyệt thông cáo phản hồi."
-      />
+        description="Xác minh bằng chứng trước khi duyệt thông cáo phản hồi."
+      >
+        <label className="check-row btn secondary">
+          <input
+            type="checkbox"
+            checked={showResolved}
+            onChange={(e) => setShowResolved(e.target.checked)}
+          />
+          Hiển thị cả cảnh báo đã xử lý
+        </label>
+      </PageTitle>
       <Notice error={error || jobs.error} />
-      <label className="check-row mb">
-        <input
-          type="checkbox"
-          checked={showResolved}
-          onChange={(e) => setShowResolved(e.target.checked)}
-        />
-        Hiển thị cả cảnh báo đã xử lý
-      </label>
       <div className="stack">
         {alerts.length ? (
           alerts.map((a) => (
