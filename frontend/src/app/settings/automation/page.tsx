@@ -71,29 +71,31 @@ function ChannelModesSection() {
     loading,
     refresh,
   } = useResource<ChannelModes>(admin ? "/automation/channels" : null);
-  const [busy, setBusy] = useState("");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const comment = data?.channels.find((ch) => ch.channel === "COMMENT");
+  const messenger = data?.channels.find((ch) => ch.channel === "MESSENGER");
+  const commonMode = comment?.mode === messenger?.mode ? comment?.mode : "";
 
-  async function save(
-    pageId: string,
-    channel: Channel,
-    mode: Mode,
-    expectedVersion: number,
-  ) {
-    setBusy(channel);
+  async function save(mode: Mode) {
+    if (!data || !comment || !messenger || busy || !mode) return;
+    setBusy(true);
     setError("");
     setNotice("");
     try {
       await send(
-        `/automation/channels/${channel}?pageId=${encodeURIComponent(pageId)}`,
+        `/automation/channels?pageId=${encodeURIComponent(data.pageId)}`,
         "PATCH",
         {
           mode,
-          expectedVersion,
+          expectedVersions: {
+            COMMENT: comment.version,
+            MESSENGER: messenger.version,
+          },
         },
       );
-      setNotice(`Đã lưu chế độ tự động cho kênh ${channelLabel[channel]}.`);
+      setNotice("Đã lưu chế độ chung cho bình luận Facebook và Messenger.");
       refresh();
     } catch (e) {
       const msg = errorMessage(e);
@@ -102,7 +104,7 @@ function ChannelModesSection() {
         setError("Cấu hình đã thay đổi, vui lòng thử lại");
       else setError(msg);
     } finally {
-      setBusy("");
+      setBusy(false);
     }
   }
 
@@ -110,12 +112,12 @@ function ChannelModesSection() {
     <div className={styles.split}>
       <section className={`card ${styles.channels}`}>
         <div className="row wrap between">
-          <h2>Chế độ theo kênh</h2>
+          <h2>AI trả lời tự động</h2>
           {admin && (
             <button
               className={styles.link}
               type="button"
-              disabled={busy !== "" || loading}
+              disabled={busy || loading}
               onClick={refresh}
             >
               <RefreshCw size={16} aria-hidden /> Tải lại
@@ -125,61 +127,48 @@ function ChannelModesSection() {
         <Notice error={error || loadError} message={notice} />
         {!admin ? (
           <p className="notice info">
-            Chỉ quản trị viên được xem và thay đổi chế độ tự động theo kênh.
+            Chỉ quản trị viên được xem và thay đổi chế độ trả lời chung.
           </p>
         ) : loading ? (
           <p>Đang tải cấu hình kênh…</p>
-        ) : !data ? (
+        ) : !data || !comment || !messenger ? (
           <Empty>Chưa tải được cấu hình kênh. Hãy bấm Tải lại.</Empty>
         ) : (
           <>
-            {data.channels.map((ch) => (
-              <form
-                key={`${data.pageId}-${ch.channel}-${ch.version}`}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const mode = new FormData(e.currentTarget).get(
-                    "mode",
-                  ) as Mode;
-                  void save(data.pageId, ch.channel, mode, ch.version);
-                }}
-              >
-                <fieldset disabled={busy !== ""} style={fieldsetStyle}>
-                  <div className="field">
-                    <label htmlFor={`mode-${ch.channel}`}>
-                      {channelLabel[ch.channel]}
-                      <small>
-                        {ch.channel === "COMMENT"
-                          ? "Phản hồi công khai dưới bài đăng"
-                          : "Tin nhắn riêng của khách"}
-                      </small>
-                    </label>
-                    <select
-                      id={`mode-${ch.channel}`}
-                      name="mode"
-                      defaultValue={ch.mode}
-                    >
-                      <option value="OFF">{modeLabel.OFF}</option>
-                      <option value="SEMI_AUTO">{modeLabel.SEMI_AUTO}</option>
-                      <option value="AUTO">{modeLabel.AUTO}</option>
-                    </select>
-                  </div>
-                  <div className="row between wrap">
-                    <span className="hint">Phiên bản {ch.version}</span>
-                    <button
-                      className="btn"
-                      type="submit"
-                      aria-label={`Lưu chế độ ${channelLabel[ch.channel]}`}
-                    >
-                      <Save size={16} aria-hidden />
-                      {busy === ch.channel ? "Đang lưu…" : "Lưu chế độ"}
-                    </button>
-                  </div>
-                </fieldset>
-              </form>
-            ))}
+            <form
+              key={`${data.pageId}-${comment.version}-${messenger.version}`}
+              onSubmit={(e) => {
+                e.preventDefault();
+                void save(new FormData(e.currentTarget).get("mode") as Mode);
+              }}
+            >
+              <fieldset disabled={busy} style={fieldsetStyle}>
+                <div className="field">
+                  <label htmlFor="reply-mode">
+                    Bình luận Facebook và tin nhắn Messenger
+                  </label>
+                  {!commonMode && (
+                    <p className="notice warn">
+                      Bình luận đang ở chế độ “{modeLabel[comment.mode]}”,
+                      Messenger ở chế độ “{modeLabel[messenger.mode]}”.
+                      Hãy chọn chế độ chung trước khi lưu.
+                    </p>
+                  )}
+                  <select id="reply-mode" name="mode" defaultValue={commonMode} required>
+                    {!commonMode && <option value="" disabled>Chọn chế độ chung</option>}
+                    <option value="OFF">{modeLabel.OFF}</option>
+                    <option value="SEMI_AUTO">{modeLabel.SEMI_AUTO}</option>
+                    <option value="AUTO">{modeLabel.AUTO}</option>
+                  </select>
+                </div>
+                <button className="btn" type="submit">
+                  <Save size={16} aria-hidden />
+                  {busy ? "Đang lưu…" : "Lưu cho cả hai kênh"}
+                </button>
+              </fieldset>
+            </form>
             <div className="notice info mt">
-              Tắt để dừng tự động hóa trên kênh. Chọn AI soạn chờ duyệt để người
+              Tắt để dừng AI trên cả hai kênh. Chọn AI soạn chờ duyệt để người
               duyệt quyết định gửi. Khi chọn Tự gửi, hệ thống chỉ gửi nếu đủ
               điều kiện an toàn.
             </div>
@@ -880,7 +869,7 @@ function BrandVoiceSection() {
 const sections = [
   {
     id: "channels",
-    label: "Chế độ theo kênh",
+    label: "AI trả lời tự động",
     content: <ChannelModesSection />,
   },
   { id: "brand", label: "Giọng thương hiệu", content: <BrandVoiceSection /> },

@@ -37,6 +37,29 @@ test("Advice channel persistence, CAS, role protection and stale claim guard", {
       users.push(user.id);
       const res=await fetch(`http://127.0.0.1:${server.address().port}/api/automation/channels/MESSENGER`,{method:"PATCH",headers:{"Content-Type":"application/json",Cookie:`comm_session=${token}`},body:JSON.stringify({mode:"SEMI_AUTO",expectedVersion:0})});
       assert.equal(res.status,role === "ADMIN" ? 200 : 403);
+      const saveBoth = (expectedVersions, mode = "AUTO") =>
+        fetch(`http://127.0.0.1:${server.address().port}/api/automation/channels?pageId=${pageId}`, {
+          method: "PATCH", headers: {"Content-Type":"application/json", Cookie:`comm_session=${token}`},
+          body: JSON.stringify({ mode, expectedVersions }),
+        });
+      const versions = { COMMENT: 2, MESSENGER: 1 };
+      if (role !== "ADMIN") {
+        assert.equal((await saveBoth(versions)).status, 403);
+        continue;
+      }
+      assert.equal((await saveBoth({ COMMENT: 2 })).status, 400);
+      assert.equal((await saveBoth(versions, "INVALID")).status, 400);
+      const before = await channelModes(db, pageId);
+      assert.equal((await saveBoth({ COMMENT: 2, MESSENGER: 9 })).status, 409);
+      assert.deepEqual(await channelModes(db, pageId), before);
+      assert.equal((await saveBoth(versions)).status, 200);
+      const saved = await channelModes(db, pageId);
+      assert.deepEqual(saved.channels.map(c => [c.channel, c.mode, c.version]),
+        [["COMMENT", "AUTO", 3], ["MESSENGER", "AUTO", 2]]);
+      assert.equal((await saveBoth(versions, "OFF")).status, 409);
+      assert.deepEqual(await channelModes(db, pageId), saved);
+      assert.equal(await db.auditLog.count({where:{actor:user.email,action:"AUTOMATION_CHANNEL_UPDATED"}}),3);
+      assert.deepEqual(await db.facebookAutomation.findMany(),baseline);
     }
     assert.equal(await db.auditLog.count({where:{actor}}),2);
   } finally {

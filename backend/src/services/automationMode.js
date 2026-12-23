@@ -33,34 +33,56 @@ export const adviceRuntimeEnabled = () => process.env.REPLY_ADVICE_ENABLED === "
 
 export async function channelModes(db, pageId) {
   const saved = await db.automationChannel.findMany({ where: { pageId } });
-  return { pageId, channels: ["COMMENT", "MESSENGER"].map(channel =>
+  return { pageId, channels: channels.map(channel =>
     saved.find(row => row.channel === channel) || { channel, mode: "OFF", version: 0 }),
     // Advice activation never changes the independent fixed greeting worker.
     adviceRuntimeEnabled: adviceRuntimeEnabled() };
 }
 
+const channels = ["COMMENT", "MESSENGER"];
+const validVersion = value => Number.isSafeInteger(value) && value >= 0;
+
 export async function updateChannelMode(db, pageId, channel, input, actor) {
-  if (!["COMMENT", "MESSENGER"].includes(channel) || !input ||
+  if (!channels.includes(channel) || !input ||
       Object.keys(input).some(k => !["mode", "expectedVersion"].includes(k)) ||
-      !["OFF", "SEMI_AUTO", "AUTO"].includes(input.mode) ||
-      !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0)
+      !validVersion(input.expectedVersion))
     throw new HttpError(400, "Cấu hình kênh không hợp lệ.");
+  const [row] = await saveModes(db, pageId, input.mode, [[channel, input.expectedVersion]], actor);
+  return row;
+}
+
+export async function updateBothChannelModes(db, pageId, input, actor) {
+  const versions = input?.expectedVersions;
+  if (!versions || Object.keys(input).some(k => !["mode", "expectedVersions"].includes(k)) ||
+      Object.keys(versions).length !== channels.length ||
+      !channels.every(channel => validVersion(versions[channel])))
+    throw new HttpError(400, "Cần phiên bản của cả hai kênh.");
+  return saveModes(db, pageId, input.mode, channels.map(c => [c, versions[c]]), actor);
+}
+
+async function saveModes(db, pageId, mode, entries, actor) {
+  if (!["OFF", "SEMI_AUTO", "AUTO"].includes(mode))
+    throw new HttpError(400, "Chế độ không hợp lệ.");
   try {
     return await db.$transaction(async tx => {
-      let row;
-      if (input.expectedVersion === 0) {
-        row = await tx.automationChannel.create({ data: { pageId, channel, mode: input.mode } });
-      } else {
-        const updated = await tx.automationChannel.updateMany({
-          where: { pageId, channel, version: input.expectedVersion },
-          data: { mode: input.mode, version: { increment: 1 } },
-        });
-        if (!updated.count) throw new HttpError(409, "Cấu hình đã đổi. Hãy tải lại.");
-        row = await tx.automationChannel.findUnique({ where: { pageId_channel: { pageId, channel } } });
+      const rows = [];
+      for (const [channel, expectedVersion] of entries) {
+        let row;
+        if (expectedVersion === 0) {
+          row = await tx.automationChannel.create({ data: { pageId, channel, mode } });
+        } else {
+          const updated = await tx.automationChannel.updateMany({
+            where: { pageId, channel, version: expectedVersion },
+            data: { mode, version: { increment: 1 } },
+          });
+          if (!updated.count) throw new HttpError(409, "Cấu hình đã đổi. Hãy tải lại.");
+          row = await tx.automationChannel.findUnique({ where: { pageId_channel: { pageId, channel } } });
+        }
+        await tx.auditLog.create({ data: { actor, action: "AUTOMATION_CHANNEL_UPDATED", entityId: row.id,
+          detail: JSON.stringify({ pageId, channel, mode: row.mode, version: row.version }) } });
+        rows.push(row);
       }
-      await tx.auditLog.create({ data: { actor, action: "AUTOMATION_CHANNEL_UPDATED", entityId: row.id,
-        detail: JSON.stringify({ pageId, channel, mode: row.mode, version: row.version }) } });
-      return row;
+      return rows;
     });
   } catch (e) {
     if (e.code === "P2002") throw new HttpError(409, "Cấu hình đã đổi. Hãy tải lại.");
