@@ -1,0 +1,26 @@
+.entry {
+  padding: 16px 0;
+  border-top: 1px solid var(--border);
+}
+.entry:last-child {
+  padding-bottom: 0;
+}
+.entry p, .connection {
+  font-size: 14px;
+  margin-top: 6px;
+}
+.connection {
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--bg);
+}
+.schedule p a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.schedule select {
+  text-overflow: ellipsis;
+}
+.plans {
+  align-items: start;
+}

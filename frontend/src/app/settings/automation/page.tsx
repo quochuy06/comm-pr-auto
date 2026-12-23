@@ -1,4 +1,6 @@
 "use client";
+import { RefreshCw, Save, ShieldCheck } from "lucide-react";
+import styles from "../settings.module.css";
 import { useState } from "react";
 import { send, errorMessage, useResource } from "@/lib/api";
 import { useAuth } from "@/components/shell";
@@ -73,15 +75,24 @@ function ChannelModesSection() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  async function save(pageId: string, channel: Channel, mode: Mode, expectedVersion: number) {
+  async function save(
+    pageId: string,
+    channel: Channel,
+    mode: Mode,
+    expectedVersion: number,
+  ) {
     setBusy(channel);
     setError("");
     setNotice("");
     try {
-      await send(`/automation/channels/${channel}?pageId=${encodeURIComponent(pageId)}`, "PATCH", {
-        mode,
-        expectedVersion,
-      });
+      await send(
+        `/automation/channels/${channel}?pageId=${encodeURIComponent(pageId)}`,
+        "PATCH",
+        {
+          mode,
+          expectedVersion,
+        },
+      );
       setNotice(`Đã lưu chế độ tự động cho kênh ${channelLabel[channel]}.`);
       refresh();
     } catch (e) {
@@ -96,73 +107,122 @@ function ChannelModesSection() {
   }
 
   return (
-    <section className="card">
-      <h2>Chế độ tự động theo kênh</h2>
-      <p className="hint">
-        Tắt: không tự động hành động. AI soạn chờ duyệt: hệ thống soạn nội dung
-        nhưng người duyệt quyết định gửi. Tự gửi: hệ thống tự gửi khi đủ điều
-        kiện an toàn. Mẫu chào cố định có cấu hình riêng và hệ thống kiểm tra để tránh trả lời trùng.
-      </p>
-      <Notice error={error || loadError} message={notice} />
-      {!admin ? (
-        <p className="notice">
-          Chỉ quản trị viên được xem và thay đổi chế độ tự động theo kênh.
-        </p>
-      ) : loading ? (
-        <p>Đang tải cấu hình kênh…</p>
-      ) : !data ? (
-        <Empty>Chưa tải được cấu hình kênh. Hãy bấm Tải lại.</Empty>
-      ) : (
-        <>
-          <p className="hint">Page đang áp dụng {data.pageId}</p>
-          <Notice
-            message={data.adviceRuntimeEnabled
-              ? "Xử lý phản hồi tư vấn đang hoạt động."
-              : "Xử lý phản hồi tư vấn đang tắt trên máy chủ. Bạn vẫn có thể lưu cấu hình."}
-          />
-          {data.channels.map((ch) => (
-            <form
-              key={`${data.pageId}-${ch.channel}-${ch.version}`}
-              onSubmit={(e) => {
-                e.preventDefault();
-                const mode = new FormData(e.currentTarget).get(
-                  "mode",
-                ) as Mode;
-                void save(data.pageId, ch.channel, mode, ch.version);
-              }}
+    <div className={styles.split}>
+      <section className={`card ${styles.channels}`}>
+        <div className="row wrap between">
+          <h2>Chế độ theo kênh</h2>
+          {admin && (
+            <button
+              className={styles.link}
+              type="button"
+              disabled={busy !== "" || loading}
+              onClick={refresh}
             >
-              <fieldset disabled={busy !== ""} style={fieldsetStyle}>
-                <h3>{channelLabel[ch.channel]}</h3>
-                <div className="field">
-                  <label htmlFor={`mode-${ch.channel}`}>Chế độ</label>
-                  <select
-                    id={`mode-${ch.channel}`}
-                    name="mode"
-                    defaultValue={ch.mode}
-                  >
-                    <option value="OFF">{modeLabel.OFF}</option>
-                    <option value="SEMI_AUTO">{modeLabel.SEMI_AUTO}</option>
-                    <option value="AUTO">{modeLabel.AUTO}</option>
-                  </select>
-                </div>
-                <button className="btn" type="submit">
-                  {busy === ch.channel ? "Đang lưu…" : "Lưu chế độ"}
-                </button>
-                <p className="hint">Phiên bản cấu hình: {ch.version}</p>
-              </fieldset>
-            </form>
-          ))}
-          <button
-            className="btn secondary"
-            type="button"
-            disabled={busy !== ""}
-            onClick={refresh}
-          >
-            Tải lại
-          </button>
-        </>
-      )}
-    </section>
+              <RefreshCw size={16} aria-hidden /> Tải lại
+            </button>
+          )}
+        </div>
+        <Notice error={error || loadError} message={notice} />
+        {!admin ? (
+          <p className="notice info">
+            Chỉ quản trị viên được xem và thay đổi chế độ tự động theo kênh.
+          </p>
+        ) : loading ? (
+          <p>Đang tải cấu hình kênh…</p>
+        ) : !data ? (
+          <Empty>Chưa tải được cấu hình kênh. Hãy bấm Tải lại.</Empty>
+        ) : (
+          <>
+            {data.channels.map((ch) => (
+              <form
+                key={`${data.pageId}-${ch.channel}-${ch.version}`}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const mode = new FormData(e.currentTarget).get(
+                    "mode",
+                  ) as Mode;
+                  void save(data.pageId, ch.channel, mode, ch.version);
+                }}
+              >
+                <fieldset disabled={busy !== ""} style={fieldsetStyle}>
+                  <div className="field">
+                    <label htmlFor={`mode-${ch.channel}`}>
+                      {channelLabel[ch.channel]}
+                      <small>
+                        {ch.channel === "COMMENT"
+                          ? "Phản hồi công khai dưới bài đăng"
+                          : "Tin nhắn riêng của khách"}
+                      </small>
+                    </label>
+                    <select
+                      id={`mode-${ch.channel}`}
+                      name="mode"
+                      defaultValue={ch.mode}
+                    >
+                      <option value="OFF">{modeLabel.OFF}</option>
+                      <option value="SEMI_AUTO">{modeLabel.SEMI_AUTO}</option>
+                      <option value="AUTO">{modeLabel.AUTO}</option>
+                    </select>
+                  </div>
+                  <div className="row between wrap">
+                    <span className="hint">Phiên bản {ch.version}</span>
+                    <button
+                      className="btn"
+                      type="submit"
+                      aria-label={`Lưu chế độ ${channelLabel[ch.channel]}`}
+                    >
+                      <Save size={16} aria-hidden />
+                      {busy === ch.channel ? "Đang lưu…" : "Lưu chế độ"}
+                    </button>
+                  </div>
+                </fieldset>
+              </form>
+            ))}
+            <div className="notice info mt">
+              Tắt để dừng tự động hóa trên kênh. Chọn AI soạn chờ duyệt để người
+              duyệt quyết định gửi. Khi chọn Tự gửi, hệ thống chỉ gửi nếu đủ
+              điều kiện an toàn.
+            </div>
+          </>
+        )}
+      </section>
+      <div className="stack">
+        <section className="card">
+          <h2 className="row">
+            <span className={styles.icon}>
+              <ShieldCheck size={18} aria-hidden />
+            </span>{" "}
+            Quy tắc an toàn
+          </h2>
+          <div className={styles.rules}>
+            <p>
+              Phản hồi nhạy cảm hoặc có rủi ro cần người duyệt. Thông cáo khủng
+              hoảng luôn cần người duyệt.
+            </p>
+            <p>
+              Mẫu chào cố định có cấu hình riêng. Hệ thống kiểm tra để tránh trả
+              lời trùng.
+            </p>
+          </div>
+        </section>
+        {admin && data && (
+          <section className={`card ${styles.runtime}`}>
+            <h3>Trạng thái máy chủ</h3>
+            <span
+              className={`badge ${data.adviceRuntimeEnabled ? "good" : "warn"}`}
+            >
+              {data.adviceRuntimeEnabled ? "Đang hoạt động" : "Đang tắt"}
+            </span>
+            <p>
+              {data.adviceRuntimeEnabled
+                ? "Máy chủ đang xử lý phản hồi tư vấn."
+                : "Máy chủ đang tắt xử lý phản hồi tư vấn. Bạn vẫn có thể lưu cấu hình."}
+            </p>
+            <p className="hint">Trang áp dụng · {data.pageId}</p>
+          </section>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -235,9 +295,7 @@ function KeywordRulesSection() {
         sourceDocId: rule.sourceDocId ?? "",
         active: !rule.active,
       });
-      setNotice(
-        `Đã ${rule.active ? "tắt" : "bật"} luật “${rule.keywordRaw}”.`,
-      );
+      setNotice(`Đã ${rule.active ? "tắt" : "bật"} luật “${rule.keywordRaw}”.`);
       refresh();
     } catch (err) {
       setError(errorMessage(err));
@@ -267,12 +325,11 @@ function KeywordRulesSection() {
     <section className="card">
       <h2>Luật từ khóa</h2>
       <p className="hint">
-        Luật chỉ định tuyến nội dung đến câu trả lời hoặc nguồn FAQ tham chiếu;
-        luật không tự gửi tin nhắn. Từ khóa được chuẩn hóa (bỏ dấu, hạ chữ
-        thường) khi khớp.
+        Luật tìm câu trả lời hoặc nguồn FAQ phù hợp. Khi so khớp, hệ thống bỏ
+        dấu và chuyển từ khóa thành chữ thường. Luật không tự gửi tin nhắn.
       </p>
       <Notice error={error || loadError} message={notice} />
-      <div className="row wrap">
+      <div className="row wrap mt mb">
         <button
           className="btn secondary"
           type="button"
@@ -374,6 +431,7 @@ function KeywordRulesSection() {
           </table>
         </div>
       )}
+      <hr className="divider" />
       <h3>{editing ? "Sửa luật từ khóa" : "Thêm luật từ khóa"}</h3>
       <form key={editing?.id || "new"} onSubmit={submit}>
         <fieldset disabled={busy || !admin} style={fieldsetStyle}>
@@ -460,11 +518,7 @@ function KeywordRulesSection() {
             </label>
           )}
           <button className="btn" type="submit">
-            {busy
-              ? "Đang xử lý…"
-              : editing
-                ? "Lưu thay đổi"
-                : "Thêm luật"}
+            {busy ? "Đang xử lý…" : editing ? "Lưu thay đổi" : "Thêm luật"}
           </button>
         </fieldset>
         {!admin && (
@@ -506,10 +560,10 @@ function DryRunSection() {
 
   return (
     <section className="card">
-      <h2>Thử luật (dry-run)</h2>
+      <h2>Thử luật</h2>
       <p className="notice info">
-        Thử luật KHÔNG gửi tin nhắn nào — chỉ cho biết luật nào sẽ khớp với nội
-        dung bạn nhập.
+        Kết quả cho biết luật nào khớp với nội dung bạn nhập. Thao tác thử luật
+        không gửi tin nhắn.
       </p>
       <form onSubmit={run}>
         <fieldset disabled={busy} style={fieldsetStyle}>
@@ -586,9 +640,7 @@ function DryRunSection() {
                       <td>{m.priority}</td>
                       <td>
                         {m.replyText ||
-                          (m.sourceDocId
-                            ? `Nguồn FAQ: ${m.sourceDocId}`
-                            : "—")}
+                          (m.sourceDocId ? `Nguồn FAQ: ${m.sourceDocId}` : "—")}
                       </td>
                     </tr>
                   ))}
@@ -610,9 +662,7 @@ function GreetingTemplatesSection() {
     error: loadError,
     loading,
     refresh,
-  } = useResource<GreetingConfig | null>(
-    admin ? "/facebook/automation" : null,
-  );
+  } = useResource<GreetingConfig | null>(admin ? "/facebook/automation" : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -725,7 +775,12 @@ type BrandVoice = {
 
 function BrandVoiceSection() {
   const admin = useAuth()?.role === "ADMIN";
-  const { data, loading, error: loadError, refresh } = useResource<BrandVoice>("/retrieval/brand-voice");
+  const {
+    data,
+    loading,
+    error: loadError,
+    refresh,
+  } = useResource<BrandVoice>("/retrieval/brand-voice");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -762,25 +817,59 @@ function BrandVoiceSection() {
           <fieldset disabled={busy || loading || !admin} style={fieldsetStyle}>
             <div className="field">
               <label htmlFor="brand-tone">Giọng điệu</label>
-              <input id="brand-tone" name="tone" defaultValue={data.tone} maxLength={200} required />
+              <input
+                id="brand-tone"
+                name="tone"
+                defaultValue={data.tone}
+                maxLength={200}
+                required
+              />
             </div>
             <div className="field">
               <label htmlFor="brand-style">Cách diễn đạt</label>
-              <textarea id="brand-style" name="style" defaultValue={data.style ?? ""} maxLength={2000} rows={2} />
+              <textarea
+                id="brand-style"
+                name="style"
+                defaultValue={data.style ?? ""}
+                maxLength={2000}
+                rows={2}
+              />
             </div>
             <div className="field">
-              <label htmlFor="brand-forbidden">Từ ngữ hoặc cách diễn đạt cần tránh</label>
-              <textarea id="brand-forbidden" name="forbidden" defaultValue={data.forbidden ?? ""} maxLength={2000} rows={2} />
+              <label htmlFor="brand-forbidden">
+                Từ ngữ hoặc cách diễn đạt cần tránh
+              </label>
+              <textarea
+                id="brand-forbidden"
+                name="forbidden"
+                defaultValue={data.forbidden ?? ""}
+                maxLength={2000}
+                rows={2}
+              />
             </div>
-            {admin && <button className="btn" type="submit">{busy ? "Đang lưu…" : "Lưu giọng thương hiệu"}</button>}
+            {admin && (
+              <button className="btn" type="submit">
+                {busy ? "Đang lưu…" : "Lưu giọng thương hiệu"}
+              </button>
+            )}
           </fieldset>
         </form>
-      ) : <Empty>{loading ? "Đang tải giọng thương hiệu…" : "Chưa tải được giọng thương hiệu."}</Empty>}
+      ) : (
+        <Empty>
+          {loading
+            ? "Đang tải giọng thương hiệu…"
+            : "Chưa tải được giọng thương hiệu."}
+        </Empty>
+      )}
       <button
         className="btn secondary small mt"
         type="button"
         disabled={busy || loading}
-        onClick={() => { setError(""); setNotice(""); refresh(); }}
+        onClick={() => {
+          setError("");
+          setNotice("");
+          refresh();
+        }}
       >
         Tải lại giọng thương hiệu
       </button>
@@ -788,20 +877,54 @@ function BrandVoiceSection() {
   );
 }
 
+const sections = [
+  {
+    id: "channels",
+    label: "Chế độ theo kênh",
+    content: <ChannelModesSection />,
+  },
+  { id: "brand", label: "Giọng thương hiệu", content: <BrandVoiceSection /> },
+  {
+    id: "rules",
+    label: "Luật từ khóa",
+    content: (
+      <div className={styles.split}>
+        <KeywordRulesSection />
+        <DryRunSection />
+      </div>
+    ),
+  },
+  { id: "greetings", label: "Lời chào", content: <GreetingTemplatesSection /> },
+];
+
 export default function AutomationSettingsPage() {
+  const [active, setActive] = useState("channels");
   return (
     <>
       <PageTitle
-        title="Tự động hóa cộng đồng"
-        description="Cấu hình chế độ tự động theo kênh, luật từ khóa và thử luật trước khi áp dụng cho bình luận và Messenger."
+        title="Tự động hóa"
+        description="Quản lý cách trả lời bình luận và tin nhắn trên Facebook."
       />
-      <div className="stack">
-        <ChannelModesSection />
-        <BrandVoiceSection />
-        <KeywordRulesSection />
-        <DryRunSection />
-        <GreetingTemplatesSection />
+      <div role="group" aria-label="Cấu hình tự động hóa" className="tabs">
+        {sections.map(({ id, label }) => (
+          <button
+            type="button"
+            key={id}
+            aria-controls={`automation-${id}`}
+            aria-pressed={id === active}
+            className={id === active ? "active" : ""}
+            onClick={() => setActive(id)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
+      {/* Keep forms mounted so switching sections preserves unsaved input. */}
+      {sections.map(({ id, content }) => (
+        <div key={id} id={`automation-${id}`} hidden={id !== active}>
+          {content}
+        </div>
+      ))}
     </>
   );
 }

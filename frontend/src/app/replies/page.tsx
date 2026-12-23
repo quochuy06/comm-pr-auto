@@ -1,5 +1,9 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
+import { Check, Mail, MessageCircle, Workflow } from "lucide-react";
+import { ReviewQueue } from "../approval/review-queue";
+import styles from "../approval/review.module.css";
 import { useResource, send, errorMessage } from "@/lib/api";
 import type { ReplyDecision, ReplyReviewStatus } from "@/lib/types";
 import {
@@ -8,9 +12,9 @@ import {
   Badge,
   Empty,
   dateTime,
+  label,
 } from "@/components/ui";
 import { useAuth } from "@/components/shell";
-
 import { explainReview, snapshotMismatch } from "./review";
 
 const intents = {
@@ -22,7 +26,9 @@ const intents = {
 
 function ReviewContext({ decision: d }: { decision: ReplyDecision }) {
   if (snapshotMismatch(d))
-    return <Notice error="Mã yêu cầu hoặc Page của nguồn không khớp. Hãy kiểm tra lại phản hồi." />;
+    return (
+      <Notice error="Mã yêu cầu hoặc Page của nguồn không khớp. Hãy kiểm tra lại phản hồi." />
+    );
 
   // Manually entered decisions may have arbitrary metadata. Only an inbound
   // linked to this exact request carries the workflow's classification.
@@ -37,12 +43,25 @@ function ReviewContext({ decision: d }: { decision: ReplyDecision }) {
       {d.adviceKey && (
         <>
           <div className="row wrap">
-            <span>Cảm xúc <Badge value={labels?.sentiment ?? "UNKNOWN"} /></span>
-            <span>Ý định <span className="badge">{labels?.intent ? intents[labels.intent] : "Chưa đánh giá"}</span></span>
-            <span>Rủi ro <Badge value={labels?.risk ?? "UNKNOWN"} /></span>
-            {labels?.sensitive && <span className="badge danger">Nhạy cảm</span>}
+            <span>
+              Cảm xúc <Badge value={labels?.sentiment ?? "UNKNOWN"} />
+            </span>
+            <span>
+              Ý định{" "}
+              <span className="badge">
+                {labels?.intent ? intents[labels.intent] : "Chưa đánh giá"}
+              </span>
+            </span>
+            <span>
+              Rủi ro <Badge value={labels?.risk ?? "UNKNOWN"} />
+            </span>
+            {labels?.sensitive && (
+              <span className="badge danger">Nhạy cảm</span>
+            )}
           </div>
-          <p className="hint prose-content">Mã yêu cầu <code>{d.adviceKey}</code></p>
+          <p className="hint prose-content">
+            Mã yêu cầu <code>{d.adviceKey}</code>
+          </p>
         </>
       )}
       {review && (
@@ -52,7 +71,9 @@ function ReviewContext({ decision: d }: { decision: ReplyDecision }) {
           {review.next && <p className="mt">{review.next}</p>}
         </div>
       )}
-      {d.ruleId && <p className="hint prose-content">Luật áp dụng · {d.ruleId}</p>}
+      {d.ruleId && (
+        <p className="hint prose-content">Luật áp dụng · {d.ruleId}</p>
+      )}
       {!sources?.length ? (
         <p className="hint">Không có nguồn tri thức đi kèm.</p>
       ) : (
@@ -61,10 +82,17 @@ function ReviewContext({ decision: d }: { decision: ReplyDecision }) {
           <ol>
             {sources.map((source, i) => (
               <li key={source.id + "-" + i} className="prose-content">
-                <strong>{linked && source.title ? source.title : source.id}</strong> · v{source.version}
+                <strong>
+                  {linked && source.title ? source.title : source.id}
+                </strong>{" "}
+                · v{source.version}
                 {linked && source.locator && <> · {source.locator}</>}
                 {linked && source.excerpt && <p>{source.excerpt}</p>}
-                {linked && source.title && <p className="hint">ID phiên bản <code>{source.id}</code></p>}
+                {linked && source.title && (
+                  <p className="hint">
+                    ID phiên bản <code>{source.id}</code>
+                  </p>
+                )}
               </li>
             ))}
           </ol>
@@ -75,14 +103,29 @@ function ReviewContext({ decision: d }: { decision: ReplyDecision }) {
 }
 
 function SendResult({ decision }: { decision: ReplyDecision }) {
-  if (!decision.sendStatus) return <span className="muted">Chưa có lượt gửi</span>;
+  if (!decision.sendStatus)
+    return <span className="muted">Chưa có lượt gửi</span>;
   return (
     <div>
-      <Badge value={decision.sendStatus === "PENDING" ? "QUEUED" : decision.sendStatus} />
-      {decision.externalReplyId && <p className="hint">Mã phản hồi Facebook {decision.externalReplyId}</p>}
-      {decision.sendError && <p className="prose-content">{decision.sendError}</p>}
+      <Badge
+        value={
+          decision.sendStatus === "PENDING" ? "QUEUED" : decision.sendStatus
+        }
+      />
+      {decision.externalReplyId && (
+        <p className="hint">Mã phản hồi Facebook {decision.externalReplyId}</p>
+      )}
+      {decision.sendError && (
+        <p className="prose-content">{decision.sendError}</p>
+      )}
       {decision.sendStatus === "UNCERTAIN" && (
-        <p className="hint">Kiểm tra {decision.channel === "COMMENT" ? "bình luận trên Page" : "hộp thư Messenger"} trước khi trả lời để tránh gửi trùng.</p>
+        <p className="hint">
+          Kiểm tra{" "}
+          {decision.channel === "COMMENT"
+            ? "bình luận trên Page"
+            : "hộp thư Messenger"}{" "}
+          trước khi trả lời để tránh gửi trùng.
+        </p>
       )}
     </div>
   );
@@ -100,10 +143,14 @@ function DecisionCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [draft, setDraft] = useState<{ kind: "edit" | "reject"; version: string } | null>(null);
+  const [draft, setDraft] = useState<{
+    kind: "edit" | "reject";
+    version: string;
+  } | null>(null);
   const actionable = d.status === "PENDING";
   const version = d.updatedAt ?? d.createdAt;
-  const activeDraft = canReview && actionable && draft?.version === version ? draft : null;
+  const activeDraft =
+    canReview && actionable && draft?.version === version ? draft : null;
   const editing = activeDraft?.kind === "edit";
   const rejecting = activeDraft?.kind === "reject";
   async function act(
@@ -119,7 +166,9 @@ function DecisionCard({
     try {
       const updated = await send<ReplyDecision>(path, method, {
         ...body,
-        expectedUpdatedAt: d.updatedAt ? activeDraft?.version ?? d.updatedAt : undefined,
+        expectedUpdatedAt: d.updatedAt
+          ? (activeDraft?.version ?? d.updatedAt)
+          : undefined,
       });
       if (updated.status !== expectedStatus) {
         setError("Quyết định này đã được xử lý. Danh sách đang được cập nhật.");
@@ -145,59 +194,59 @@ function DecisionCard({
         </div>
         <small className="muted">{dateTime(d.createdAt)}</small>
       </div>
-      <ReviewContext decision={d} />
-      <div className="grid two">
-        <div>
-          <strong>Bản gốc (khách gửi)</strong>
-          <p className="prose-content mt">{d.inboundText}</p>
-        </div>
-        <div>
-          <strong>Reply đề xuất</strong>
-          {editing ? (
-            <form
-              className="mt"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const f = new FormData(e.currentTarget);
-                void act(
-                  `/reply-decisions/${d.id}`,
-                  "PATCH",
-                  { replyText: f.get("replyText") },
-                  "PENDING",
-                  "Đã lưu nội dung reply.",
-                );
-              }}
-            >
-              <label htmlFor={`reply-edit-${d.id}`}>Nội dung reply</label>
-              <textarea
-                id={`reply-edit-${d.id}`}
-                name="replyText"
-                defaultValue={d.replyText || ""}
-                rows={4}
-                maxLength={2000}
-                required
+      <h2>
+        {d.channel === "COMMENT" ? "Bình luận của khách" : "Tin nhắn của khách"}
+      </h2>
+      <blockquote className={styles.quote}>{d.inboundText}</blockquote>
+      <div>
+        <strong>Phản hồi đề xuất</strong>
+        {editing ? (
+          <form
+            className="mt"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const f = new FormData(e.currentTarget);
+              void act(
+                `/reply-decisions/${d.id}`,
+                "PATCH",
+                { replyText: f.get("replyText") },
+                "PENDING",
+                "Đã lưu nội dung phản hồi.",
+              );
+            }}
+          >
+            <label htmlFor={`reply-edit-${d.id}`}>Nội dung phản hồi</label>
+            <textarea
+              id={`reply-edit-${d.id}`}
+              name="replyText"
+              defaultValue={d.replyText || ""}
+              rows={4}
+              maxLength={2000}
+              required
+              disabled={busy}
+            />
+            <div className="row wrap mt">
+              <button className="btn small" disabled={busy}>
+                {busy ? "Đang lưu…" : "Lưu nội dung phản hồi"}
+              </button>
+              <button
+                type="button"
+                className="btn secondary small"
                 disabled={busy}
-              />
-              <div className="row wrap mt">
-                <button className="btn small" disabled={busy}>
-                  {busy ? "Đang lưu…" : "Lưu nội dung reply"}
-                </button>
-                <button
-                  type="button"
-                  className="btn secondary small"
-                  disabled={busy}
-                  onClick={() => setDraft(null)}
-                >
-                  Hủy
-                </button>
-              </div>
-            </form>
-          ) : (
-            <p className="prose-content mt">{d.replyText || "—"}</p>
-          )}
-        </div>
+                onClick={() => setDraft(null)}
+              >
+                Hủy
+              </button>
+            </div>
+          </form>
+        ) : (
+          <p className={styles.answer}>{d.replyText || "—"}</p>
+        )}
       </div>
-      {d.escalatedAt && <p className="hint mt">Đã chuyển cấp lúc {dateTime(d.escalatedAt)}</p>}
+      <ReviewContext decision={d} />
+      {d.escalatedAt && (
+        <p className="hint mt">Đã chuyển cấp lúc {dateTime(d.escalatedAt)}</p>
+      )}
       {d.sendStatus && (
         <div className="mt">
           <strong>Trạng thái gửi</strong>
@@ -206,34 +255,43 @@ function DecisionCard({
       )}
       <Notice error={error} message={message} />
       {canReview && actionable && !editing && !rejecting && (
-        <div className="row wrap mt">
+        <div className="row between wrap mt">
           <button
-            className="btn secondary small"
+            className="btn secondary"
             disabled={busy}
             onClick={() => setDraft({ kind: "edit", version })}
           >
-            Sửa reply
+            Sửa phản hồi
           </button>
           <button
             className="btn small"
             disabled={busy || snapshotMismatch(d) || explainReview(d)?.blocked}
             onClick={() => {
               if (d.adviceKey) {
-                const destination = d.channel === "COMMENT"
-                  ? "phản hồi công khai dưới bình luận Facebook"
-                  : "tin nhắn riêng tới người đã nhắn qua Messenger";
-                if (!window.confirm(`Xác nhận duyệt để hệ thống gửi ${destination}?`)) return;
+                const destination =
+                  d.channel === "COMMENT"
+                    ? "phản hồi công khai dưới bình luận Facebook"
+                    : "tin nhắn riêng tới người đã nhắn qua Messenger";
+                if (
+                  !window.confirm(
+                    `Xác nhận duyệt để hệ thống gửi ${destination}?`,
+                  )
+                )
+                  return;
               }
               void act(
                 `/reply-decisions/${d.id}/approve`,
                 "POST",
                 d.adviceKey ? { confirmSend: true } : {},
                 "APPROVED",
-                d.adviceKey ? "Đã duyệt và đưa phản hồi vào hàng gửi." : "Đã duyệt quyết định phản hồi.",
+                d.adviceKey
+                  ? "Đã duyệt và đưa phản hồi vào hàng gửi."
+                  : "Đã duyệt quyết định phản hồi.",
               );
             }}
           >
-            {d.adviceKey ? "Duyệt để gửi" : "Duyệt"}
+            <Check size={18} aria-hidden="true" />
+            {d.adviceKey ? "Duyệt để gửi" : "Duyệt phản hồi"}
           </button>
           <button
             className="btn danger small"
@@ -290,7 +348,9 @@ function DecisionCard({
         </p>
       )}
       {canReview && actionable && draft && draft.version !== version && (
-        <p className="hint mt">Nội dung đã thay đổi. Hãy mở lại thao tác để xem phiên bản mới.</p>
+        <p className="hint mt">
+          Nội dung đã thay đổi. Hãy mở lại thao tác để xem phiên bản mới.
+        </p>
       )}
     </article>
   );
@@ -306,13 +366,17 @@ export default function RepliesPage() {
   return (
     <>
       <PageTitle
-        title="Hàng duyệt trả lời"
+        title="Duyệt phản hồi"
         description="Xem nguồn và duyệt phản hồi cho bình luận hoặc tin nhắn Messenger."
-      />
-      <div className="card mb">
-        <div className="row wrap">
-          <div className="field">
-            <label htmlFor="filter-channel">Kênh</label>
+      >
+        <Link className="btn secondary" href="/settings/automation">
+          <Workflow size={18} aria-hidden="true" /> Tự động hóa
+        </Link>
+      </PageTitle>
+      <div className={styles.tools}>
+        <div className={styles.filters}>
+          <label htmlFor="filter-channel">
+            Kênh
             <select
               id="filter-channel"
               value={channel}
@@ -322,9 +386,9 @@ export default function RepliesPage() {
               <option value="COMMENT">Bình luận</option>
               <option value="MESSENGER">Messenger</option>
             </select>
-          </div>
-          <div className="field">
-            <label htmlFor="filter-status">Trạng thái duyệt</label>
+          </label>
+          <label htmlFor="filter-status">
+            Trạng thái duyệt
             <select
               id="filter-status"
               value={status}
@@ -335,31 +399,37 @@ export default function RepliesPage() {
               <option value="APPROVED">Đã duyệt</option>
               <option value="REJECTED">Từ chối</option>
             </select>
-          </div>
+          </label>
         </div>
-      </div>
-      <div className="tabs">
-        <button
-          className={tab === "queue" ? "active" : ""}
-          aria-pressed={tab === "queue"}
-          onClick={() => setTab("queue")}
-        >
-          Chi tiết & thao tác
-        </button>
-        <button
-          className={tab === "history" ? "active" : ""}
-          aria-pressed={tab === "history"}
-          onClick={() => setTab("history")}
-        >
-          Lịch sử & đối soát
-        </button>
+        <div className="tabs">
+          <button
+            className={tab === "queue" ? "active" : ""}
+            aria-pressed={tab === "queue"}
+            onClick={() => setTab("queue")}
+          >
+            Chi tiết & thao tác
+          </button>
+          <button
+            className={tab === "history" ? "active" : ""}
+            aria-pressed={tab === "history"}
+            onClick={() => setTab("history")}
+          >
+            Lịch sử & đối soát
+          </button>
+        </div>
       </div>
       <ReplyDecisionResults key={query} query={query} tab={tab} />
     </>
   );
 }
 
-function ReplyDecisionResults({ query, tab }: { query: string; tab: "queue" | "history" }) {
+function ReplyDecisionResults({
+  query,
+  tab,
+}: {
+  query: string;
+  tab: "queue" | "history";
+}) {
   const user = useAuth();
   const canReview = user?.role === "ADMIN" || user?.role === "REVIEWER";
   const { data, error, loading, refresh } = useResource<ReplyDecision[]>(
@@ -374,14 +444,27 @@ function ReplyDecisionResults({ query, tab }: { query: string; tab: "queue" | "h
       {tab === "queue" ? (
         <div className="stack">
           {decisions.length ? (
-            decisions.map((d) => (
-              <DecisionCard
-                key={d.id}
-                decision={d}
-                refresh={refresh}
-                canReview={canReview}
-              />
-            ))
+            <ReviewQueue
+              title="Hội thoại"
+              items={decisions.map((d) => ({
+                id: d.id,
+                title: d.inboundText || label(d.channel),
+                subtitle: `${label(d.channel)} · ${label(d.status)} · ${dateTime(d.createdAt)}`,
+                icon:
+                  d.channel === "COMMENT" ? (
+                    <MessageCircle size={19} />
+                  ) : (
+                    <Mail size={19} />
+                  ),
+                detail: (
+                  <DecisionCard
+                    decision={d}
+                    refresh={refresh}
+                    canReview={canReview}
+                  />
+                ),
+              }))}
+            />
           ) : (
             <Empty>
               {loading
@@ -391,12 +474,17 @@ function ReplyDecisionResults({ query, tab }: { query: string; tab: "queue" | "h
           )}
         </div>
       ) : (
-        <div className="card">
+        <div className={`card ${styles.history}`}>
           <p className="hint mb">
             Các lượt gửi cần đối soát sẽ hiển thị cùng kết quả duyệt.
           </p>
           {decisions.length ? (
-            <div className="table-scroll">
+            <div
+              className="table-scroll"
+              tabIndex={0}
+              role="region"
+              aria-label="Lịch sử và đối soát gửi"
+            >
               <table>
                 <thead>
                   <tr>
@@ -426,9 +514,7 @@ function ReplyDecisionResults({ query, tab }: { query: string; tab: "queue" | "h
                         <Badge value={d.status} />
                       </td>
                       <td>{d.reviewedBy || "—"}</td>
-                      <td>
-                        {d.reviewedAt ? dateTime(d.reviewedAt) : "—"}
-                      </td>
+                      <td>{d.reviewedAt ? dateTime(d.reviewedAt) : "—"}</td>
                       <td>{d.adviceKey || "—"}</td>
                       <td>{d.inboundId || "—"}</td>
                       <td>

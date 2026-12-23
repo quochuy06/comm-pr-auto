@@ -1,7 +1,9 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { Sparkles } from "lucide-react";
+import { MessageCircle, Sparkles } from "lucide-react";
+import { CoffeeIllustration } from "@/components/brand";
+import styles from "./studio.module.css";
 import { send, useResource, errorMessage } from "@/lib/api";
 import type { Campaign, Post } from "@/lib/types";
 import { PageTitle, Notice, Banner, Badge, Empty } from "@/components/ui";
@@ -19,7 +21,9 @@ function Preview({ id }: { id: string }) {
   const user = useAuth();
   if (!post) return <Notice error={error} message="Đang tải bài viết…" />;
   const active = ["QUEUED", "RUNNING"].includes(post.job?.status || "");
-  const needsImage = !active && !!post.content &&
+  const needsImage =
+    !active &&
+    !!post.content &&
     (post.imageStatus === "FAILED" || post.imageReviewStatus === "ERROR");
   return (
     <div className="stack">
@@ -32,7 +36,13 @@ function Preview({ id }: { id: string }) {
         <div className="notice info">
           <div className="row wrap">
             <span>Yêu cầu AI:</span>
-            <Badge value={needsImage && post.job.status === "SUCCEEDED" ? "PARTIAL" : post.job.status} />
+            <Badge
+              value={
+                needsImage && post.job.status === "SUCCEEDED"
+                  ? "PARTIAL"
+                  : post.job.status
+              }
+            />
           </div>
           {post.job.error && <p className="mt">{post.job.error}</p>}
         </div>
@@ -40,7 +50,10 @@ function Preview({ id }: { id: string }) {
       {needsImage && (
         <div className="notice info" role="status">
           <strong>Nội dung đã có, ảnh cần xử lý thêm</strong>
-          <p className="mt">Bài đã được lưu. Bạn có thể thử lại riêng ảnh bên dưới để giữ nguyên nội dung. Bài chưa được tự duyệt khi ảnh chưa đạt kiểm tra.</p>
+          <p className="mt">
+            Bài đã được lưu. Bạn có thể thử lại riêng ảnh bên dưới để giữ nguyên
+            nội dung. Bài chưa được tự duyệt khi ảnh chưa đạt kiểm tra.
+          </p>
         </div>
       )}
       <h2>{post.headline || post.topic}</h2>
@@ -106,13 +119,24 @@ function Preview({ id }: { id: string }) {
             </button>
           </form>
         )}
-      {["PUBLISHED", "CRISIS_ALERT"].includes(post.status) && post.schedule?.target === "FACEBOOK" && (
-        <FacebookPostControls post={post} refresh={refresh} />
+      {["PUBLISHED", "CRISIS_ALERT"].includes(post.status) &&
+        post.schedule?.target === "FACEBOOK" && (
+          <FacebookPostControls post={post} refresh={refresh} />
+        )}
+      {post.status === "APPROVED" && (
+        <Link className="btn secondary" href="/planning">
+          Đặt lịch đăng Facebook
+        </Link>
       )}
-      {post.status === "APPROVED" && <Link className="btn secondary" href="/planning">Đặt lịch đăng Facebook</Link>}
-      {post.status === "CRISIS_ALERT" && <Link className="btn secondary" href="/alerts">Xem cảnh báo</Link>}
+      {post.status === "CRISIS_ALERT" && (
+        <Link className="btn secondary" href="/alerts">
+          Xem cảnh báo
+        </Link>
+      )}
       {!["APPROVED", "PUBLISHED", "CRISIS_ALERT"].includes(post.status) && (
-        <Link className="btn secondary" href="/approval">Mở hàng đợi duyệt</Link>
+        <Link className="btn secondary" href="/approval">
+          Mở hàng đợi duyệt
+        </Link>
       )}
     </div>
   );
@@ -128,18 +152,16 @@ export default function StudioPage() {
     <>
       <PageTitle
         title="Content Studio"
-        description="Tạo nội dung và chọn hình ảnh trước khi duyệt đăng Facebook."
+        description="Soạn nội dung với AI và kiểm tra hình ảnh trước khi duyệt bài."
       >
         <Link className="btn secondary" href="/studio/pr">
-          Bình luận PR (nội bộ)
+          <MessageCircle size={18} aria-hidden /> Bình luận PR (nội bộ)
         </Link>
       </PageTitle>
       <Notice error={error} />
-      <div className="grid two">
+      <div className={`grid two ${styles.columns}`}>
         <section className="card">
-          <h2>
-            <Sparkles size={20} className="inline" /> Thông tin bài viết
-          </h2>
+          <h2>Thông tin bài viết</h2>
           {user?.role === "REVIEWER" ? (
             <Empty>
               Tài khoản người duyệt có thể xem kết quả. Tạo nội dung bằng tài
@@ -231,16 +253,17 @@ export default function StudioPage() {
                 />
               </div>
               <button disabled={busy} className="btn full">
+                <Sparkles size={18} aria-hidden />
                 {busy ? "Đang gửi yêu cầu…" : "Tạo bài viết với AI"}
               </button>
               <p className="hint mt">
-                AI miễn phí có hạn mức. Khi lỗi, hệ thống giữ trạng thái rõ ràng
-                để bạn thử lại.
+                AI miễn phí có hạn mức. Nếu gặp lỗi, bạn có thể thử lại.
               </p>
             </form>
           )}
         </section>
         <section className="card">
+          <h2>Xem trước</h2>
           <div className="field">
             <label htmlFor="selectedPost">Xem kết quả bài viết</label>
             <select
@@ -259,10 +282,14 @@ export default function StudioPage() {
           {selected ? (
             <Preview key={selected} id={selected} />
           ) : (
-            <Empty>
-              Tạo bài mới hoặc chọn một bài để xem nội dung, banner và trạng
-              thái xử lý.
-            </Empty>
+            <div className={styles.placeholder}>
+              <CoffeeIllustration variant={0} />
+              <h3>Chưa chọn bài viết</h3>
+              <p>
+                Tạo bài mới hoặc chọn một bài có sẵn để xem nội dung, hình ảnh
+                và trạng thái xử lý.
+              </p>
+            </div>
           )}
         </section>
       </div>

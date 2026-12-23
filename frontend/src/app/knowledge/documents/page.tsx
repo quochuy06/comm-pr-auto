@@ -1,4 +1,7 @@
 "use client";
+import Link from "next/link";
+import { ArrowLeft, RefreshCw, Upload } from "lucide-react";
+import styles from "../knowledge.module.css";
 import { useState } from "react";
 import { send, errorMessage, useResource } from "@/lib/api";
 import { PageTitle, Notice, Empty, dateTime } from "@/components/ui";
@@ -91,7 +94,9 @@ function UploadSection({ onUploaded }: { onUploaded: () => void }) {
             throw new Error("Chỉ chấp nhận tệp .pdf, .docx và .txt.");
           }
           if (file.size === 0 || file.size > MAX_BYTES) {
-            throw new Error("Tệp phải có nội dung và có dung lượng tối đa 5 MB.");
+            throw new Error(
+              "Tệp phải có nội dung và có dung lượng tối đa 5 MB.",
+            );
           }
           const record = await uploadDocument(file);
           const ok = record.sourceFile?.extractionStatus === "OK";
@@ -100,10 +105,15 @@ function UploadSection({ onUploaded }: { onUploaded: () => void }) {
             ok,
             summary: ok
               ? `Đã trích xuất ${record.versions[0]?.chunkCount ?? 0} đoạn.`
-              : record.sourceFile?.extractionError || "Không trích xuất được nội dung.",
+              : record.sourceFile?.extractionError ||
+                "Không trích xuất được nội dung.",
           };
         } catch (err) {
-          result = { filename: file.name, ok: false, summary: errorMessage(err) };
+          result = {
+            filename: file.name,
+            ok: false,
+            summary: errorMessage(err),
+          };
         }
         setResults((previous) => [...previous, result]);
       }
@@ -116,8 +126,11 @@ function UploadSection({ onUploaded }: { onUploaded: () => void }) {
   }
 
   return (
-    <section className="card" aria-busy={busy}>
-      <h2>Tải lên tài liệu</h2>
+    <section className={styles.upload} aria-busy={busy}>
+      <span className={styles.icon}>
+        <Upload size={18} aria-hidden />
+      </span>
+      <h3>Thêm tài liệu</h3>
       <p className="hint">
         Mỗi lượt tối đa {MAX_FILES} tệp PDF, DOCX hoặc TXT, tối đa 5 MB mỗi tệp.
         Nội dung cần được duyệt trước khi dùng làm nguồn.
@@ -125,22 +138,41 @@ function UploadSection({ onUploaded }: { onUploaded: () => void }) {
       <Notice error={error} />
       <form onSubmit={submit}>
         <div className="field">
-          <label htmlFor="doc-file">Tệp tài liệu</label>
+          <label htmlFor="doc-file" className={styles.chooseFiles}>
+            {files.length
+              ? `Đã chọn ${files.length} tệp · Chọn lại`
+              : "Chọn tệp tài liệu"}
+          </label>
           <input
             id="doc-file"
+            className={styles.sr}
+            aria-label="Tệp tài liệu"
             type="file"
             accept=".pdf,.docx,.txt"
             multiple
             disabled={busy}
             onChange={(e) => {
               const selected = Array.from(e.target.files ?? []);
-              setError(selected.length > MAX_FILES ? `Chỉ chọn tối đa ${MAX_FILES} tệp mỗi lượt.` : "");
+              setError(
+                selected.length > MAX_FILES
+                  ? `Chỉ chọn tối đa ${MAX_FILES} tệp mỗi lượt.`
+                  : "",
+              );
               setFiles(selected);
             }}
           />
+          {files.length > 0 && (
+            <p className="hint">{files.map((file) => file.name).join(", ")}</p>
+          )}
         </div>
-        <button className="btn" type="submit" disabled={busy || !files.length || files.length > MAX_FILES}>
-          {busy ? `Đang xử lý ${results.length}/${files.length} tệp…` : "Tải lên"}
+        <button
+          className="btn"
+          type="submit"
+          disabled={busy || !files.length || files.length > MAX_FILES}
+        >
+          {busy
+            ? `Đang xử lý ${results.length}/${files.length} tệp…`
+            : "Tải lên"}
         </button>
       </form>
       <div aria-live="polite">
@@ -199,104 +231,104 @@ function DocumentsSection({
   }
 
   return (
-    <section className="card">
-      <h2>Danh sách tài liệu</h2>
+    <section>
+      <div className="row between wrap">
+        <h3>Danh sách tài liệu</h3>
+        <button className={styles.reload} type="button" onClick={refresh}>
+          <RefreshCw size={16} aria-hidden /> Tải lại
+        </button>
+      </div>
       <Notice error={loadError || deleteError} message={deleteMessage} />
       {deleteTarget && canDelete && (
-        <div className="card mb" role="group" aria-label="Xác nhận xóa tài liệu">
-          <p>Xóa <strong>{deleteTarget.title}</strong> khỏi kho tri thức và ngừng dùng làm nguồn?</p>
+        <div
+          className="card mb"
+          role="group"
+          aria-label="Xác nhận xóa tài liệu"
+        >
+          <p>
+            Xóa <strong>{deleteTarget.title}</strong> khỏi kho tri thức và ngừng
+            dùng làm nguồn?
+          </p>
           <div className="row wrap mt">
-            <button className="btn danger small" type="button" disabled={deleting} onClick={() => void confirmDelete()}>
+            <button
+              className="btn danger small"
+              type="button"
+              disabled={deleting}
+              onClick={() => void confirmDelete()}
+            >
               {deleting ? "Đang xóa…" : "Xác nhận xóa"}
             </button>
-            <button className="btn secondary small" type="button" disabled={deleting} onClick={() => { setDeleteTarget(null); setDeleteError(""); }}>
+            <button
+              className="btn secondary small"
+              type="button"
+              disabled={deleting}
+              onClick={() => {
+                setDeleteTarget(null);
+                setDeleteError("");
+              }}
+            >
               Hủy
             </button>
           </div>
         </div>
       )}
-      <div className="row wrap">
-        <button className="btn secondary" type="button" onClick={refresh}>
-          Tải lại
-        </button>
-      </div>
       {loading ? (
         <p>Đang tải danh sách tài liệu…</p>
       ) : !data?.length ? (
         <Empty>Chưa có tài liệu nào. Hãy tải lên tài liệu đầu tiên.</Empty>
       ) : (
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Tên file</th>
-                <th>Loại MIME</th>
-                <th>Dung lượng</th>
-                <th>Trạng thái trích xuất</th>
-                <th>Số phiên bản / đoạn</th>
-                <th>Ngày tải</th>
-                {canDelete && <th>Thao tác</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {data.map((rec) => (
-                <tr key={rec.documentId}>
-                  <td>
-                    {rec.sourceFile?.filename ?? rec.title}
-                    {rec.archived && (
-                      <span className="muted"> · Đã lưu trữ</span>
-                    )}
-                  </td>
-                  <td>{rec.sourceFile?.mimeType ?? "—"}</td>
-                  <td>{rec.sourceFile ? formatSize(rec.sourceFile.sizeBytes) : "—"}</td>
-                  <td>
-                    {rec.sourceFile?.extractionStatus === "OK" ? (
-                      <span className="badge good">OK</span>
-                    ) : rec.sourceFile ? (
-                      <span
-                        className="badge danger"
-                        title={
-                          rec.sourceFile.extractionError ||
-                          "Không rõ nguyên nhân lỗi trích xuất."
-                        }
-                      >
-                        FAILED
-                      </span>
-                    ) : "—"}
-                    {rec.sourceFile?.extractionStatus === "FAILED" && (
-                      <p className="hint">
-                        {rec.sourceFile.extractionError ||
-                          "Không rõ nguyên nhân lỗi trích xuất."}
-                      </p>
-                    )}
-                  </td>
-                  <td>
-                    {rec.versions.length} phiên bản ·{" "}
-                    {rec.versions[0]?.chunkCount ?? 0} đoạn
-                  </td>
-                  <td>
-                    {rec.versions[0]?.createdAt
-                      ? dateTime(rec.versions[0].createdAt)
-                      : "—"}
-                  </td>
-                  {canDelete && (
-                    <td>
-                      <button
-                        type="button"
-                        className="btn danger small"
-                        aria-label={`Xóa ${rec.title}`}
-                        disabled={Boolean(deleteTarget)}
-                        onClick={() => { setDeleteError(""); setDeleteMessage(""); setDeleteTarget(rec); }}
-                      >
-                        Xóa
-                      </button>
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ul className={styles.list}>
+          {data.map((rec) => (
+            <li className={styles.record} key={rec.documentId}>
+              <div className="row between wrap">
+                <strong>
+                  {rec.sourceFile?.filename ?? rec.title}
+                  {rec.archived && " · Đã lưu trữ"}
+                </strong>
+                {rec.sourceFile &&
+                  (rec.sourceFile.extractionStatus === "OK" ? (
+                    <span className="badge good">Đã trích xuất</span>
+                  ) : (
+                    <span className="badge danger">Lỗi trích xuất</span>
+                  ))}
+              </div>
+              <p className="hint">
+                {rec.versions[0]?.createdAt
+                  ? dateTime(rec.versions[0].createdAt)
+                  : "Chưa có ngày tải"}
+                {rec.sourceFile && ` · ${formatSize(rec.sourceFile.sizeBytes)}`}{" "}
+                · {rec.versions.length} phiên bản ·{" "}
+                {rec.versions[0]?.chunkCount ?? 0} đoạn
+              </p>
+              {rec.sourceFile?.extractionStatus === "FAILED" && (
+                <p className="notice error">
+                  {rec.sourceFile.extractionError ||
+                    "Không rõ nguyên nhân lỗi trích xuất."}
+                </p>
+              )}
+              <div className="row between wrap">
+                <small className="muted">
+                  {rec.sourceFile?.mimeType ?? "—"}
+                </small>
+                {canDelete && (
+                  <button
+                    type="button"
+                    className="btn danger small"
+                    aria-label={`Xóa ${rec.title}`}
+                    disabled={Boolean(deleteTarget)}
+                    onClick={() => {
+                      setDeleteError("");
+                      setDeleteMessage("");
+                      setDeleteTarget(rec);
+                    }}
+                  >
+                    Xóa
+                  </button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
     </section>
   );
@@ -320,17 +352,44 @@ export default function KnowledgeDocumentsPage() {
       <PageTitle
         title="Tài liệu & hỏi đáp"
         description="Đồng bộ FAQ và tài liệu của Page để tìm kiếm theo ngữ nghĩa và thử hỏi đáp."
-      />
-      <div className="stack">
-        <EmbeddingsSection {...embeddings} />
-        {(role === "ADMIN" || role === "EDITOR") && <UploadSection onUploaded={refresh} />}
-        <DocumentsSection
-          data={documents}
-          loadError={loadError}
-          loading={loading}
-          refresh={refresh}
+      >
+        <div className="row wrap">
+          <Link className="btn secondary" href="/knowledge">
+            <ArrowLeft size={18} aria-hidden />
+            Về FAQ
+          </Link>
+          <a href="#embeddings" className="btn">
+            <RefreshCw size={18} aria-hidden />
+            Đồng bộ nguồn
+          </a>
+        </div>
+      </PageTitle>
+      <div className={styles.columns}>
+        <section className="card">
+          <h2>Thư viện tài liệu</h2>
+          {(role === "ADMIN" || role === "EDITOR") && (
+            <UploadSection onUploaded={refresh} />
+          )}
+          <DocumentsSection
+            data={documents}
+            loadError={loadError}
+            loading={loading}
+            refresh={refresh}
+          />
+        </section>
+        <QaSection
+          refresh={embeddings.refresh}
+          documents={
+            embeddings.error
+              ? []
+              : embeddings.data?.items.filter(
+                  (item) => item.versionId && item.total > 0,
+                ) ?? []
+          }
         />
-        <QaSection refresh={embeddings.refresh} documents={embeddings.error ? [] : embeddings.data?.items.filter((item) => item.versionId && item.total > 0) ?? []} />
+      </div>
+      <div className="mt">
+        <EmbeddingsSection {...embeddings} />
       </div>
     </>
   );
