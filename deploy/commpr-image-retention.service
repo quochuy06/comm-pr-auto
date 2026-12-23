@@ -1,0 +1,19 @@
+[Unit]
+Description=Back up and retire older comm-pr application images after a successful main deployment
+After=network-online.target docker.service
+Wants=network-online.target
+ConditionPathExists=/opt/comm-pr-auto/cd/current.json
+ConditionPathExists=/opt/comm-pr-auto/cd/image-retention/done.json
+
+[Service]
+Type=oneshot
+Environment=PATH=/opt/commpr-backup/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/bin/python3 -IB /usr/local/sbin/commpr-image-retention --mode apply
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=45min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes

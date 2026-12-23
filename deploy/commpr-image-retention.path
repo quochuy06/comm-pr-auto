@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch the atomic release receipt written by commpr-cd
+
+[Path]
+PathChanged=/opt/comm-pr-auto/cd/current.json
+Unit=commpr-image-retention.service
+
+[Install]
+WantedBy=multi-user.target

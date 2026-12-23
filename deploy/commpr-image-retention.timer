@@ -1,0 +1,11 @@
+[Unit]
+Description=Retry after GitHub finishes public checks or a deploy event was missed
+
+[Timer]
+OnActiveSec=90s
+OnUnitInactiveSec=3min
+AccuracySec=10s
+Unit=commpr-image-retention.service
+
+[Install]
+WantedBy=timers.target
