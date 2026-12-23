@@ -5,6 +5,7 @@ import { roles } from "../middleware/auth.js";
 import { HttpError, audit } from "../lib/errors.js";
 import { createArtifact } from "../services/expansion.js";
 import { reportInput, sourceRevision, reportCsv } from "../services/insights.js";
+import { recoverCampaignReport } from "../services/reportSnapshot.js";
 import { createJob, dispatch } from "../services/workflows.js";
 import { knowledgeScope } from "../services/knowledge.js";
 import { captureReplyEffectiveness, replyEffectivenessKind, saveReplyEffectiveness } from "../services/replyEffectiveness.js";
@@ -80,6 +81,10 @@ router.post('/campaigns/:id/report',roles('ADMIN','EDITOR'),async(req,res)=>{
   const input=await reportInput(req.params.id,req.body.from,req.body.to);
   const {artifact,job}=await prisma.$transaction(db=>createArtifact(db,'report',input,{campaignId:req.params.id}));
   dispatch(job);res.status(201).json({success:true,data:artifact});
+});
+router.post("/artifacts/:id/recover-report", roles("ADMIN", "EDITOR"), async (req, res) => {
+  const data = await prisma.$transaction(db => recoverCampaignReport(db, req.params.id, req.user.email, knowledgeScope()));
+  res.json({ success: true, data });
 });
 router.get('/artifacts/:id/csv',async(req,res)=>{
   const a=await prisma.workflowArtifact.findUniqueOrThrow({where:{id:req.params.id}});

@@ -8,6 +8,37 @@ import prisma from "../src/prisma.js";
 import { tokenHash } from "../src/lib/security.js";
 import { createArtifact } from "../src/services/expansion.js";
 import { checkedVariants, reportInput, sourceRevision, reportCsv } from "../src/services/insights.js";
+import { summarizeReportSnapshot } from "../src/services/reportSnapshot.js";
+
+const historicalCounts = Object.freeze({
+  alerts: 0, comments: 0, createdPosts: 0, negativeRate: null, rejectedPosts: 0,
+  publishedPosts: 1, analyzedComments: 0, negativeComments: 0,
+});
+
+test("Snapshot recovery separates published from created and preserves unknown sentiment", () => {
+  const result = summarizeReportSnapshot(historicalCounts);
+  assert.match(result.summary, /gộp nhiều Page và dữ liệu giả lập/);
+  assert.match(result.summary, /0 bài được tạo và 1 bài được đăng/);
+  assert.match(result.summary, /chưa xác định được tỷ lệ/);
+  assert.doesNotMatch(result.summary, /0%/);
+  assert.equal(result.review, undefined);
+  assert.equal(historicalCounts.negativeRate, null);
+});
+
+test("Snapshot recovery uses only scoped editorial counts and rejects invalid inputs", () => {
+  const result = summarizeReportSnapshot({
+    ...historicalCounts, comments: 5, analyzedComments: 3, negativeComments: 1,
+    simulatorComments: 17, simulatorPublishedPosts: 13,
+  });
+  assert.match(result.summary, /3 bình luận đã phân tích, 1 bình luận/);
+  assert.doesNotMatch(result.summary, /17|13|%/);
+  assert.match(result.recommendations.join(" "), /2 bình luận chưa được phân tích/);
+  for (const patch of [{ comments: null }, { comments: -1 }, { comments: 1.2 },
+    { negativeComments: 1 }, { analyzedComments: 1 }, { publishedPosts: undefined }, { negativeRate: 0 }]) {
+    assert.throws(() => summarizeReportSnapshot({ ...historicalCounts, ...patch }), { status: 409 });
+  }
+});
+
 test("Variants enforce distinct platforms and X length; CSV neutralizes formulas",()=>{
   assert.throws(()=>checkedVariants({variants:[]}));
   const variants=['Facebook','LinkedIn','X'].map(platform=>({platform,headline:'h',content:'c'}));
@@ -56,6 +87,36 @@ test("Artifact API checks roles, duplicate callbacks, source revisions and immut
     const {artifact:a,job}=await prisma.$transaction(db=>createArtifact(db,'planning',{count:1},{campaignId:prefix}));ids.push(a.id);
     assert.equal((await req('/workflow-internal/callback/planning',{jobId:job.id,entityId:a.id,ok:true,result:{summary:'Bad',items:[],review}})).status,400);
     assert.equal((await prisma.workflowArtifact.findUnique({where:{id:a.id}})).status,'FAILED');
+    assert.equal((await req(`/artifacts/${a.id}/recover-report`, {}, "EDITOR")).status, 409);
+    {
+      const legacy = {
+        campaign: input.campaign, period: input.period, capturedAt: input.capturedAt, metrics: historicalCounts,
+      };
+      const { artifact, job } = await prisma.$transaction(db =>
+        createArtifact(db, "report", legacy, { campaignId: prefix, dedupeKey: prefix }));
+      ids.push(artifact.id);
+      const failed = { jobId: job.id, entityId: artifact.id, ok: false, error: "HTTP 503" };
+      assert.equal((await req("/workflow-internal/callback/report", failed)).status, 200);
+      const path = `/artifacts/${artifact.id}/recover-report`;
+      assert.equal((await req(path, {}, "REVIEWER")).status, 403);
+      const attempts = await Promise.all([1, 2].map(() => req(path, { metrics: { comments: 999 } }, "EDITOR")));
+      assert.deepEqual(attempts.map(r => r.status).sort(), [200, 409]);
+      const saved = await prisma.workflowArtifact.findUniqueOrThrow({ where: { id: artifact.id } });
+      assert.equal(saved.status, "PENDING_APPROVAL");
+      assert.deepEqual(saved.input, legacy);
+      assert.equal(saved.dedupeKey, prefix);
+      assert.deepEqual(saved.result, summarizeReportSnapshot(historicalCounts));
+      assert.equal(reportCsv(saved), reportCsv(artifact));
+      const jobs = await prisma.workflowJob.findMany({ where: { entityId: artifact.id } });
+      assert.equal(jobs.length, 2);
+      assert.ok(jobs.some(j => j.id === job.id && j.status === "FAILED" && j.error === "HTTP 503"));
+      assert.ok(jobs.some(j => j.id === saved.latestJobId && j.mode === "SNAPSHOT" && j.status === "SUCCEEDED"));
+      const logs = await prisma.auditLog.findMany({ where: { entityId: artifact.id, action: "REPORT_RECOVERED_FROM_SNAPSHOT" } });
+      assert.equal(logs.length, 1);
+      assert.deepEqual(JSON.parse(logs[0].detail), { failedJobId: job.id, jobId: saved.latestJobId });
+      assert.equal((await req("/workflow-internal/callback/report", failed)).body.ignored, true);
+      assert.equal((await req(path, {}, "EDITOR")).status, 409);
+    }
     // HUY-WF01: contentKind mặc định POST khi thiếu; callback rác bị từ chối và artifact FAILED.
     const idea={topic:'Topic',targetAudience:'Students',tone:'Friendly',platform:'Facebook',suggestedDate:'Next week',rationale:'Campaign relevance'};
     {const {artifact:a,job}=await prisma.$transaction(db=>createArtifact(db,'planning',{count:1},{campaignId:prefix}));ids.push(a.id);

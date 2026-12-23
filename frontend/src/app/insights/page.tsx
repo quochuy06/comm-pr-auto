@@ -18,7 +18,7 @@ type Artifact = {
   kind: string;
   status: string;
   campaign?: Campaign;
-  job?: { error?: string };
+  job?: { error?: string; mode?: string };
   createdPosts?: Record<string, string>;
   input: {
     capturedAt?: string;
@@ -71,23 +71,29 @@ export default function InsightsPage() {
   const reports = useResource<Artifact[]>("/artifacts?kind=report", 5000);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [pendingPath, setPendingPath] = useState("");
+  const busy = Boolean(pendingPath);
   async function action(path: string, method = "POST", body = {}) {
-    setBusy(true);
+    setPendingPath(path);
     setError("");
     setMessage("");
     try {
       await send(path, method, body);
       variants.refresh();
       reports.refresh();
-      setMessage("Đã ghi nhận yêu cầu.");
+      setMessage(
+        path.endsWith("/recover-report")
+          ? "Đã tổng hợp từ số liệu đã lưu. Báo cáo đang chờ duyệt."
+          : "Đã ghi nhận yêu cầu.",
+      );
     } catch (e) {
       setError(errorMessage(e));
     } finally {
-      setBusy(false);
+      setPendingPath("");
     }
   }
   function controls(a: Artifact) {
+    const recoveryPath = `/artifacts/${a.id}/recover-report`;
     return (
       <div className="row wrap">
         {reviewer && a.status === "PENDING_APPROVAL" && (
@@ -108,13 +114,25 @@ export default function InsightsPage() {
             </button>
           </>
         )}
+        {editor && a.status === "FAILED" && a.kind === "report" && (
+          <button
+            disabled={busy}
+            aria-busy={pendingPath === recoveryPath}
+            className="btn small"
+            onClick={() => action(recoveryPath)}
+          >
+            {pendingPath === recoveryPath
+              ? "Đang tổng hợp…"
+              : "Tổng hợp lại từ số liệu đã lưu"}
+          </button>
+        )}
         {editor && a.status === "FAILED" && (
           <button
             disabled={busy}
             className="btn secondary small"
             onClick={() => action(`/artifacts/${a.id}/retry`)}
           >
-            Thử lại
+            {a.kind === "report" ? "Thử lại bằng AI" : "Thử lại"}
           </button>
         )}
       </div>
@@ -250,11 +268,17 @@ export default function InsightsPage() {
                 <p className="hint">{a.input.definitions}</p>
               </details>
               {a.job?.error && <p className="notice error">{a.job.error}</p>}
-              <h4 className="mt">Nhận xét AI — cần người duyệt kiểm tra</h4>
+              <h4 className="mt">
+                {a.job?.mode === "SNAPSHOT"
+                  ? "Tổng hợp từ số liệu đã lưu · Không dùng AI"
+                  : "Nhận xét AI — cần người duyệt kiểm tra"}
+              </h4>
               <p className="prose-content">
                 {a.result?.summary ||
                   (a.status === "FAILED"
-                    ? "Không tạo được nhận xét. Số liệu vẫn có thể tải xuống."
+                    ? editor
+                      ? "Không tạo được nhận xét. Bạn có thể tổng hợp từ số liệu đã lưu mà không gọi AI hoặc tải CSV."
+                      : "Không tạo được nhận xét. Số liệu vẫn có thể tải xuống."
                     : "Đang chờ nhận xét. Số liệu phía trên đã được lưu.")}
               </p>
               {a.result?.recommendations?.map((r, i) => (

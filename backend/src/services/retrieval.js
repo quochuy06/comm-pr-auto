@@ -7,8 +7,8 @@ import { normalizeKeyword } from "./keywordRules.js";
 //   tài liệu lưu trữ/bản nháp KHÔNG bao giờ được truy xuất.
 // - Trả lời là TRÍCH DẪN (extractive) từ nguồn — không bịa; thiếu nguồn thì
 //   status INSUFFICIENT và answer = null.
-// - Nhiều nguồn cùng độ khớp khác tài liệu → status CONFLICT (chuyển người
-//   duyệt), hệ thống KHÔNG tự chọn nguồn.
+// - Cùng độ khớp khác tài liệu → CONFLICT, trừ khi xác minh được cùng
+//   khung giờ hoạt động hằng ngày cho câu hỏi chỉ về giờ mở cửa.
 const STOPWORDS = new Set([
   "la", "va", "cua", "cho", "voi", "khi", "gi", "nao", "the", "nay", "do",
   "khong", "ban", "toi", "minh", "chung", "cac", "nhung", "mot", "hai", "ba",
@@ -18,6 +18,101 @@ const STOPWORDS = new Set([
 const MAX_SOURCES = 3;
 const EXCERPT_LEN = 300;
 const MIN_SCORE = 1;
+
+// Only resolve unqualified requests for regular hours. Other questions (e.g.
+// a specific holiday or a second topic) still need the full retrieval context.
+const HOURS_QUESTION = /^(?:(?:quan )?mo cua (?:(?:tu|luc) )?may gio(?: den may gio)?|gio mo cua(?: cua quan)?(?: la may gio)?)(?: vay ban| a)?$/;
+const CLOCK = String.raw`((?:[01]?\d|2[0-3])(?::[0-5]\d|h(?:[0-5]\d)?))`;
+const DAILY_HOURS = new RegExp(
+  String.raw`^(?:tu )?` + CLOCK + String.raw`\s*(?:[-–—]|den)\s*` + CLOCK +
+  String.raw` (?:hang|moi) ngay(?:,? \(?ke ca cuoi tuan va ngay le\)?)?[.,]?$`
+);
+
+function minutes(clock) {
+  const [hours, minutes] = clock.split(/[:h]/);
+  return Number(hours) * 60 + Number(minutes);
+}
+
+const OPENING = /\b(?:mo cua|dong cua|gio hoat dong|quan mo|mo tu|tam nghi|nghi le)\b/;
+const SPECIAL_DAY = /\b(?:rieng|thu (?:[2-7]|hai|ba|tu|nam|sau|bay)|chu nhat|cn|cuoi tuan|ngay le|ngay \d+|tet)\b/;
+const PROMOTION = /\b(?:giam gia|khuyen mai|uu dai|voucher|happy hour)\b/;
+
+function dailyHours(line, labeled) {
+  // Normalize for comparison only. The citation always uses the original line,
+  // including the bullet or FAQ answer marker.
+  const statement = line.replace(/^(?:[-•*] |d(?:ap)?: )/, "");
+  if (/\b(?:khong|chang|chua|ngung|cam|chi|tam|dung|het|thoi|khoi|sap|neu|dinh|thu|tru|sai|nghi)\b/.test(statement)) return null;
+  const range = statement.replace(/^(?:[a-z]+ (?:ca phe )?)?mo cua:?\s*/, "");
+  if (range === statement && (!labeled || SPECIAL_DAY.test(labeled))) return null;
+  const match = DAILY_HOURS.exec(range);
+  if (!match) return null;
+  const opens = minutes(match[1]), closes = minutes(match[2]);
+  return opens < closes ? [opens, closes].join("-") : null;
+}
+
+function possibleSchedule(line, labeled) {
+  // Accent folding makes “cộng đồng của” look like “đóng cửa”, and
+  // “hoạt động” next to a weekday is not by itself a closure.
+  if (/\bgio hoat dong\b/.test(line)) return true;
+  line = line.replace(/\b(?:cong|hoat) dong\b/g, " ");
+  if (OPENING.test(line)) return true;
+  if (PROMOTION.test(line)) return false;
+  if (/^(?:[-•*] )?(?:ngoai tru|tru |ngoai le)/.test(line)) return true;
+  const clock = /\d(?:h|:| gio)|24\/7/.test(line);
+  if (clock && (labeled || /\bphuc vu\b/.test(line))) return true;
+  return SPECIAL_DAY.test(line) && (clock || /\b(?:nghi|dong|mo|thay doi|chi phuc vu)\b/.test(line));
+}
+
+function hoursConflict(a, b) {
+  return { status: "CONFLICT", answer: null, sources: [a, b], conflicts: [{ a, b }] };
+}
+
+// Scan every approved, in-scope chunk before limiting citations. A low vector
+// score, or two incompatible lines inside one document, must not hide a conflict.
+export function openingHoursEvidence(question, chunks, pageId) {
+  const q = normalizeKeyword(question).replace(/[^a-z0-9]+/g, " ").trim();
+  if (!HOURS_QUESTION.test(q)) return null;
+  const sources = [], uncertain = [];
+  let schedule = null;
+  for (const { text, similarity, indexed, ...meta } of chunks) {
+    let labeled = null;
+    for (const raw of text.split(/\r?\n/)) {
+      const excerpt = raw.trim();
+      const line = normalizeKeyword(excerpt);
+      if (!line) continue;
+      // A heading or FAQ question may carry the subject of a bare time range.
+      const followsLabel = labeled;
+      labeled = null;
+      if (/\?[*_\s]*$/.test(line) || /^\W*gio (?:mo cua|hoat dong)\W*$/.test(line)) {
+        labeled = OPENING.test(line) && !PROMOTION.test(line) ? line : null;
+        continue;
+      }
+      const hours = excerpt.length <= EXCERPT_LEN && dailyHours(line, followsLabel);
+      if (!hours) {
+        // Separate exceptions and partial/qualified schedules cannot confirm
+        // the daily range, even if the two clocks in them happen to match.
+        if (uncertain.length < 2 && possibleSchedule(line, followsLabel) && uncertain[0]?.excerpt !== excerpt)
+          uncertain.push({ ...meta, pageId, excerpt: excerpt.slice(0, EXCERPT_LEN) });
+        continue;
+      }
+      const source = { ...meta, pageId, excerpt };
+      if (schedule && hours !== schedule) return hoursConflict(sources[0], source);
+      schedule = hours;
+      if (sources.length < MAX_SOURCES && !sources.some(s => s.chunkId === source.chunkId)) sources.push(source);
+    }
+  }
+  if (!schedule) {
+    // A requested range cannot be answered by an isolated time or by a
+    // different topic that matched generic terms such as “quán” or “giờ”.
+    if (!q.includes("den may gio")) return null;
+    if (uncertain.length > 1) return hoursConflict(uncertain[0], uncertain[1]);
+    return { status: "INSUFFICIENT", answer: null, sources: [], conflicts: [] };
+  }
+  if (uncertain.length) return hoursConflict(sources[0], uncertain[0]);
+  // Prefer a complete sentence to a line that continues with an address.
+  sources.sort((a, b) => Number(a.excerpt.endsWith(",")) - Number(b.excerpt.endsWith(",")));
+  return { status: "SUFFICIENT", answer: sources[0].excerpt, sources, conflicts: [] };
+}
 
 function contentWords(normalizedQuestion) {
   return [...new Set(normalizedQuestion.split(" ").filter((w) => w.length >= 3 && !STOPWORDS.has(w)))];
@@ -90,6 +185,9 @@ export async function retrieveAnswer(db, { question, pageId = "default", documen
     throw new HttpError(400, "Câu hỏi không hợp lệ hoặc chỉ chứa từ dừng.");
 
   const { chunks, retrieval } = await retrievalChunks(db, { pageId, documentId, question }, embed);
+  const hours = openingHoursEvidence(question, chunks, pageId);
+  if (hours) return { ...hours, retrieval, brandVoice: await getBrandVoice(db, pageId) };
+
   const scored = [];
   for (const { text, similarity, indexed, ...source } of chunks) {
     const tokens = new Set(normalizeKeyword(text).split(/[^a-z0-9]+/));

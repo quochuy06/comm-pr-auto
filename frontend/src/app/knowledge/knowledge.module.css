@@ -5,6 +5,7 @@
   gap: 20px;
 }
 .columns > section,
+.columns h2,
 .columns strong,
 .columns small {
   min-width: 0;
@@ -82,6 +83,18 @@
 .record > div + div,
 .record p + div {
   margin-top: 8px;
+}
+.extracted {
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+}
+.extracted summary {
+  color: var(--accent);
+  cursor: pointer;
+  padding-block: 10px;
+}
+.extracted > div {
+  padding-block: 8px;
 }
 .upload {
   padding: 16px;

@@ -1,4 +1,4 @@
-import { HttpError, audit, text } from "../lib/errors.js";
+import { HttpError, audit, choice, text } from "../lib/errors.js";
 import { previewFaqDraft } from "./knowledgeDraft.js";
 import { facebookConfig } from "./facebook.js";
 
@@ -42,6 +42,8 @@ export async function createFaq(db, pageId, input, actor) {
 }
 
 export async function listDocuments(db, pageId, query) {
+  const scope = { pageId, deletedAt: null };
+  if (query.kind !== undefined) scope.kind = choice(query.kind, ["FAQ", "UPLOAD"], "Loại nguồn");
   const raw = query.limit ?? "20";
   if (typeof raw !== "string" || !/^[1-9]\d?$|^100$/.test(raw))
     throw new HttpError(400, "Giới hạn phải từ 1 đến 100.");
@@ -49,11 +51,11 @@ export async function listDocuments(db, pageId, query) {
   let cursor;
   if (query.cursor !== undefined) {
     const id = text(query.cursor, "Con trỏ", 100);
-    cursor = await db.knowledgeDocument.findFirst({ where: { id, pageId } });
+    cursor = await db.knowledgeDocument.findFirst({ where: { id, ...scope } });
     if (!cursor) throw new HttpError(400, "Con trỏ không hợp lệ.");
   }
   const items = await db.knowledgeDocument.findMany({
-    where: { pageId, deletedAt: null, ...(cursor ? { OR: [
+    where: { ...scope, ...(cursor ? { OR: [
       { createdAt: { lt: cursor.createdAt } },
       { createdAt: cursor.createdAt, id: { lt: cursor.id } },
     ] } : {}) },
@@ -67,7 +69,7 @@ export async function listDocuments(db, pageId, query) {
 
 export async function getDocument(db, pageId, id) {
   const document = await db.knowledgeDocument.findFirst({ where: { id, pageId, deletedAt: null },
-    include: { versions: { orderBy: { version: "desc" }, include: { chunks: true } } } });
+    include: { versions: { orderBy: { version: "desc" }, include: { chunks: { orderBy: { ordinal: "asc" } } } } } });
   if (!document) throw new HttpError(404, "Không tìm thấy tài liệu.");
   return document;
 }
@@ -103,6 +105,7 @@ export async function transitionKnowledge(db, pageId, id, action, input, actor) 
     if (!latest || latest.version !== input.expectedVersion || (doc.archivedAt && action !== "restore"))
       throw new HttpError(409, "Tài liệu đã thay đổi hoặc lưu trữ. Hãy tải lại; nội dung form được giữ nguyên.");
     if (action === "edit") {
+      if (doc.kind !== "FAQ") throw new HttpError(400, "Chỉ tạo phiên bản FAQ cho nguồn câu hỏi thường gặp.");
       const { expectedVersion, ...body } = input;
       const { draft, chunks } = previewFaqDraft(body);
       await tx.knowledgeVersion.create({ data: { documentId: id, version: latest.version + 1, body: draft, createdBy: actor, chunks: { create: chunks } } });
@@ -112,7 +115,7 @@ export async function transitionKnowledge(db, pageId, id, action, input, actor) 
     } else if (action === "review") {
       if (latest.status !== "PENDING_APPROVAL") throw new HttpError(409, "Phiên bản không còn chờ duyệt.");
       await tx.knowledgeVersion.update({ where: { id: latest.id }, data: { status: input.decision === "APPROVE" ? "APPROVED" : "REJECTED", reviewedBy: actor, reviewedAt: new Date() } });
-      if (input.decision === "APPROVE") await tx.knowledgeDocument.update({ where: { id }, data: { activeVersionId: latest.id, title: latest.body.title } });
+      if (input.decision === "APPROVE") await tx.knowledgeDocument.update({ where: { id }, data: { activeVersionId: latest.id, ...(doc.kind === "FAQ" ? { title: latest.body.title } : {}) } });
     } else if (action === "archive") {
       await tx.knowledgeDocument.update({ where: { id }, data: { archivedAt: new Date(), activeVersionId: null } });
     } else if (action === "restore") {
