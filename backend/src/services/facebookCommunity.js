@@ -5,6 +5,7 @@ import { createJob, dispatch } from "./workflows.js";
 import { evaluateCrisis } from "./crisis.js";
 import { queueAdviceInbound } from "./replyAdvice.js";
 import { queueAutomaticComments, ingestInboxMessage, pollFacebookInbox, sendInboxReply, recoverInboxReplies } from "./facebookAutomation.js";
+import { importedTopic, saveFacebookPreview } from "./facebookPreview.js";
 import { facebookMetricFreshnessMs, saveFacebookMetricSnapshot } from "./facebookMetricSync.js";
 
 export const commentHash = value => createHash("sha256").update(value).digest("hex");
@@ -13,17 +14,23 @@ const lock = (db, id) => db.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${id
 // Import existing Page publications for monitoring only; never schedule or republish them.
 export async function discoverFacebookPosts(db, client = createFacebookClient()) {
   await client.identity();
-  const result = await client.publishedPosts();
+  const result = await client.publishedPosts({ includePreview: true });
   for (const remote of result.posts) {
     if (!new RegExp(`^${client.pageId}_\\d+$`).test(remote.id) || remote.from?.id !== client.pageId || !Number.isFinite(Date.parse(remote.created_time))) continue;
-    await db.$transaction(async tx => {
+    const createdId = await db.$transaction(async tx => {
       await lock(tx, `facebook-post:${remote.id}`);
       if (await tx.postSchedule.findUnique({ where: { externalPostId: remote.id } })) return;
       const content = typeof remote.message === "string" ? remote.message : "";
       const publishedAt = new Date(remote.created_time);
-      const post = await tx.post.create({ data: { topic: "Bài Facebook đồng bộ từ Page", headline: content.split("\n")[0].slice(0, 200) || "Bài trên Page Hiên Cà Phê", content, status: "PUBLISHED", publishedAt } });
+      const post = await tx.post.create({ data: { topic: importedTopic, headline: content.split("\n")[0].slice(0, 200) || "Bài trên Page Hiên Cà Phê", content, status: "PUBLISHED", publishedAt } });
       await tx.postSchedule.create({ data: { postId: post.id, target: "FACEBOOK", pageId: client.pageId, externalPostId: remote.id, permalink: `https://www.facebook.com/${remote.id}`, status: "PUBLISHED", publishedAt, scheduledAt: publishedAt, contentHash: commentHash(content) } });
+      return post.id;
     });
+    // Fetch outside the transaction. A missing thumbnail must not break monitoring.
+    if (createdId && remote.full_picture) {
+      try { await saveFacebookPreview(db, createdId, client.pageId, remote); }
+      catch { console.error("Facebook: chưa lưu được ảnh xem trước của bài đồng bộ."); }
+    }
   }
   return { fetched: result.posts.length, complete: result.complete };
 }

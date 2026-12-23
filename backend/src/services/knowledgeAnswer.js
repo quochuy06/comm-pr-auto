@@ -99,6 +99,9 @@ export async function draftKnowledgeAnswer(db, { pageId, question, documentId, r
     ] : []),
     "Return JSON with reply copied exactly from one of the listed answers. Do not add text or quote the FAQ question.",
     "Use INSUFFICIENT if no answer directly covers the whole question, including any requested promotion or exception.",
+    ...(/\bmo cua\b/.test(normalized) ? [
+      "For a general opening-hours question, a daily time range gives both opening and closing times. Preserve any bullet or answer label exactly.",
+    ] : []),
     "Use CONFLICT if relevant excerpts disagree.",
     JSON.stringify({ question: input, passages }),
   ].join("\n");
