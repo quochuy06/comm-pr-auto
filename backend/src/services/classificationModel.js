@@ -2,6 +2,7 @@ import { generateJSON } from "./hybridAI.js";
 import { normalizeClassification } from "./hybridClassification.js";
 import { intents, issues } from "./triage.js";
 import { normalizeKeyword } from "./keywordRules.js";
+import { QWEN } from "./localAI.js";
 import { requiresRiskReview } from "./policy.js";
 import { choice, text as requiredText } from "../lib/errors.js";
 
@@ -35,6 +36,10 @@ function simpleQuestion(input) {
   const question = normalizeKeyword(input).replace(/[?!.]+$/, "").trim()
     .replace(/ (?:voi a|voi|a|vay|nhe)$/, "");
   return priceQuestion(question) ||
+    /^bac xiu it ngot duoc khong,? gia bao nhieu$/.test(question) ||
+    /^(?:quan )?(?:co )?(?:wifi|wi-fi|cho gui xe|cho sac laptop|giao hang|ship) khong$/.test(question) ||
+    /^(?:phi giao hang|phi ship) (?:la )?bao nhieu(?: tien)?$/.test(question) ||
+    /^(?:quan )?(?:co )?bao nhieu cho ngoi$/.test(question) ||
     /^(?:hom nay|ngay mai|mai|cuoi tuan|ngay le) (?:quan )?(?:co )?mo cua khong$/.test(question) ||
     /^(?:quan |toi |sang )?(?:(?:mo|dong) cua (?:tu |luc |den )?may gio|may gio (?:mo|dong) cua)$/.test(question) ||
     /^(?:quan o dau|dia chi quan(?: o dau)?|gio mo cua(?: cua quan)?)$/.test(question) ||
@@ -115,7 +120,9 @@ export async function classifyInbound({ channel, text, requestId, mode = "SEMI_A
   choice(mode, ["OFF", "SEMI_AUTO", "AUTO"], "Chế độ");
   if (mode === "OFF") return failed("MODE_OFF");
   const input = requiredText(text, "Nội dung", channel === "COMMENT" ? 3000 : 5000);
-  const compact = mode === "AUTO" && channel === "MESSENGER" && simpleQuestion(input);
+  // Small-model comments have already passed the independent comment
+  // triage step. The risk gate still revalidates that record before sending.
+  const compact = mode === "AUTO" && (channel === "MESSENGER" || QWEN === "qwen3:0.6b") && simpleQuestion(input);
   const schema = compact ? compactSchema : schemaFor(channel);
   const prompt = compact ? compactPrompt(channel, input) : promptFor(channel, input);
   let response;
@@ -137,7 +144,8 @@ export async function classifyInbound({ channel, text, requestId, mode = "SEMI_A
   // The abbreviated label only authorizes the normal source lookup. The same
   // risk checks, AI telemetry, answer verification and send gates still apply.
   const labels = compact
-    ? { sentiment: "NEUTRAL", intent: "INFORMATION", risk: "LOW", sensitive: false }
+    ? { sentiment: "NEUTRAL", intent: "INFORMATION", risk: "LOW", sensitive: false,
+        ...(channel === "COMMENT" && { issueType: "INFORMATION" }) }
     : result;
   let assessment;
   try {

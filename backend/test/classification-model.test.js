@@ -14,7 +14,8 @@ test("AUTO Messenger classifies simple questions once with a short code and pres
   for (const text of ["quán mở cửa mấy giờ", "Mấy giờ đóng cửa?", "Tối mấy giờ đóng cửa?",
     "Cho mình xin menu với ạ", "Địa chỉ quán ở đâu?", "Bạc xỉu giá bao nhiêu?", "đen đá nhiêu",
     "Trà vải bao nhiêu tiền?", "bánh tiramisu bao nhiêu?", "Bánh nào 25k?", "Mai có mở cửa không?",
-    "Nước ép dưa hấu bao nhiêu tiền?", "Latte sữa yến mạch giá sao?"]) {
+    "Nước ép dưa hấu bao nhiêu tiền?", "Latte sữa yến mạch giá sao?", "Bạc xỉu ít ngọt được không, giá bao nhiêu?",
+    "Có giao hàng không?", "Phí giao hàng bao nhiêu?", "Quán có wifi không?"]) {
     const channel = "MESSENGER";
     const response = await classifyInbound({ channel, text, mode: "AUTO", requestId: "fast" }, async request => {
       assert.equal(request.requestId, "fast");
@@ -128,4 +129,27 @@ test("severe text or an urgent assessment takes precedence over safe model label
     assert.equal(assessment.canLookup, false);
     assert.ok(crisisTrigger({ ...assessment, text: inbound.text }, 0, 5));
   }
+});
+
+test("VPS model can identify a simple comment but still requests every risk field for complaints", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const model = new URL("../src/services/classificationModel.js", import.meta.url);
+  const check = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import { classifyInbound } from ${JSON.stringify(model.href)};
+    const input = { channel: "COMMENT", text: "Trà vải bao nhiêu tiền?", mode: "AUTO", requestId: "test-local" };
+    const good = await classifyInbound(input, async req => {
+      assert.deepEqual(req.schema.required, ["label"]);
+      return { result: { label: "FAQ" }, needsHuman: false };
+    });
+    assert.equal(good.assessment.issueType, "INFORMATION");
+    assert.equal(good.assessment.canLookup, true);
+    const risk = await classifyInbound({ ...input, text: "Tôi bị dị ứng, trà vải bao nhiêu tiền?" }, async req => {
+      assert.ok(req.schema.required.includes("risk"));
+      return { result: { label: "FAQ" }, needsHuman: false };
+    });
+    assert.equal(risk.errorCode, "INVALID_STRUCTURE");
+    assert.equal(risk.needsHuman, true);
+  `], { env: { ...process.env, HYBRID_AI_QWEN: "qwen3:0.6b" }, encoding: "utf8" });
+  assert.equal(check.status, 0, check.stderr);
 });
