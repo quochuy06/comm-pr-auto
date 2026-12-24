@@ -1,5 +1,5 @@
 "use client";
-import { RefreshCw, Save, ShieldCheck } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 import styles from "../settings.module.css";
 import { useState } from "react";
 import { send, errorMessage, useResource } from "@/lib/api";
@@ -70,33 +70,32 @@ function ChannelModesSection() {
     error: loadError,
     loading,
     refresh,
+    setData,
   } = useResource<ChannelModes>(admin ? "/automation/channels" : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const comment = data?.channels.find((ch) => ch.channel === "COMMENT");
   const messenger = data?.channels.find((ch) => ch.channel === "MESSENGER");
-  const commonMode = comment?.mode === messenger?.mode ? comment?.mode : "";
+  const enabled = Boolean(data?.adviceRuntimeEnabled &&
+    (comment?.mode === "AUTO" || messenger?.mode === "AUTO"));
 
-  async function save(mode: Mode) {
-    if (!data || !comment || !messenger || busy || !mode) return;
+  async function toggle() {
+    if (!data?.adviceRuntimeEnabled || !comment || !messenger || busy) return;
     setBusy(true);
     setError("");
-    setNotice("");
     try {
-      await send(
+      const saved = await send<Pick<ChannelModes, "channels">>(
         `/automation/channels?pageId=${encodeURIComponent(data.pageId)}`,
         "PATCH",
         {
-          mode,
+          mode: enabled ? "OFF" : "AUTO",
           expectedVersions: {
             COMMENT: comment.version,
             MESSENGER: messenger.version,
           },
         },
       );
-      setNotice("Đã lưu chế độ chung cho bình luận Facebook và Messenger.");
-      refresh();
+      setData({ ...data, channels: saved.channels });
     } catch (e) {
       const msg = errorMessage(e);
       refresh();
@@ -110,70 +109,41 @@ function ChannelModesSection() {
 
   return (
     <div className={styles.split}>
-      <section className={`card ${styles.channels}`}>
-        <div className="row wrap between">
-          <h2>AI trả lời tự động</h2>
-          {admin && (
+      <section className="card">
+        <div className="row between wrap">
+          <h2 id="reply-title">AI trả lời tự động</h2>
+          {admin && data && comment && messenger && !loadError && (
             <button
-              className={styles.link}
               type="button"
-              disabled={busy || loading}
-              onClick={refresh}
+              role="switch"
+              aria-labelledby="reply-title"
+              aria-describedby="reply-scope"
+              aria-checked={enabled}
+              disabled={busy || !data.adviceRuntimeEnabled}
+              className={styles.replySwitch}
+              onClick={toggle}
             >
-              <RefreshCw size={16} aria-hidden /> Tải lại
+              <span aria-live="polite">{busy ? "Đang lưu…" : enabled ? "Bật" : "Tắt"}</span>
+              <span className={styles.track} aria-hidden="true" />
             </button>
           )}
         </div>
-        <Notice error={error || loadError} message={notice} />
+        <p id="reply-scope">Áp dụng cho bình luận Facebook và tin nhắn Messenger.</p>
+        <Notice error={error || loadError} message="" />
         {!admin ? (
-          <p className="notice info">
-            Chỉ quản trị viên được xem và thay đổi chế độ trả lời chung.
-          </p>
+          <p className="notice info">Chỉ quản trị viên được thay đổi chế độ trả lời.</p>
         ) : loading ? (
-          <p>Đang tải cấu hình kênh…</p>
-        ) : !data || !comment || !messenger ? (
-          <Empty>Chưa tải được cấu hình kênh. Hãy bấm Tải lại.</Empty>
-        ) : (
-          <>
-            <form
-              key={`${data.pageId}-${comment.version}-${messenger.version}`}
-              onSubmit={(e) => {
-                e.preventDefault();
-                void save(new FormData(e.currentTarget).get("mode") as Mode);
-              }}
-            >
-              <fieldset disabled={busy} style={fieldsetStyle}>
-                <div className="field">
-                  <label htmlFor="reply-mode">
-                    Bình luận Facebook và tin nhắn Messenger
-                  </label>
-                  {!commonMode && (
-                    <p className="notice warn">
-                      Bình luận đang ở chế độ “{modeLabel[comment.mode]}”,
-                      Messenger ở chế độ “{modeLabel[messenger.mode]}”.
-                      Hãy chọn chế độ chung trước khi lưu.
-                    </p>
-                  )}
-                  <select id="reply-mode" name="mode" defaultValue={commonMode} required>
-                    {!commonMode && <option value="" disabled>Chọn chế độ chung</option>}
-                    <option value="OFF">{modeLabel.OFF}</option>
-                    <option value="SEMI_AUTO">{modeLabel.SEMI_AUTO}</option>
-                    <option value="AUTO">{modeLabel.AUTO}</option>
-                  </select>
-                </div>
-                <button className="btn" type="submit">
-                  <Save size={16} aria-hidden />
-                  {busy ? "Đang lưu…" : "Lưu cho cả hai kênh"}
-                </button>
-              </fieldset>
-            </form>
-            <div className="notice info mt">
-              Tắt để dừng AI trên cả hai kênh. Chọn AI soạn chờ duyệt để người
-              duyệt quyết định gửi. Khi chọn Tự gửi, hệ thống chỉ gửi nếu đủ
-              điều kiện an toàn.
-            </div>
-          </>
-        )}
+          <p>Đang tải cấu hình…</p>
+        ) : loadError || !data || !comment || !messenger ? (
+          <button type="button" className={styles.link} onClick={refresh}>Thử lại</button>
+        ) : !data.adviceRuntimeEnabled ? (
+          <p className="notice warn">Máy chủ đang tắt xử lý AI.</p>
+        ) : comment.mode !== messenger.mode || comment.mode === "SEMI_AUTO" ? (
+          <p className="notice info">
+            Bình luận đang ở chế độ “{modeLabel[comment.mode]}”, Messenger ở chế độ
+            “{modeLabel[messenger.mode]}”. Gạt để {enabled ? "tắt" : "bật"} cả hai kênh.
+          </p>
+        ) : null}
       </section>
       <div className="stack">
         <section className="card">
@@ -194,22 +164,6 @@ function ChannelModesSection() {
             </p>
           </div>
         </section>
-        {admin && data && (
-          <section className={`card ${styles.runtime}`}>
-            <h3>Trạng thái máy chủ</h3>
-            <span
-              className={`badge ${data.adviceRuntimeEnabled ? "good" : "warn"}`}
-            >
-              {data.adviceRuntimeEnabled ? "Đang hoạt động" : "Đang tắt"}
-            </span>
-            <p>
-              {data.adviceRuntimeEnabled
-                ? "Máy chủ đang xử lý phản hồi tư vấn."
-                : "Máy chủ đang tắt xử lý phản hồi tư vấn. Bạn vẫn có thể lưu cấu hình."}
-            </p>
-            <p className="hint">Trang áp dụng · {data.pageId}</p>
-          </section>
-        )}
       </div>
     </div>
   );
