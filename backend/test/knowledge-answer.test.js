@@ -54,6 +54,16 @@ test("HOANG-AI04 uses only local excerpts, validates selected answer and rebuild
   assert.deepEqual(result.sourceVersions, [{ id: source.id, version: source.version }]);
 });
 
+test("A single approved option still needs the model to verify every requested detail", async () => {
+  for (const status of ["INSUFFICIENT", "CONFLICT"]) {
+    const result = await draft(async ({ prompt }) => {
+      assert.match(prompt, /only if it answers ALL/);
+      return { ...ok, result: { reply: status } };
+    });
+    refused(result, null, status);
+  }
+});
+
 test("HOANG-AI04 missing, conflicting, failed retrieval and modes cannot become automatic replies", async t => {
   const never = t.mock.fn(async () => ok);
   refused(await draft(never, { ...evidence, status: "INSUFFICIENT" }));

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { startAdviceWorker } from "../src/services/adviceWorker.js";
+import { startAdviceWorker, wakeAdviceWorker } from "../src/services/adviceWorker.js";
+import { processFacebookEvents } from "../src/services/facebookCommunity.js";
 
 function fixture(t) {
   const old = process.env;
@@ -23,7 +24,9 @@ function fixture(t) {
   };
   const handlers = Object.fromEntries(["classifyAdvice", "routeAdvice", "gateAdvice", "sendAdvice"]
     .map(name => [name, async (_, ...args) => { state.calls.push([name, ...args]); }]));
-  state.start = () => {
+  state.db = db;
+  state.start = (overrides = {}) => {
+    Object.assign(handlers, overrides);
     state.stop = startAdviceWorker(db, { handlers, schedule: tick => {
       state.tick = tick;
       return { unref() {} };
@@ -33,6 +36,59 @@ function fixture(t) {
   };
   return state;
 }
+
+test("a Messenger webhook wakes the worker after commit and ready steps need no timer gaps", async t => {
+  const f = fixture(t);
+  const calls = [];
+  const row = { id: "new", channel: "MESSENGER", stage: "CLASSIFY" };
+  let committed = false;
+  Object.assign(f.db, {
+    facebookEvent: {
+      findMany: async () => [{ id: "event", pageId: "123", payload: { type: "MESSENGER", inboundId: "in" } }],
+      updateMany: async () => ({ count: 1 }),
+      update: async () => {},
+    },
+    $transaction: async callback => {
+      await callback({
+        $queryRaw: async () => {},
+        facebookAutomation: { findUnique: async () => null },
+        automationChannel: { findUnique: async () => ({ mode: "AUTO", version: 1, updatedAt: new Date(0) }) },
+        adviceInbound: { upsert: async () => { f.rows = [row]; return { mode: "AUTO" }; } },
+      });
+      committed = true;
+    },
+  });
+  await f.start({
+    classifyAdvice: async () => { calls.push(committed ? "classify" : "too early"); row.stage = "ROUTE"; },
+    routeAdvice: async () => { calls.push("route"); row.stage = "REVIEW"; },
+    gateAdvice: async () => { calls.push("gate"); f.rows = []; f.pending = { id: "approved" }; },
+    sendAdvice: async () => { calls.push("send"); f.pending = null; },
+  });
+  await processFacebookEvents(f.db, { client: {
+    pageId: "123", incomingMessage: async id => ({
+      id, from: { id: "456" }, to: { data: [{ id: "123" }] },
+      message: "Cho mình xin menu với ạ", created_time: new Date().toISOString(),
+    }),
+  } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ["classify", "route", "gate", "send"]);
+  await f.stop();
+  f.pending = { id: "after-stop" };
+  wakeAdviceWorker(f.db);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 4);
+});
+
+test("the next immediate step rechecks runtime flags before taking action", async t => {
+  const f = fixture(t);
+  const row = { id: "m", channel: "MESSENGER", stage: "CLASSIFY" };
+  f.rows = [row];
+  await f.start({
+    classifyAdvice: async () => { row.stage = "ROUTE"; process.env.REPLY_ADVICE_ENABLED = "false"; },
+  });
+  assert.equal(row.stage, "ROUTE");
+  assert.deepEqual(f.calls, []);
+});
 
 test("AUTO worker serializes a tick, scopes by Page and version, and only sends approved decisions", async t => {
   const f = fixture(t);

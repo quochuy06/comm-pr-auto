@@ -4,6 +4,7 @@ import { HttpError, audit, text } from "../lib/errors.js";
 import { createJob, dispatch } from "./workflows.js";
 import { evaluateCrisis } from "./crisis.js";
 import { queueAdviceInbound } from "./replyAdvice.js";
+import { wakeAdviceWorker } from "./adviceWorker.js";
 import { queueAutomaticComments, ingestInboxMessage, pollFacebookInbox, sendInboxReply, recoverInboxReplies } from "./facebookAutomation.js";
 import { importedTopic, saveFacebookPreview } from "./facebookPreview.js";
 import { facebookMetricFreshnessMs, saveFacebookMetricSnapshot } from "./facebookMetricSync.js";
@@ -189,7 +190,10 @@ export async function processFacebookEvents(db, options = {}) {
     try {
       if (e.payload.type === "MESSENGER") {
         const client = options.client || createFacebookClient();
-        if (client.pageId === e.pageId) await ingestInboxMessage(db, await client.incomingMessage(e.payload.inboundId), e.pageId);
+        if (client.pageId === e.pageId) {
+          await ingestInboxMessage(db, await client.incomingMessage(e.payload.inboundId), e.pageId);
+          wakeAdviceWorker(db);
+        }
         await db.facebookEvent.update({ where: { id: e.id }, data: { status: "DONE", error: null } });
         continue;
       }
