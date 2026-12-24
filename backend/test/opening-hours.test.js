@@ -110,3 +110,9 @@ test("regular hours: community events are not closures after accent folding", ()
   assert.equal(evidence(guide, events + "\nChủ nhật quán đóng cửa.").status, "CONFLICT");
   assert.equal(evidence(guide, "Giờ hoạt động: 8h – 20h").status, "CONFLICT");
 });
+
+test("Polite daily hours preserve exact wording and still flag exceptional schedules", () => {
+  const friendly = "Dạ, bên em mở cửa từ 7h đến 22h mỗi ngày, kể cả cuối tuần và ngày lễ ạ.";
+  assert.equal(evidence(friendly, bullet).answer, friendly);
+  assert.equal(evidence(friendly, "Chủ nhật đóng cửa lúc 19h.").status, "CONFLICT");
+});

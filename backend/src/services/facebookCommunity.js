@@ -222,7 +222,16 @@ let wakeWorker = () => {};
 export function wakeFacebookWorker() { wakeWorker(); }
 
 export function startFacebookWorker(db) {
-  let stopped = false, running = false, nextPollAt = 0, nextDiscoveryAt = 0;
+  let stopped = false, running = false, processingEvents = false, nextPollAt = 0, nextDiscoveryAt = 0;
+  // A webhook must not wait behind inbox polling, post discovery or metrics.
+  // Only one drain at a time. Each event is still claimed in the database.
+  const drainEvents = async () => {
+    if (stopped || processingEvents) return;
+    processingEvents = true;
+    try { await processFacebookEvents(db); }
+    catch (e) { console.error("Facebook events:", e.code || e.name); }
+    finally { processingEvents = false; }
+  };
   const sendPending = async () => {
     await queueAutomaticComments(db);
     const replies = await db.facebookReply.findMany({ where: { status: "PENDING" }, take: 20, orderBy: { createdAt: "asc" } });
@@ -231,12 +240,12 @@ export function startFacebookWorker(db) {
     for (const r of inbox) { if (stopped) break; await sendInboxReply(db, r.id); }
   };
   const tick = async () => {
+    void drainEvents();
     if (stopped || running) return;
     running = true;
     try {
       await recoverFacebookReplies(db);
       await recoverInboxReplies(db);
-      await processFacebookEvents(db);
       await sendPending();
       if (Date.now() >= nextPollAt && !stopped) {
         nextPollAt = Date.now() + 15000;

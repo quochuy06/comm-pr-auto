@@ -93,10 +93,28 @@ test("Automatic comment and inbound-only Messenger enforce activation, AI-indepe
       } });
       assert.equal(advice.stage, "CLASSIFY");
       assert.equal(advice.text, followUp.message);
+
+      const question = makeMessage({ message: "Chào Hiên, bạc xỉu giá bao nhiêu?" });
+      const skipped = await ingest(question);
+      assert.equal(skipped.status, "SKIPPED", "AUTO answers a first question without a separate greeting");
+      assert.match(skipped.error, /AI/);
+      assert.equal((await sendInboxReply(prisma, skipped.id, {
+        clientFactory: () => { throw new Error("Skipped greetings must not send"); },
+      })).status, "IGNORED");
+      const greetingOnly = makeMessage({ message: "Xin chào Hiên 👋" });
+      assert.equal((await ingest(greetingOnly)).status, "PENDING");
+      assert.equal(await prisma.adviceInbound.count({ where: { remoteId: greetingOnly.id } }), 0,
+        "a standalone greeting can only enter one automatic reply path");
+      assert.equal((await ingest(makeMessage({ message: "Chào" }))).status, "PENDING");
+      for (const mode of ["SEMI_AUTO", "OFF"]) {
+        await prisma.automationChannel.update({ where: { id: adviceChannel.id }, data: { mode, updatedAt: baseline } });
+        assert.equal(await ingest(question), null, "a mode change cannot replay a skipped greeting");
+        assert.equal((await ingest(makeMessage({ message: "Quán mở cửa lúc mấy giờ?" }))).status, "PENDING");
+      }
     } finally {
       if (priorAdviceFlag === undefined) delete process.env.REPLY_ADVICE_ENABLED;
       else process.env.REPLY_ADVICE_ENABLED = priorAdviceFlag;
-      await prisma.adviceInbound.deleteMany({ where: { pageId: "123", channel: "MESSENGER", remoteId: followUp.id } });
+      await prisma.adviceInbound.deleteMany({ where: { pageId: "123", channel: "MESSENGER", remoteId: { in: inboundIds } } });
       await prisma.automationChannel.delete({ where: { id: adviceChannel.id } });
     }
 

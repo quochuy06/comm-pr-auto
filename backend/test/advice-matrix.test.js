@@ -4,6 +4,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import db from "../src/prisma.js";
+import { startAdviceWorker } from "../src/services/adviceWorker.js";
 import { classifyAdvice } from "../src/services/adviceClassification.js";
 import { classifyInbound } from "../src/services/classificationModel.js";
 import { runAnswerStep } from "../src/services/answerWorkflow.js";
@@ -98,7 +99,7 @@ async function answerAndReplay(env, scenario) {
   // In the disconnected case the actual AI client reaches an absent local
   // Unix socket. All other successful model outputs are deterministic.
   const generate = scenario === "disconnected" ? undefined :
-    async () => inference(requestId, "knowledge.answer", { reply: answer });
+    async () => inference(requestId, "knowledge.answer", { reply: "A1" });
   const step = { jobId, attemptId, requestId, pageId };
   const result = await runAnswerStep(db, step, (client, input) =>
     draftKnowledgeAnswer(client, input, { retrieve, generate }));
@@ -207,4 +208,39 @@ for (const channel of ["COMMENT", "MESSENGER"]) {
       test(`PHUC-AI07 ${channel} / ${mode} / ${scenario}`, { skip }, t => check(t, channel, mode, scenario));
     }
   }
+}
+
+for (const channel of ["COMMENT", "MESSENGER"]) {
+  test(`Fast AUTO worker / ${channel} / one delivery despite competing polls`, { skip }, async t => {
+    const { pageId, rows, webhook, clientFactory, sends, to } = await fixture(t, channel, "AUTO", "valid");
+    const id = rows[0].id;
+    const classify = input => classifyInbound(input, async () => inference(id, "community.classify", {
+      sentiment: "NEUTRAL", intent: "INFORMATION", risk: "LOW", sensitive: false,
+      ...(channel === "COMMENT" ? { issueType: "INFORMATION" } : {}),
+    }));
+    let tick;
+    const stop = startAdviceWorker(db, {
+      resolvePage: () => pageId,
+      schedule: run => { tick = run; return { unref() {} }; },
+      handlers: {
+        classifyAdvice: (client, key, ch) => classifyAdvice(client, key, ch, { classify }),
+        routeAdvice, gateAdvice,
+        sendAdvice: (client, key) => sendAdvice(client, key, { clientFactory }),
+      },
+    });
+    t.after(stop);
+    await tick();
+    await Promise.all([tick(), routeAdvice(db, id)]);
+    assert.equal(webhook.mock.callCount(), 1);
+    const env = JSON.parse(webhook.mock.calls[0].arguments[1].body);
+    await tick();
+    assert.equal(sends.length, 0);
+    await answerAndReplay(env, "valid");
+    await tick();
+    const decision = await db.replyDecision.findUniqueOrThrow({ where: { adviceKey: id } });
+    await Promise.all([tick(), sendAdvice(db, decision.id, { clientFactory })]);
+    await tick();
+    assert.deepEqual(sends, [[channel, to, answer]]);
+    assert.equal(clientFactory.mock.callCount(), 1);
+  });
 }

@@ -118,3 +118,14 @@ test("brand voice: đọc/ghi CAS, validate, trả kèm hợp đồng truy xuấ
     await db.$disconnect();
   }
 });
+
+test("Short đen đá query matches the drink and not separated stop words", async () => {
+  const mock = { brandVoice: { findUnique: async () => null },
+    $queryRaw: async query => query.join("").includes("SELECT 1 ") ? [] : [
+      { documentId: "coffee", text: "Cà phê đen đá 25.000đ" },
+      { documentId: "other", text: "Đến quán đã nhé." },
+    ] };
+  const result = await retrieveAnswer(mock, { question: "đen đá nhiêu" });
+  assert.equal(result.status, "SUFFICIENT");
+  assert.equal(result.sources[0].documentId, "coffee");
+});

@@ -16,7 +16,7 @@ const evidence = { status: "SUFFICIENT", sources: [source], retrieval: { mode: "
 const current = { title: source.title, locator: source.locator, text: source.excerpt, kind: "FAQ", answer: approved };
 const mockDb = { $queryRaw: async () => [current] };
 const ok = {
-  result: { reply: approved }, needsHuman: false,
+  result: { reply: "A1" }, needsHuman: false,
   telemetry: { requestId: scope.requestId, task: "knowledge.answer", provider: "ollama", model: "qwen3:4b-instruct",
     attemptedModel: "qwen3:4b-instruct", latencyMs: 1200, errorCode: null },
 };
@@ -39,8 +39,10 @@ test("HOANG-AI04 uses only local excerpts, validates selected answer and rebuild
     assert.equal(payload.cloudInput, undefined);
     assert.equal(payload.mode, "SEMI_AUTO");
     assert.ok(payload.prompt.includes(approved));
+    assert.deepEqual(JSON.parse(payload.prompt.split("\n").at(-1)).options,
+      [{ id: "A1", answer: approved }]);
     assert.ok(!payload.prompt.includes(source.chunkId));
-    assert.deepEqual(payload.schema.properties.reply.enum, [approved, "INSUFFICIENT", "CONFLICT"]);
+    assert.deepEqual(payload.schema.properties.reply.enum, ["A1", "INSUFFICIENT", "CONFLICT"]);
     return ok;
   });
   assert.equal(result.status, "SUFFICIENT");
@@ -83,7 +85,7 @@ test("HOANG-AI06 static citations cannot verify inventory or bypass review", asy
 });
 
 test("HOANG-AI04 ungrounded, malformed, unavailable and fallback results require review", async () => {
-  for (const reply of ["Mở cửa 24/7.", "mở cửa từ 7h", faq.hours.question, "Giảm giá 50%."])
+  for (const reply of ["A0", "A2", "A1 ", approved, "Mở cửa 24/7.", "mở cửa từ 7h", faq.hours.question, "Giảm giá 50%."])
     refused(await draft(async () => ({ ...ok, result: { reply } })), "UNGROUNDED_REPLY");
   for (const change of [
     { needsHuman: true }, { result: { reply: approved, review: true } },
@@ -106,6 +108,22 @@ test("HOANG-AI04 a clipped excerpt cannot reverse a negative claim", async () =>
   assert.equal(await currentAnswerSources({ $queryRaw: async () => [row] }, scope.pageId, sources, { reply: excerpt }), false);
   const upload = { ...row, kind: "UPLOAD", answer: null };
   assert.equal(await currentAnswerSources({ $queryRaw: async () => [upload] }, scope.pageId, sources, { reply: excerpt }), false);
+});
+
+test("discount questions require the percentage and quantity in the same approved answer", async () => {
+  const question = "Có được giảm 50% khi mua 10 ly không?";
+  const ask = (answer, input = question, generate = assert.fail) => {
+    const excerpt = question + "\n" + answer;
+    const db = { $queryRaw: async () => [{ ...current, text: excerpt, answer }] };
+    return draftKnowledgeAnswer(db, { ...scope, mode: "AUTO", question: input }, {
+      retrieve: async () => ({ ...evidence, sources: [{ ...source, excerpt }] }), generate,
+    });
+  };
+  for (const answer of ["Mang ly riêng giảm 5.000đ.", "Mua 10 ly giảm 5%.", "Mua 110 ly giảm 50%.", "Giảm 50% khi mang ly riêng."])
+    refused(await ask(answer));
+  refused(await ask("Mua 10 ly giảm 15%.", "Mua 10 ly giảm 5 phần trăm?"));
+  const approvedOffer = "Mua 10 ly được giảm 50%.";
+  assert.equal((await ask(approvedOffer, "Mua 10 ly giảm 50 phần trăm?", async () => ok)).reply, approvedOffer);
 });
 
 const skip = process.env.RUN_DB_TESTS !== "true";
@@ -181,4 +199,17 @@ test("HOANG-AI04 live BGE-M3 and Qwen3 cite approved FAQs or refuse missing, con
   await add({ ...faq.hours, answer: "Hiên chỉ mở cửa từ 10h đến 18h." });
   const conflict = await draftKnowledgeAnswer(db, { pageId, question: faq.hours.question, requestId: "conflict" });
   refused(conflict, null, "CONFLICT");
+});
+
+test("A short model choice resolves to the exact second approved answer and its own citation", async () => {
+  const reply = "Dạ, bên em mở cửa từ 7h đến 21h mỗi ngày ạ.";
+  const other = { ...source, id: "other", chunkId: "other-1", excerpt: reply };
+  const client = { $queryRaw: async (_, ...params) => [params.includes(other.chunkId)
+    ? { ...current, text: reply, answer: reply } : current] };
+  const result = await draftKnowledgeAnswer(client, scope, {
+    retrieve: async () => ({ ...evidence, sources: [source, other] }),
+    generate: async () => ({ ...ok, result: { reply: "A2" } }),
+  });
+  assert.equal(result.reply, reply);
+  assert.deepEqual(result.sources, [other]);
 });
