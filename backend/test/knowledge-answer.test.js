@@ -64,6 +64,16 @@ test("A single approved option still needs the model to verify every requested d
   }
 });
 
+test("A single unaccented query keeps full matching guidance and the original approved text", async () => {
+  const result = await draft(async ({ prompt }) => {
+    assert.match(prompt, /including exceptions, discounts or availability/);
+    const { options } = JSON.parse(prompt.split("\n").at(-1));
+    assert.deepEqual(options, [{ id: "A1", answer: approved, unaccented: "hien mo cua tu 7h den 21h moi ngay." }]);
+    return ok;
+  }, evidence, { ...scope, question: "Hien mo cua luc may gio?" });
+  assert.equal(result.reply, approved);
+});
+
 test("HOANG-AI04 missing, conflicting, failed retrieval and modes cannot become automatic replies", async t => {
   const never = t.mock.fn(async () => ok);
   refused(await draft(never, { ...evidence, status: "INSUFFICIENT" }));
