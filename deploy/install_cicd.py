@@ -8,9 +8,43 @@ from pathlib import Path
 import pwd
 import shutil
 import subprocess
+import tempfile
 from urllib.parse import urlparse
 
 HERE = Path(__file__).resolve().parent
+TIME_CONFIG = Path("/etc/systemd/timesyncd.conf.d/90-commpr-time.conf")
+
+
+def ensure_deployment_clock(receiver):
+    """Install the receiver's polling policy without replacing a host-specific one."""
+    service = "systemd-timesyncd.service"
+    if subprocess.run(["systemctl", "is-active", "--quiet", service]).returncode:
+        raise RuntimeError("The deployment clock requires an active systemd-timesyncd service")
+    policy = (HERE / TIME_CONFIG.name).read_bytes()
+    if TIME_CONFIG.is_symlink() or (TIME_CONFIG.exists() and TIME_CONFIG.read_bytes() != policy):
+        raise RuntimeError(f"Review existing NTP policy at {TIME_CONFIG} before installing the receiver")
+    previous = receiver.sync_marker()
+    if TIME_CONFIG.exists():
+        receiver.checked_utc(previous, max_age=5)
+        return
+
+    # The installer runs with umask 077. The timesyncd user must be able to read the drop-in.
+    if not TIME_CONFIG.parent.exists():
+        TIME_CONFIG.parent.mkdir()
+        TIME_CONFIG.parent.chmod(0o755)
+    with tempfile.NamedTemporaryFile(dir=TIME_CONFIG.parent) as output:
+        output.write(policy)
+        output.flush()
+        os.fchmod(output.fileno(), 0o644)
+        os.link(output.name, TIME_CONFIG)  # Publish the complete file only if still absent.
+    try:
+        subprocess.run(["systemctl", "restart", service], check=True)
+        receiver.checked_utc(previous, max_age=5)
+    except BaseException:
+        if not TIME_CONFIG.is_symlink() and TIME_CONFIG.read_bytes() == policy:
+            TIME_CONFIG.unlink()
+            subprocess.run(["systemctl", "restart", service], check=True)
+        raise
 
 
 def public_host_records(folder, host):
@@ -55,7 +89,8 @@ def main():
         old = json.loads(receiver.CONFIG.read_text())
         if old != config:
             raise RuntimeError("Existing CI/CD app/schema baseline differs; review it manually instead of silently replacing it")
-    else:
+    ensure_deployment_clock(receiver)
+    if not receiver.CONFIG.exists():
         receiver.atomic_json(receiver.CONFIG, config)
     try:
         user = pwd.getpwnam("commpr-deploy")

@@ -27,7 +27,7 @@ python3 scripts/prepare-cicd.py
 scp .local/cicd/setup.tar.gz root@160.250.180.238:/opt/comm-pr-auto/incoming/cicd-setup.tar.gz
 ```
 
-Gói `setup.tar.gz` chỉ có code installer và **public key**. Private key giữ ở `.local/cicd/id_ed25519` (0600), không lên Git, không gửi chat/VPS. Script không ghi đè key đã tồn tại.
+Gói `setup.tar.gz` chứa mã cài đặt, cấu hình đồng bộ giờ `90-commpr-time.conf`, tài liệu và **public key**. Private key giữ ở `.local/cicd/id_ed25519` (0600), không lên Git, không gửi chat/VPS. Script không ghi đè key đã tồn tại.
 
 Trên terminal VPS đang đăng nhập root:
 
@@ -37,12 +37,35 @@ mkdir -p cicd
 chmod 700 cicd
 tar --no-same-owner -xzf cicd-setup.tar.gz -C cicd
 apt install -y sudo
+systemctl is-active systemd-timesyncd.service
 python3 cicd/install_cicd.py --public-key cicd/ci-deploy.pub
 ```
 
 Kết quả cần có `CI/CD RECEIVER READY`. Installer kiểm tra production rồi cài root-owned receiver tại `/usr/local/sbin/commpr-cd`, wrapper `/usr/local/bin/commpr-ci-ssh`, config riêng `/etc/commpr-cd.json` và user `commpr-deploy`. Không restart app/database/n8n.
 
 Key đăng nhập `commpr-deploy` bị ép qua forced command: chỉ nhận `upload <40-character SHA>` hoặc `deploy <SHA>`. Không được mở shell/PTY/SFTP, forward port hoặc chạy sudo tùy ý. Vì đây là quyền cập nhật code production, giữ private key trong GitHub Secrets và hạn chế người có quyền push main.
+
+## Đồng bộ giờ khi nhận bản phát hành
+
+Bộ nhận cần `systemd-timesyncd` đang hoạt động. Khi cài mới, trình cài đặt thêm
+`/etc/systemd/timesyncd.conf.d/90-commpr-time.conf` với chu kỳ hỏi giờ 32–64 giây.
+Nó chỉ khởi động lại dịch vụ đồng bộ giờ khi thêm tệp và hoàn tác nếu không đồng bộ được.
+Nếu tệp đã có nội dung khác hoặc máy dùng dịch vụ thời gian khác, trình cài đặt dừng để người vận hành kiểm tra.
+
+Khi nhận xong gói, VPS kiểm tra lần đồng bộ gần nhất không quá 140 giây.
+Trước khi nạp image, VPS chờ một lần đồng bộ mới kể từ lúc bắt đầu xử lý gói.
+Mẫu giờ phải mới trong 5 giây và mốc UTC phải sau các biên nhận hiện có.
+Mỗi bước chờ tối đa 150 giây. Nếu hết hạn, ứng dụng và các image đang chạy vẫn giữ nguyên.
+
+```bash
+timedatectl timesync-status
+stat /run/systemd/timesync/synchronized
+journalctl -u systemd-timesyncd.service -n 20 --no-pager
+```
+
+Nếu gói đã vào `cd/incoming`, kiểm tra đồng bộ rồi thử lại cùng SHA.
+Giữ nguyên `current.json` và `image-retention/done.json`. [Tác vụ dọn image](IMAGE_RETENTION.md)
+vẫn yêu cầu mốc deploy nằm trong đúng lần chạy GitHub Actions thành công trên main.
 
 ## GitHub Secrets
 

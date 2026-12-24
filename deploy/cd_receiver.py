@@ -24,6 +24,44 @@ STORE = Path("/opt/comm-pr-auto/cd")
 MAX_UPLOAD = 2 * 1024**3
 
 
+# A VM pause can leave the kernel's "synchronized" flag set while UTC is hours
+# behind. systemd-timesyncd touches this file on each successful NTP sync.
+SYNC_MARKER = Path("/run/systemd/timesync/synchronized")
+SYNC_TIMEOUT = 150  # covers two 64-second polls and network latency
+
+
+def sync_marker():
+    try:
+        return SYNC_MARKER.stat().st_mtime_ns
+    except FileNotFoundError:
+        return None
+
+
+def checked_utc(previous, *, max_age):
+    deadline = time.monotonic() + SYNC_TIMEOUT
+    while time.monotonic() < deadline:
+        marker = sync_marker()
+        now_ns = time.time_ns()
+        if (marker is not None and marker != previous
+                and 0 <= now_ns - marker <= max_age * 1_000_000_000):
+            return datetime.datetime.fromtimestamp(now_ns / 1_000_000_000, datetime.timezone.utc)
+        time.sleep(1)
+    raise RuntimeError("No fresh NTP synchronization. Check systemd-timesyncd before retrying deployment.")
+
+
+def deployment_stamp(previous):
+    # Require a new synchronization observed during this release. Capture the
+    # exact UTC sample we checked, before Docker, backup and rollback changes.
+    stamp = checked_utc(previous, max_age=5).strftime("%Y%m%dT%H%M%S%fZ")
+    for path in (STORE / "current.json", STORE / "image-retention/done.json"):
+        if path.is_file():
+            record = json.loads(path.read_bytes())
+            last = record["release"] if path.name == "done.json" else record
+            if stamp <= last["deployedAt"]:
+                raise RuntimeError("UTC is not ahead of the recorded deployment. Verify NTP before retrying.")
+    return stamp
+
+
 def run(args, **kwargs):
     kwargs.setdefault("stdout", subprocess.PIPE)
     kwargs.setdefault("stderr", subprocess.PIPE)
@@ -120,6 +158,8 @@ def upload(sha):
                     out.write(chunk)
                 out.flush()
                 os.fsync(out.fileno())
+            # Do not leave a new pending upload if NTP has been offline.
+            checked_utc(None, max_age=140)
             os.replace(temp, target)
         finally:
             temp.unlink(missing_ok=True)
@@ -206,9 +246,10 @@ def apply_release(sha):
         archive = STORE / "incoming" / (sha + ".tar.gz")
         if not archive.is_file() or archive.is_symlink():
             raise RuntimeError("Upload the release archive first")
-        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        previous_sync = sync_marker()
         with tempfile.TemporaryDirectory(prefix="release-", dir=STORE) as folder:
             images = unpack_release(archive, Path(folder), sha, config["prismaFingerprint"])
+            stamp = deployment_stamp(previous_sync)
             with (Path(folder) / "images.tar").open("rb") as stream:
                 run(["docker", "load"], stdin=stream)
             for image in images.values():
