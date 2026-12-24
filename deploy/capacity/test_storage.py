@@ -158,5 +158,28 @@ class StorageTests(unittest.TestCase):
                 self.assertEqual(log.call_count, expected)
             self.assertEqual(json.loads((storage.STATE / "disk.json").read_text())["state"], "OK")
 
+    def test_cache_is_manual_and_requires_a_verified_backup(self):
+        with patch.object(storage, "docker", return_value=""), patch.object(storage.subprocess, "run") as run, \
+                patch.object(storage.subprocess, "check_output", return_value=""):
+            storage.cache(False, None)
+            run.assert_not_called()
+            with self.assertRaises(RuntimeError):
+                storage.cache(True, None)
+            run.side_effect = RuntimeError("bad dump")
+            with self.assertRaisesRegex(RuntimeError, "bad dump"):
+                storage.cache(True, self.root)
+            self.assertEqual(run.call_count, 1)
+            run.reset_mock(side_effect=True)
+            with patch.object(storage.subprocess, "check_output", return_value="/usr/bin/docker buildx build ."):
+                with self.assertRaisesRegex(RuntimeError, "in progress"):
+                    storage.cache(True, self.root)
+            self.assertEqual(run.call_count, 1)
+            run.reset_mock()
+            storage.cache(True, self.root)
+            self.assertEqual(run.call_args_list[0].args[0][-2:], ["verify", str(self.root)])
+            self.assertEqual(run.call_args_list[1].args[0],
+                             ["docker", "builder", "prune", "--all", "--force", "--filter", "until=1h"])
+
+
 if __name__ == "__main__":
     unittest.main()

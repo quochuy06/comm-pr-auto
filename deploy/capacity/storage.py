@@ -262,17 +262,52 @@ def rotate(receipt):
     print(json.dumps({"archived": len(plan), "bytes": removed}))
 
 
+def inventory():
+    return (
+        sorted(docker("image", "ls", "-a", "--no-trunc", "--format",
+                      "{{.ID}} {{.Repository}}:{{.Tag}}").splitlines()),
+        sorted(docker("ps", "-a", "--no-trunc", "--format", "{{.ID}} {{.Image}}").splitlines()),
+        sorted(docker("volume", "ls", "-q").splitlines()),
+    )
+
+
+def cache(apply, backup):
+    """Manual only. The health and offsite timers never invoke this command."""
+    print(docker("builder", "du"))
+    if not apply:
+        return
+    require(backup is not None and backup.is_dir(), "pass a verified backup directory")
+    env = dict(os.environ, PATH="/opt/commpr-backup/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+    subprocess.run(["/usr/bin/python3", "-IB", "/opt/commpr-backup/backup_runner.py",
+                    "verify", str(backup)], check=True, env=env, timeout=3600)
+    with locked(CD / "image-retention/worker.lock"), locked(CD / "deployment.lock"):
+        protected_releases()
+        processes = subprocess.check_output(["ps", "-eo", "args="], text=True)
+        require(not re.search(r"^(?:\S*/)?docker (?:build|buildx build)\b", processes, re.M),
+                "local build in progress")
+        before = inventory()
+        subprocess.run(["docker", "builder", "prune", "--all", "--force", "--filter", "until=1h"],
+                       check=True, timeout=300)
+        require(inventory() == before, "Docker inventory changed during cache maintenance")
+        print("Images, containers and volumes unchanged")
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     for name in ("health", "status", "plan", "fetch", "commit"):
         commands.add_parser(name)
+    manual = commands.add_parser("cache")
+    manual.add_argument("--apply", action="store_true")
+    manual.add_argument("--backup", type=Path)
     args = parser.parse_args()
     if args.action == "status":
         print(json.dumps(status()))
     elif args.action == "health":
         health()
+    elif args.action == "cache":
+        cache(args.apply, args.backup)
     else:
         with locked(STATE / "transfer.lock"):
             if args.action == "plan":
