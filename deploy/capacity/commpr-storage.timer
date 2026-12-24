@@ -1,0 +1,11 @@
+[Unit]
+Description=Check VPS disk headroom every five minutes
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=5min
+AccuracySec=10s
+Unit=commpr-storage.service
+
+[Install]
+WantedBy=timers.target

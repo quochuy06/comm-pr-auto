@@ -2,6 +2,7 @@
 """Desktop backup client. A verified local copy is required before rotation."""
 import argparse
 import contextlib
+from datetime import datetime
 import fcntl
 import hashlib
 import json
@@ -15,6 +16,7 @@ import sys
 import tarfile
 import tempfile
 import time
+from zoneinfo import ZoneInfo
 
 ROOT = Path(os.environ.get("COMMPR_LOCAL_ROOT", Path.home() / ".local/share/commpr"))
 ARCHIVE = ROOT / "backups/vps-offsite"
@@ -170,7 +172,36 @@ def download(plan):
     sync(ARCHIVE)
 
 
+def notification(info):
+    now = int(time.time())
+    path = ARCHIVE / "notice.json"
+    old = json.loads(path.read_text()) if path.exists() else {}
+    state = info["state"]
+    if state == "LOW" and (old.get("state") != "LOW" or now - old.get("notified", 0) >= 86400):
+        message = f"VPS còn {info['free']/1024**3:.2f} GiB trống, dưới ngưỡng 8 GiB. Kiểm tra trước khi deploy."
+        print(message)
+        result = subprocess.run(["/usr/bin/notify-send", "-u", "critical", "Cảnh báo dung lượng comm-pr-auto",
+                                 message], timeout=12)
+        if result.returncode:
+            return
+        old["notified"] = now
+    if old.get("state") != state or old.get("notified") == now:
+        save_json(path, dict(state=state, notified=old.get("notified", 0)))
+
+
 def run(mode):
+    if mode == "scheduled":
+        info = remote("status")
+        try:
+            notification(info)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            print(f"Desktop notification unavailable: {exc}", file=sys.stderr)
+        now = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh"))
+        if 2 <= now.hour < 7:
+            return  # Daily backup window
+        last = ARCHIVE / "successful"
+        if last.exists() and time.time() - last.stat().st_mtime < 6 * 3600:
+            return
     plan = remote("plan")
     check_plan(plan)
     print("Eligible dated backups:", {k: sum(v.startswith(k + "/") for v in plan) for k in FILES}, flush=True)
@@ -197,7 +228,7 @@ def run(mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("copy", "rotate"))
+    parser.add_argument("mode", choices=("copy", "rotate", "scheduled"))
     mode = parser.parse_args().mode
     os.umask(0o077)
     check(ROOT.is_absolute(), "use an absolute COMMPR_LOCAL_ROOT")

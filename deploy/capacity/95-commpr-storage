@@ -1,0 +1,6 @@
+#!/bin/sh
+free=$(/usr/bin/df -B1 --output=avail /opt/comm-pr-auto/cd | /usr/bin/tail -1)
+if [ "$free" -lt 8589934592 ]; then
+    /usr/bin/awk -v free="$free" 'BEGIN {printf "CANH BAO VPS: con %.2f GiB trong, duoi nguong 8 GiB. Kiem tra dung luong truoc khi deploy.\n", free / 1073741824}'
+fi
+exit 0

@@ -150,5 +150,13 @@ class StorageTests(unittest.TestCase):
         offsite.receive(wire, dst, plan)
         self.assertEqual(offsite.signatures(dst, plan), plan)
 
+    def test_alarm_threshold_and_recovery(self):
+        with patch.object(storage.shutil, "disk_usage") as usage, patch.object(storage.syslog, "syslog") as log:
+            for free, expected in ((storage.LOW, 0), (storage.LOW-1, 1), (1, 1), (storage.LOW, 2)):
+                usage.return_value.free = free
+                storage.health()
+                self.assertEqual(log.call_count, expected)
+            self.assertEqual(json.loads((storage.STATE / "disk.json").read_text())["state"], "OK")
+
 if __name__ == "__main__":
     unittest.main()

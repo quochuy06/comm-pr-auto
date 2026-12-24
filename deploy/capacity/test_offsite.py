@@ -105,5 +105,32 @@ class OffsiteTests(unittest.TestCase):
         with self.assertRaises((sqlite3.DatabaseError, RuntimeError)):
             offsite.verify(self.root, "daily")
 
+    def test_scheduled_checks_status_during_backup_window_and_respects_six_hours(self):
+        ok = {"state": "OK", "free": 12 * 1024**3}
+        self.remote.side_effect = [ok, ok, ok, {}]
+        with patch.object(offsite, "datetime") as clock:
+            clock.now.return_value.hour = 2
+            offsite.run("scheduled")
+            self.assertEqual(self.remote.call_args_list, [call("status")])
+            last = self.root / "successful"
+            last.touch()
+            clock.now.return_value.hour = 7
+            offsite.run("scheduled")
+            self.assertEqual(self.remote.call_args_list, [call("status")] * 2)
+            with patch.object(offsite.time, "time", return_value=last.stat().st_mtime + 21600):
+                offsite.run("scheduled")
+            self.assertEqual(self.remote.call_args_list, [call("status")] * 3 + [call("plan")])
+
+    def test_notifications_are_deduplicated_until_recovery_or_next_day(self):
+        low = {"state": "LOW", "free": 7 * 1024**3}
+        ok = {"state": "OK", "free": 9 * 1024**3}
+        with patch.object(offsite.time, "time") as clock:
+            for when, status, calls in ((100, ok, 0), (101, low, 1), (102, low, 1),
+                                        (86600, low, 2), (86601, ok, 2), (86602, low, 3)):
+                clock.return_value = when
+                offsite.notification(status)
+                self.assertEqual(self.command.call_count, calls)
+
+
 if __name__ == "__main__":
     unittest.main()

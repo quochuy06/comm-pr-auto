@@ -1,0 +1,13 @@
+[Unit]
+Description=Verify and archive old VPS backups, notify desktop below 8 GiB
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/commpr/offsite.env
+ExecStart=/usr/bin/python3 -IB %h/.local/lib/commpr-capacity/offsite.py scheduled
+TimeoutStartSec=45min
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=yes

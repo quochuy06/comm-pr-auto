@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Host half of the VPS verified backup transfer."""
+"""Host half of the VPS disk alarm and verified backup transfer."""
 import argparse
 import contextlib
 from datetime import date, datetime
@@ -10,15 +10,19 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
+import syslog
 import tarfile
+import time
 from zoneinfo import ZoneInfo
 
 CD = Path("/opt/comm-pr-auto/cd")
 DAILY = Path("/root/.local/commpr-backups/archives")
 STATE = Path("/var/lib/commpr-storage")
+LOW = 8 * 1024**3
 SLOT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 STAMP = re.compile(r"[0-9]{8}T[0-9]{12}Z")
 PAYLOAD = {"postgres.dump", "n8n.tar.gz", "media.tar.gz"}
@@ -49,6 +53,27 @@ def locked(path):
     with path.open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
+
+
+def status():
+    free = shutil.disk_usage(CD).free
+    return {"state": "LOW" if free < LOW else "OK", "free": free}
+
+
+def health():
+    path = STATE / "disk.json"
+    old = read(path) if path.exists() else {}
+    now, info = int(time.time()), status()
+    notified = old.get("notified", 0)
+    low = info["state"] == "LOW"
+    changed = (old.get("state") == "LOW") != low
+    if changed or (low and now - notified >= 86400):
+        syslog.openlog("commpr-storage")
+        syslog.syslog(syslog.LOG_WARNING if low else syslog.LOG_NOTICE,
+                      f"VPS disk {info['state']}: {info['free']/1024**3:.2f} GiB free (limit 8 GiB)")
+        notified = now
+    atomic(path, dict(info, checked=now, notified=notified))
+    print(info["state"], info["free"])
 
 
 def stamp(path):
@@ -241,20 +266,25 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
-    for name in ("plan", "fetch", "commit"):
+    for name in ("health", "status", "plan", "fetch", "commit"):
         commands.add_parser(name)
     args = parser.parse_args()
-    with locked(STATE / "transfer.lock"):
-        if args.action == "plan":
-            print(json.dumps(snapshot()[0], sort_keys=True))
-            return
-        receipt = json.loads(sys.stdin.buffer.read(4 * 1024**2))
-        if args.action == "fetch":
-            plan, _ = snapshot()
-            require(receipt == plan, "changed plan")
-            stream(plan)
-        else:
-            rotate(receipt)
+    if args.action == "status":
+        print(json.dumps(status()))
+    elif args.action == "health":
+        health()
+    else:
+        with locked(STATE / "transfer.lock"):
+            if args.action == "plan":
+                print(json.dumps(snapshot()[0], sort_keys=True))
+                return
+            receipt = json.loads(sys.stdin.buffer.read(4 * 1024**2))
+            if args.action == "fetch":
+                plan, _ = snapshot()
+                require(receipt == plan, "changed plan")
+                stream(plan)
+            else:
+                rotate(receipt)
 
 
 if __name__ == "__main__":
