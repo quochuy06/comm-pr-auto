@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { loadLocalImage } from "./images.js";
+import { menuImageUrl } from "./menu.js";
 
 // Credentials never enter responses, workflow payloads, query strings or logs.
 export function facebookConfig() {
@@ -47,6 +48,15 @@ export function createFacebookRequest(config, fetchImpl = fetch) {
   };
 }
 
+function replyPayload(message, messenger) {
+  if (typeof message === "string") return messenger ? { text: message } : { message };
+  const url = message?.imageUrl;
+  if (!url || menuImageUrl(url) !== url) throw new FacebookError("Ảnh thực đơn không hợp lệ.");
+  return messenger
+    ? { attachment: { type: "image", payload: { url } } }
+    : { attachment_url: url };
+}
+
 export function createFacebookClient(config = facebookConfig(), fetchImpl = fetch, imageLoader = loadLocalImage) {
   const request = createFacebookRequest(config, fetchImpl);
   async function identity() {
@@ -84,7 +94,10 @@ export function createFacebookClient(config = facebookConfig(), fetchImpl = fetc
     },
     async sendMessage(senderId, message) {
       if (!/^\d+$/.test(senderId) || senderId === config.pageId) throw new FacebookError("Người nhận Messenger không hợp lệ.");
-      const data = await request(`${config.pageId}/messages`, new URLSearchParams({ messaging_type: "RESPONSE", recipient: JSON.stringify({ id: senderId }), message: JSON.stringify({ text: message }) }));
+      const data = await request(`${config.pageId}/messages`, new URLSearchParams({
+        messaging_type: "RESPONSE", recipient: JSON.stringify({ id: senderId }),
+        message: JSON.stringify(replyPayload(message, true)),
+      }));
       if (typeof data.message_id !== "string" || !data.message_id || data.recipient_id !== senderId) throw new FacebookError("Chưa xác định kết quả gửi Messenger.", true);
       return data.message_id;
     },
@@ -125,7 +138,7 @@ export function createFacebookClient(config = facebookConfig(), fetchImpl = fetc
     },
     async reply(id, message) {
       if (!/^\d+_\d+$/.test(id)) throw new FacebookError("ID bình luận không hợp lệ.");
-      const data = await request(`${id}/comments`, new URLSearchParams({ message }));
+      const data = await request(`${id}/comments`, new URLSearchParams(replyPayload(message, false)));
       if (!/^\d+_\d+$/.test(data.id)) throw new FacebookError("Chưa xác định ID phản hồi Facebook.", true);
       return data.id;
     },
