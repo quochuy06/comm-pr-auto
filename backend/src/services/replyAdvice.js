@@ -12,15 +12,18 @@ const hash = value => createHash("sha256").update(value).digest("hex");
 const lock = (db, key) => db.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))::text`;
 const modeKey = (pageId, channel) => ({ pageId_channel: { pageId, channel } });
 
-export async function queueAdviceInbound(db, input) {
+export async function queueAdviceInbound(db, input, { templateGreeting = false } = {}) {
   if (!adviceRuntimeEnabled() || +input.incomingAt > Date.now() + 60000) return;
   const config = await db.automationChannel.findUnique({ where: modeKey(input.pageId, input.channel) });
   if (!config || config.mode === "OFF" || input.incomingAt < config.updatedAt) return;
   const { pageId, channel, remoteId } = input;
-  await db.adviceInbound.upsert({
+  // Only the fixed Messenger template handles a standalone greeting in AUTO.
+  if (channel === "MESSENGER" && config.mode === "AUTO" && templateGreeting) return;
+  return db.adviceInbound.upsert({
     where: { pageId_channel_remoteId: { pageId, channel, remoteId } },
     create: { ...input, mode: config.mode, configVersion: config.version },
     update: {},
+    select: { mode: true },
   });
 }
 

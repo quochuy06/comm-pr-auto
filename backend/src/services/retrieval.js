@@ -40,7 +40,10 @@ const PROMOTION = /\b(?:giam gia|khuyen mai|uu dai|voucher|happy hour)\b/;
 function dailyHours(line, labeled) {
   // Normalize for comparison only. The citation always uses the original line,
   // including the bullet or FAQ answer marker.
-  const statement = line.replace(/^(?:[-•*] |d(?:ap)?: )/, "");
+  const statement = line.replace(/^(?:[-•*] |d(?:ap)?: )/, "")
+    .replace(/^da,? ben em mo cua /, "mo cua ")
+    .replace(/^ben em mo cua /, "mo cua ")
+    .replace(/ (?:anh\/chi )?a[.!]?$/, "");
   if (/\b(?:khong|chang|chua|ngung|cam|chi|tam|dung|het|thoi|khoi|sap|neu|dinh|thu|tru|sai|nghi)\b/.test(statement)) return null;
   const range = statement.replace(/^(?:[a-z]+ (?:ca phe )?)?mo cua:?\s*/, "");
   if (range === statement && (!labeled || SPECIAL_DAY.test(labeled))) return null;
@@ -181,6 +184,8 @@ export async function updateBrandVoice(db, { tone, style, forbidden, version }, 
 export async function retrieveAnswer(db, { question, pageId = "default", documentId } = {}, embed) {
   const q = normalizeKeyword(question).replace(/[^a-z0-9]+/g, " ").trim();
   const words = [...new Set(q.split(" ").filter(w => w.length >= 2 && !STOPWORDS.has(w)))];
+  // "đen đá" folds to two Vietnamese stop words ("đến", "đã").
+  if (/\bden da\b/.test(q)) words.push("den da");
   if (!words.length)
     throw new HttpError(400, "Câu hỏi không hợp lệ hoặc chỉ chứa từ dừng.");
 
@@ -190,7 +195,9 @@ export async function retrieveAnswer(db, { question, pageId = "default", documen
 
   const scored = [];
   for (const { text, similarity, indexed, ...source } of chunks) {
-    const tokens = new Set(normalizeKeyword(text).split(/[^a-z0-9]+/));
+    const normalized = normalizeKeyword(text);
+    const tokens = new Set(normalized.split(/[^a-z0-9]+/));
+    if (/\bden da\b/.test(normalized)) tokens.add("den da");
     const lexical = words.filter(w => tokens.has(w)).length;
     const keywordMatch = lexical >= (words.length >= 3 ? 2 : MIN_SCORE);
     // Weak semantic matches alone do not qualify as evidence.

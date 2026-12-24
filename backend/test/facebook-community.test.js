@@ -6,7 +6,25 @@ import prisma from "../src/prisma.js";
 import { app } from "../src/app.js";
 import { tokenHash } from "../src/lib/security.js";
 import { createFacebookClient, FacebookError } from "../src/services/facebook.js";
-import { discoverFacebookPosts, syncFacebookComments, commentHash, approveFacebookReply, sendFacebookReply, recoverFacebookReplies, validFacebookSignature, acceptFacebookWebhook, processFacebookEvents, collectFacebookMetrics } from "../src/services/facebookCommunity.js";
+import { discoverFacebookPosts, syncFacebookComments, commentHash, approveFacebookReply, sendFacebookReply, recoverFacebookReplies, validFacebookSignature, acceptFacebookWebhook, processFacebookEvents, collectFacebookMetrics, startFacebookWorker, wakeFacebookWorker } from "../src/services/facebookCommunity.js";
+
+test("a webhook wakes event processing even while the background poll is busy, without overlapping drains", async t => {
+  let drains = 0;
+  const blocked = new Promise(() => {});
+  const stop = startFacebookWorker({
+    facebookEvent: { findMany: () => ++drains === 1 ? [] : blocked },
+    facebookReply: { updateMany: () => blocked },
+  });
+  t.after(stop);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(drains, 1);
+  wakeFacebookWorker();
+  wakeFacebookWorker();
+  assert.equal(drains, 2);
+  stop();
+  wakeFacebookWorker();
+  assert.equal(drains, 2);
+});
 
 test("Facebook comments pagination ignores external next URLs; metrics retain unknown values", async () => {
   const urls = [];

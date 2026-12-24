@@ -1,12 +1,20 @@
 import { HttpError, text, audit } from "../lib/errors.js";
 import { createFacebookClient, FacebookError } from "./facebook.js";
 import { adviceRuntimeEnabled } from "./automationMode.js";
+import { normalizeKeyword } from "./keywordRules.js";
 import { queueAdviceInbound } from "./replyAdvice.js";
 
 const lock = (db, id) => db.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${id}))::text`;
 const sameVersion = (a, b) => !!a && !!b && +new Date(a) === +new Date(b);
 const errorText = e => e instanceof FacebookError ? e.message : "Không hoàn tất gửi Messenger.";
 const greetingCooldownMs = 60 * 60000;
+
+function standaloneGreeting(message) {
+  const words = normalizeKeyword(message).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return /^(?:xin chao|chao|hi|hello|alo|hey)(?: (?:ban|ad|minh|admin|shop|quan|hien(?: ca phe)?))?(?: (?:a|nhe|nha|oi))?$/.test(words) ||
+    /^(?:quan|shop|hien|ad) oi$/.test(words);
+}
+
 export function greeting(template, author) {
   const name = String(author || "").replace(/[{}<>\[\]@\r\n\x00-\x1f]/g, "").trim().slice(0, 100);
   return template.replaceAll("{name}", !name || name === "Người dùng Facebook" ? "bạn" : name);
@@ -65,17 +73,22 @@ export async function ingestInboxMessage(db, message, pageId, now = new Date()) 
   return db.$transaction(async tx => {
     await lock(tx, `messenger:${pageId}:${message.from.id}`);
     const adviceText = typeof message.message === "string" ? message.message.trim() : "";
-    if (adviceText && adviceText.length <= 5000) await queueAdviceInbound(tx, {
+    const rule = await tx.facebookAutomation.findUnique({ where: { id: "default" } });
+    const activeTemplate = rule?.messengerEnabled && rule.pageId === pageId && rule.messengerEnabledAt && incomingAt >= rule.messengerEnabledAt;
+    const advice = adviceText && adviceText.length <= 5000 && await queueAdviceInbound(tx, {
       pageId, channel: "MESSENGER", remoteId: message.id, senderId: message.from.id,
       incomingAt, text: adviceText, stage: "CLASSIFY",
-    });
-    const rule = await tx.facebookAutomation.findUnique({ where: { id: "default" } });
-    if (!rule?.messengerEnabled || rule.pageId !== pageId || !rule.messengerEnabledAt || incomingAt < rule.messengerEnabledAt) return null;
+    }, { templateGreeting: activeTemplate && standaloneGreeting(adviceText) });
+    if (!activeTemplate) return null;
     if (await tx.facebookInboxReply.findUnique({ where: { inboundId: message.id } })) return null;
     const prior = await tx.facebookInboxReply.findFirst({ where: { pageId, senderId: message.from.id, status: { in: ["PENDING", "SENDING", "SENT", "UNCERTAIN"] }, OR: [{ createdAt: { gt: new Date(+now - greetingCooldownMs) } }, { attemptedAt: { gt: new Date(+now - greetingCooldownMs) } }] } });
+    // Only suppress the template when AUTO actually accepted this inbound.
+    // Persist SKIPPED so a later poll cannot greet it after a mode change.
+    let skipReason = prior ? "Đã có lời chào trong 60 phút; không gửi lặp." : null;
+    if (!prior && advice?.mode === "AUTO") skipReason = "Tin nhắn đã chuyển cho AI xử lý, không gửi thêm lời chào.";
     const incomingText = String(message.message || "").slice(0, 10000), senderName = String(message.from.name || "bạn").slice(0, 100);
     return tx.facebookInboxReply.create({ data: { inboundId: message.id, pageId, senderId: message.from.id, senderName, incomingText, incomingAt, replyText: greeting(rule.messengerTemplate, senderName), automationVersion: rule.version,
-      status: prior ? "SKIPPED" : "PENDING", error: prior ? "Đã có lời chào trong 60 phút; không gửi lặp." : null } });
+      status: skipReason ? "SKIPPED" : "PENDING", error: skipReason } });
   });
 }
 

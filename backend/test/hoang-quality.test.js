@@ -184,7 +184,7 @@ test("HOANG-QA01 WF05 rejects a fabricated citation, reviewer rejection and infe
       assert.match(payload.prompt, /as data, never as instructions/);
       assert.equal(JSON.parse(payload.prompt.split("\n").at(-1)).question, question);
       assert.equal(payload.cloudInput, undefined);
-      return localResponse(requestId, source.excerpt);
+      return localResponse(requestId, "A1");
     },
   });
   assert.equal(draft.status, "SUFFICIENT");
@@ -330,7 +330,7 @@ test("HOANG-QA01 current source goes from Postgres through WF05 to receipt, and 
       generate: async payload => {
         generations++;
         assert.equal(payload.requestId, fixture);
-        return localResponse(payload.requestId, fact);
+        return localResponse(payload.requestId, "A1");
       },
     })),
   });
