@@ -5,7 +5,9 @@ RequiresMountsFor=/opt/comm-pr-auto/hybrid-ai/socket
 [Socket]
 ListenStream=/opt/comm-pr-auto/hybrid-ai/socket/vps.sock
 SocketUser=root
-SocketGroup=1000
+# The container GID need not exist in the host group database.
+SocketGroup=root
+ExecStartPost=/usr/bin/chgrp 1000 /opt/comm-pr-auto/hybrid-ai/socket/vps.sock
 SocketMode=0660
 Accept=no
 Backlog=16
