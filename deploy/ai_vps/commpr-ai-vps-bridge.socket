@@ -1,0 +1,15 @@
+[Unit]
+Description=Private inference socket for the Comm PR backend
+RequiresMountsFor=/opt/comm-pr-auto/hybrid-ai/socket
+
+[Socket]
+ListenStream=/opt/comm-pr-auto/hybrid-ai/socket/vps.sock
+SocketUser=root
+SocketGroup=1000
+SocketMode=0660
+Accept=no
+Backlog=16
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
