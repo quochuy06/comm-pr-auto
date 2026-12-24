@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 import tarfile
 from zoneinfo import ZoneInfo
@@ -19,9 +20,10 @@ CD = Path("/opt/comm-pr-auto/cd")
 DAILY = Path("/root/.local/commpr-backups/archives")
 STATE = Path("/var/lib/commpr-storage")
 SLOT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+STAMP = re.compile(r"[0-9]{8}T[0-9]{12}Z")
 PAYLOAD = {"postgres.dump", "n8n.tar.gz", "media.tar.gz"}
 DAILY_FILES = PAYLOAD | {"manifest.json"}
-KEEP_DAILY = 7
+KEEP_DAILY, KEEP_CD = 7, 5
 
 
 def require(test, message):
@@ -66,6 +68,39 @@ def signature(path, stamps):
     return [before[2], digest]
 
 
+def docker(*args):
+    return subprocess.check_output(["docker", *args], timeout=30, text=True).strip()
+
+
+def protected_releases():
+    """Protect both receipts even when a non-main release is currently serving."""
+    current = read(CD / "current.json")
+    done = read(CD / "image-retention/done.json")
+    require(not current.get("manualOverride") and not any((CD / "incoming").iterdir()),
+            "release not settled")
+    require(STAMP.fullmatch(current["deployedAt"]), "invalid CD timestamp")
+    latest = CD / "backups" / current["deployedAt"]
+    require(not latest.is_symlink() and str(latest) == current["backup"], "missing CD backup")
+    stamp(latest / "database.dump")
+    metadata = read(latest / "images.json")
+    require(metadata["commit"] == current["commit"] and metadata["candidate"] == current["images"]
+            and metadata["previous"] == current["previousImages"], "release metadata mismatch")
+    ids = set(done["current"].values()) | set(done["rollback"].values())
+    label = "org.opencontainers.image.revision"
+    for service in ("backend", "frontend"):
+        tag = current["images"][service]
+        rollback = f"comm-pr-{service}:rollback-{current['deployedAt'].lower()}"
+        live, old = json.loads(docker("image", "inspect", tag, rollback))
+        require(live["Config"]["Labels"][label] == current["commit"]
+                and old["Id"] == current["previousImages"][service], "release or rollback mismatch")
+        ids.update((live["Id"], old["Id"]))
+    images = json.loads(docker("image", "inspect", *sorted(ids)))
+    require({item["Id"] for item in images} == ids, "missing protected image")
+    revisions = {item["Config"]["Labels"][label] for item in images}
+    revisions.update((current["commit"], done["release"]["commit"]))
+    return current, done["release"], revisions
+
+
 def daily_candidates(stamps):
     require(not DAILY.is_symlink() and not any(DAILY.glob(".*.running")), "daily backup in progress")
     today = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()
@@ -99,14 +134,52 @@ def daily_candidates(stamps):
             if (today - date.fromisoformat(d.name)).days >= KEEP_DAILY}
 
 
+def cd_candidates():
+    current, prior, revisions = protected_releases()
+    base = CD / "backups"
+    require(not base.is_symlink(), "unexpected CD directory")
+    releases = {}
+    for folder in sorted(base.iterdir()):
+        if not STAMP.fullmatch(folder.name) or folder.is_symlink() or not folder.is_dir():
+            continue
+        if not (folder / "database.dump").exists() or not (folder / "images.json").exists():
+            continue
+        stamp(folder / "database.dump")
+        stamp(folder / "images.json")
+        data = read(folder / "images.json")
+        if (not re.fullmatch("[a-f0-9]{40}", data.get("commit", ""))
+                or set(data.get("candidate", {})) != {"backend", "frontend"}):
+            continue
+        if (folder / "n8n.sqlite").exists():
+            stamp(folder / "n8n.sqlite")
+        releases[folder] = data["commit"]
+    keep = {current["deployedAt"], prior["deployedAt"]}
+    keep.update(d.name for d in list(releases)[-KEEP_CD:])
+    latest_sqlite = next((d for d in reversed(releases) if (d / "n8n.sqlite").exists()), None)
+    if latest_sqlite:
+        keep.add(latest_sqlite.name)
+    result = {}
+    for folder, revision in releases.items():
+        if folder.name in keep or revision in revisions or folder.name >= current["deployedAt"]:
+            continue
+        if any((folder / ("n8n.sqlite" + s)).exists() for s in ("-wal", "-shm", "-journal")):
+            continue
+        names = {"database.dump", "images.json"}
+        if (folder / "n8n.sqlite").is_file():
+            names.add("n8n.sqlite")
+        result["cd/" + folder.name] = names
+    return result
+
+
 def candidates(stamps=None):
-    return daily_candidates(stamps)
+    return cd_candidates() | daily_candidates(stamps)
 
 
 def folder(key):
     kind, name = key.split("/")
-    require(kind == "daily" and SLOT.fullmatch(name), "invalid backup key")
-    root = DAILY
+    require((kind == "daily" and SLOT.fullmatch(name)) or (kind == "cd" and STAMP.fullmatch(name)),
+            "invalid backup key")
+    root = DAILY if kind == "daily" else CD / "backups"
     path = root / name
     require(not root.is_symlink() and not path.is_symlink() and path.is_dir(), "unsafe backup directory")
     return path
@@ -155,6 +228,12 @@ def rotate(receipt):
                     (stage / name).unlink()
                     removed += files[name][0]
                 stage.rmdir()
+            else:
+                # CD needs the images.json history. Never transfer or remove secrets.
+                for name in ("n8n.sqlite", "database.dump"):
+                    if name in files:
+                        (path / name).unlink()
+                        removed += files[name][0]
     print(json.dumps({"archived": len(plan), "bytes": removed}))
 
 
