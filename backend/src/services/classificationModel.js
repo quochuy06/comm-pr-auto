@@ -2,6 +2,7 @@ import { generateJSON } from "./hybridAI.js";
 import { normalizeClassification } from "./hybridClassification.js";
 import { intents, issues } from "./triage.js";
 import { normalizeKeyword } from "./keywordRules.js";
+import { isMenuRequest } from "./menu.js";
 import { QWEN } from "./localAI.js";
 import { requiresRiskReview } from "./policy.js";
 import { choice, text as requiredText } from "../lib/errors.js";
@@ -35,7 +36,8 @@ function simpleQuestion(input) {
   if (input.length > 96 || requiresRiskReview(input)) return false;
   const question = normalizeKeyword(input).replace(/[?!.]+$/, "").trim()
     .replace(/ (?:voi a|voi|a|vay|nhe)$/, "");
-  return priceQuestion(question) ||
+  return priceQuestion(question) || isMenuRequest(input) ||
+    /^gia (?:tren menu|niem yet) (?:da )?la gia cuoi cung (?:chua|dung khong)$/.test(question) ||
     /^bac xiu it ngot duoc khong,? gia bao nhieu$/.test(question) ||
     /^(?:quan )?(?:co )?(?:wifi|wi-fi|cho gui xe|cho sac laptop|giao hang|ship) khong$/.test(question) ||
     /^(?:phi giao hang|phi ship) (?:la )?bao nhieu(?: tien)?$/.test(question) ||
@@ -43,7 +45,7 @@ function simpleQuestion(input) {
     /^(?:hom nay|ngay mai|mai|cuoi tuan|ngay le) (?:quan )?(?:co )?mo cua khong$/.test(question) ||
     /^(?:quan |toi |sang )?(?:(?:mo|dong) cua (?:tu |luc |den )?may gio|may gio (?:mo|dong) cua)$/.test(question) ||
     /^(?:quan o dau|dia chi quan(?: o dau)?|gio mo cua(?: cua quan)?)$/.test(question) ||
-    /^(?:cho (?:minh |em |toi )?)?(?:xin )?(?:menu|thuc don|dia chi|map)(?: quan)?$/.test(question) ||
+    /^(?:cho (?:minh |em |toi )?)?(?:xin )?(?:dia chi|map|sdt|so dien thoai|hotline)(?: (?:cua )?quan)?(?: la gi)?$/.test(question) ||
     /^banh nao (?:gia )?\d{1,3}k$/.test(question);
 }
 
