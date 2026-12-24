@@ -7,6 +7,13 @@ import { gateAdvice, routeAdvice, sendAdvice } from "./replyAdvice.js";
 // Only accelerate the same verified transitions for recent, current AUTO jobs.
 const freshMs = 5 * 60_000;
 const services = { classifyAdvice, routeAdvice, gateAdvice, sendAdvice };
+const wakeups = new WeakMap();
+
+// Notify only the worker using the same database client. The regular timer
+// remains responsible for polling and asynchronous n8n callbacks.
+export function wakeAdviceWorker(db) {
+  wakeups.get(db)?.();
+}
 
 async function nextStep(db, pageId, now) {
   const channels = await db.automationChannel.findMany({
@@ -78,25 +85,50 @@ async function nextStep(db, pageId, now) {
 // versions and revalidates the source before sending, even if n8n raced us.
 export function startAdviceWorker(db, { handlers = services, schedule = setInterval, resolvePage = knowledgePage } = {}) {
   let stopped = false;
+  let rescan = false;
   let active;
   async function run() {
     if (process.env.BACKGROUND_JOBS_ENABLED === "false" || !adviceRuntimeEnabled()) return;
     let pageId;
     try { pageId = resolvePage(); } catch { return; }
-    const step = await nextStep(db, pageId, Date.now());
-    if (!step || stopped || !adviceRuntimeEnabled()) return;
-    if (step.action === "classifyAdvice") await handlers.classifyAdvice(db, step.id, step.channel);
-    else await handlers[step.action](db, step.id);
+    // Follow ready transitions without a one-second wait between each. Always
+    // read the new state before proceeding, and never spin on an unclaimed row.
+    const visited = new Set();
+    while (!stopped && visited.size < 4) {
+      const step = await nextStep(db, pageId, Date.now());
+      if (!step || stopped || !adviceRuntimeEnabled() || process.env.BACKGROUND_JOBS_ENABLED === "false") return;
+      const key = step.action + ":" + step.id;
+      if (visited.has(key)) return;
+      visited.add(key);
+      if (step.action === "classifyAdvice") await handlers.classifyAdvice(db, step.id, step.channel);
+      else await handlers[step.action](db, step.id);
+    }
   }
   const tick = () => {
     if (!active && !stopped) {
       active = run().catch(err => console.error("Advice worker:", err.code || err.name))
-        .finally(() => { active = undefined; });
+        .finally(() => {
+          active = undefined;
+          if (rescan && !stopped) {
+            rescan = false;
+            void tick();
+          }
+        });
     }
     return active;
   };
+  const wake = () => {
+    if (active) rescan = true;
+    else void tick();
+  };
+  wakeups.set(db, wake);
   const timer = schedule(tick, 1000);
   timer.unref();
   void tick();
-  return () => { stopped = true; clearInterval(timer); return active; };
+  return () => {
+    stopped = true;
+    if (wakeups.get(db) === wake) wakeups.delete(db);
+    clearInterval(timer);
+    return active;
+  };
 }

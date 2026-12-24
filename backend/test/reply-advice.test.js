@@ -152,6 +152,21 @@ test("G2 full advice pipeline, safety rechecks and exactly-once sends with mocke
     assert.equal((await execute(needsVerification, expiredRemote)).status, "FAILED");
     assert.equal((await db.replyDecision.findUniqueOrThrow({ where: { id: needsVerification.id } })).externalReplyId, null);
 
+    const badPage = message();
+    const checkPage = await draft(badPage);
+    let checkedMessage = false;
+    const failedPage = await sendAdvice(db, checkPage.id, {
+      now: () => now,
+      clientFactory: () => ({
+        ...client(badPage)(),
+        identity: async () => { throw new FacebookError("Page mismatch"); },
+        incomingMessage: async () => { checkedMessage = true; return badPage; },
+      }),
+    });
+    assert.equal(checkedMessage, true, "both read-only checks start together");
+    assert.equal(failedPage.status, "FAILED");
+    assert.equal(sent, 2, "never send after a failed identity check");
+
     const removed = await draft(message());
     await db.knowledgeDocument.update({ where: { id: doc.id }, data: { deletedAt: now } });
     assert.equal((await execute(removed, message())).status, "IGNORED");

@@ -59,7 +59,8 @@ test("PHUC-AI03: two channels, three modes, one ID from classification through t
           calls++;
           assert.deepEqual(input, { requestId: id, channel, mode, text: question });
           return classifyInbound(input, async () => ({
-            result: { risk: "LOW", sentiment: "NEUTRAL", intent: "INFORMATION", sensitive: false,
+            result: channel === "MESSENGER" && mode === "AUTO" ? { label: "FAQ" } :
+              { risk: "LOW", sentiment: "NEUTRAL", intent: "INFORMATION", sensitive: false,
               ...(comment ? { issueType: "INFORMATION" } : {}) },
             telemetry: telemetry(id, "community.classify"), needsHuman: false,
           }));

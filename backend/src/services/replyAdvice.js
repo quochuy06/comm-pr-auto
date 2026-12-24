@@ -252,15 +252,19 @@ export async function sendAdvice(db, id, { clientFactory = createFacebookClient,
   try {
     const client = clientFactory();
     if (client.pageId !== advice.pageId) throw new FacebookError("Page đã đổi.");
-    await client.identity();
     if (advice.channel === "COMMENT") {
+      await client.identity();
       const current = await client.comments(remotePostId);
       const remote = current.comments.find(c => c.id === advice.remoteId);
       if (!remote?.from?.id || remote.from.id === advice.pageId || remote.message !== advice.text ||
           (remote.parent?.id && remote.parent.id !== remotePostId))
         throw new FacebookError("Bình luận gốc không còn hợp lệ.");
     } else {
-      const remote = await client.incomingMessage(advice.remoteId);
+      // These two reads are independent. Both must succeed before the final
+      // source/config checks and the single non-retriable send.
+      const [, remote] = await Promise.all([
+        client.identity(), client.incomingMessage(advice.remoteId),
+      ]);
       const received = Date.parse(remote.created_time);
       const age = now() - received;
       if (remote.id !== advice.remoteId || remote.from?.id !== advice.senderId || !remote.to?.data?.some(p => p.id === advice.pageId) ||

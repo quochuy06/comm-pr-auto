@@ -140,7 +140,8 @@ async function check(t, channel, mode, scenario) {
   assert.equal(rows.length, 1);
   const { id } = rows[0];
   // Even a falsely benign model assessment must not authorize a crisis reply.
-  const classify = input => classifyInbound(input, async () => inference(id, "community.classify", {
+  const compact = channel === "MESSENGER" && mode === "AUTO" && scenario !== "crisis";
+  const classify = input => classifyInbound(input, async () => inference(id, "community.classify", compact ? { label: "FAQ" } : {
     sentiment: "NEUTRAL", intent: "INFORMATION", risk: "LOW", sensitive: false,
     ...(channel === "COMMENT" ? { issueType: "INFORMATION" } : {}),
   }));
@@ -214,7 +215,7 @@ for (const channel of ["COMMENT", "MESSENGER"]) {
   test(`Fast AUTO worker / ${channel} / one delivery despite competing polls`, { skip }, async t => {
     const { pageId, rows, webhook, clientFactory, sends, to } = await fixture(t, channel, "AUTO", "valid");
     const id = rows[0].id;
-    const classify = input => classifyInbound(input, async () => inference(id, "community.classify", {
+    const classify = input => classifyInbound(input, async () => inference(id, "community.classify", channel === "MESSENGER" ? { label: "FAQ" } : {
       sentiment: "NEUTRAL", intent: "INFORMATION", risk: "LOW", sensitive: false,
       ...(channel === "COMMENT" ? { issueType: "INFORMATION" } : {}),
     }));
