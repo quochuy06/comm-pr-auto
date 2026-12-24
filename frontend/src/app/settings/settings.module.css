@@ -55,26 +55,53 @@
 .rules p strong {
   color: var(--text);
 }
-.channels fieldset {
-  margin-top: 16px;
-}
-.channels form + form {
-  border-top: 1px solid var(--border);
-  margin-top: 18px;
-}
-.channels label {
-  margin-bottom: 12px;
-}
-.channels label small {
-  font-weight: 400;
-  font-size: 13px;
-  display: block;
+.replySwitch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
   color: var(--muted);
-  margin-top: 4px;
+  font-weight: 600;
+  border-radius: 8px;
 }
-.runtime p {
-  margin-top: 12px;
-  color: var(--muted);
+.replySwitch:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+.replySwitch:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+.track {
+  display: flex;
+  align-items: center;
+  width: 52px;
+  height: 30px;
+  padding: 3px;
+  box-sizing: border-box;
+  background: #67758b;
+  border-radius: 20px;
+}
+.track::before {
+  content: "";
+  width: 24px;
+  height: 24px;
+  background: white;
+  border-radius: 50%;
+}
+.replySwitch[aria-checked="true"] {
+  color: #087559;
+}
+.replySwitch[aria-checked="true"] .track {
+  background: #087559;
+}
+.replySwitch[aria-checked="true"] .track::before {
+  transform: translateX(22px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .track::before {
+    transition: transform 150ms ease;
+  }
 }
 @media (max-width: 880px) {
   .columns,
