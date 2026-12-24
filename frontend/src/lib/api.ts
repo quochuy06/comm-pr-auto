@@ -64,5 +64,5 @@ export function useResource<T>(path: string | null, interval = 0) {
       if (timer) clearInterval(timer);
     };
   }, [path, revision, interval]);
-  return { data, error, loading, refresh };
+  return { data, error, loading, refresh, setData };
 }
