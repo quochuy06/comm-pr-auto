@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { BookOpen, ChevronRight, Files, Plus, RefreshCw } from "lucide-react";
+import { Archive, BookOpen, ChevronRight, Files, Plus, RefreshCw } from "lucide-react";
 import styles from "./knowledge.module.css";
 import { useState } from "react";
 import { api, send, errorMessage, useResource } from "@/lib/api";
@@ -45,6 +45,7 @@ const labels: Record<string, string> = {
 };
 export default function KnowledgePage() {
   const [kind, setKind] = useState<Kind>("FAQ");
+  const [showArchived, setShowArchived] = useState(false);
   const isFaq = kind === "FAQ";
   const user = useAuth(),
     writable = user?.role === "ADMIN" || user?.role === "EDITOR",
@@ -63,7 +64,9 @@ export default function KnowledgePage() {
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
   const latest = selected?.versions[0];
-  const items = data?.items.filter((doc) => doc.kind === kind);
+  const items = data?.items.filter((doc) => doc.kind === kind) ?? [];
+  const current = items.filter((doc) => !doc.archivedAt);
+  const archived = items.filter((doc) => doc.archivedAt);
   function resetSelection() {
     setSelected(null);
     setBody(blank);
@@ -98,6 +101,7 @@ export default function KnowledgePage() {
         { expectedVersion: latest.version, ...extra },
       );
       setSelected(updated);
+      if (updated.archivedAt) setShowArchived(true);
       if (action === "versions") setBody(faqFields(updated));
       refresh();
       setNotice("Đã lưu thay đổi.");
@@ -106,6 +110,61 @@ export default function KnowledgePage() {
     } finally {
       setBusy(false);
     }
+  }
+  function renderSources(sources: Document[]) {
+    return (
+      <ul className={styles.list}>
+        {sources.map((doc) => {
+          const version = doc.versions[0];
+          const active = !!doc.activeVersionId && !doc.archivedAt;
+          const status = labels[version?.status] || "Chưa có phiên bản";
+          return (
+            <li key={doc.id}>
+              <button
+                type="button"
+                className={styles.entry}
+                aria-current={selected?.id === doc.id}
+                disabled={busy}
+                onClick={() => void open(doc.id)}
+              >
+                <span className={styles.icon}>
+                  {isFaq ? (
+                    <BookOpen size={18} aria-hidden />
+                  ) : (
+                    <Files size={18} aria-hidden />
+                  )}
+                </span>
+                <span>
+                  <strong>{doc.title}</strong>
+                  <span className={styles.meta}>
+                    {version && <span>Phiên bản {version.version}</span>}
+                    {doc.archivedAt ? (
+                      <span>Đã lưu trữ</span>
+                    ) : (
+                      <>
+                        <span className={`badge ${version?.status === "APPROVED" ? "good" : version?.status === "PENDING_APPROVAL" ? "warn" : version?.status === "REJECTED" ? "danger" : ""}`}>
+                          {status}
+                        </span>
+                        {active ? (
+                          <span className={styles.active}>
+                            {version?.id === doc.activeVersionId
+                              ? "Đang dùng"
+                              : "Đang dùng bản trước"}
+                          </span>
+                        ) : (
+                          <span>Chưa dùng</span>
+                        )}
+                      </>
+                    )}
+                  </span>
+                </span>
+                <ChevronRight size={18} aria-hidden />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    );
   }
   return (
     <>
@@ -129,7 +188,7 @@ export default function KnowledgePage() {
       </PageTitle>
       <Notice error={error || loadError} message={notice} />
       <div className={styles.columns}>
-        <section className="card" aria-busy={loading}>
+        <section className={`card ${styles.panel}`} aria-busy={loading}>
           <div className="row between wrap">
             <h2>Nguồn tri thức</h2>
             <button
@@ -159,6 +218,7 @@ export default function KnowledgePage() {
                 onClick={() => {
                   if (kind === type) return;
                   resetSelection();
+                  setShowArchived(false);
                   setKind(type);
                 }}
               >
@@ -171,54 +231,45 @@ export default function KnowledgePage() {
               </button>
             ))}
           </div>
-          {loading ? (
-            <p>Đang tải…</p>
-          ) : !items?.length ? (
-            <Empty>{isFaq ? "Chưa có FAQ." : "Chưa có tệp tải lên."}</Empty>
-          ) : (
-            <ul className={styles.list}>
-              {items.map((doc) => {
-                const version = doc.versions[0];
-                return (
-                  <li key={doc.id}>
+          <div
+            key={kind}
+            className={styles.scrollArea}
+            role="region"
+            aria-label="Danh sách nguồn tri thức"
+            tabIndex={0}
+          >
+            {loading ? (
+              <p>Đang tải…</p>
+            ) : !items.length ? (
+              <Empty>{isFaq ? "Chưa có FAQ." : "Chưa có tệp tải lên."}</Empty>
+            ) : (
+              <>
+                {current.length ? renderSources(current) : (
+                  <p className="muted">Tất cả nguồn trong danh sách đã được lưu trữ.</p>
+                )}
+                {archived.length > 0 && (
+                  <>
                     <button
                       type="button"
-                      className={styles.entry}
-                      aria-current={selected?.id === doc.id}
-                      disabled={busy}
-                      onClick={() => void open(doc.id)}
+                      className={styles.archive}
+                      aria-expanded={showArchived}
+                      onClick={() => setShowArchived(!showArchived)}
                     >
-                      <span className={styles.icon}>
-                        {isFaq ? (
-                          <BookOpen size={18} aria-hidden />
-                        ) : (
-                          <Files size={18} aria-hidden />
-                        )}
-                      </span>
-                      <span>
-                        <strong>{doc.title}</strong>
-                        <small className="muted block">
-                          {version && `Phiên bản ${version.version} · `}
-                          {doc.archivedAt
-                            ? "Đã lưu trữ"
-                            : labels[version?.status] || "Chưa có phiên bản"}
-                          {doc.activeVersionId
-                            ? " · Có nguồn đang hoạt động"
-                            : " · Chưa có nguồn hoạt động"}
-                        </small>
-                      </span>
-                      <ChevronRight size={18} aria-hidden />
+                      <Archive size={16} aria-hidden />
+                      Đã lưu trữ ({archived.length})
+                      <ChevronRight size={16} aria-hidden />
                     </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {data?.nextCursor && (
-            <p className="muted">
-              Đang hiển thị 100 {isFaq ? "FAQ" : "tệp"} mới nhất.
-            </p>
-          )}
+                    {showArchived && renderSources(archived)}
+                  </>
+                )}
+              </>
+            )}
+            {data?.nextCursor && (
+              <p className="muted">
+                Đang hiển thị 100 {isFaq ? "FAQ" : "tệp"} mới nhất.
+              </p>
+            )}
+          </div>
           {isFaq && writable && (
             <button
               className={styles.reload}
@@ -230,7 +281,7 @@ export default function KnowledgePage() {
             </button>
           )}
         </section>
-        <section className="card" aria-busy={busy}>
+        <section className={`card ${styles.panel}`} aria-busy={busy}>
           <div className="row between wrap">
             <h2>
               {isFaq
@@ -249,216 +300,224 @@ export default function KnowledgePage() {
               </span>
             )}
           </div>
-          {!selected && (!writable || !isFaq) && (
-            <p className="notice info">
-              Chọn một {isFaq ? "FAQ" : "tệp"} để xem nội dung và lịch sử duyệt.
-            </p>
-          )}
-          {selected && isFaq && !writable && !selected.archivedAt && (
-            <p className="notice info">
-              Chỉ biên tập viên và quản trị viên được sửa FAQ.
-            </p>
-          )}
-          {!isFaq && latest && (
-            <p className="notice info">
-              Nội dung trích xuất chỉ để xem. Để thay đổi nội dung, hãy tải tệp
-              mới trong mục Tài liệu &amp; hỏi đáp.
-            </p>
-          )}
-          {!isFaq && selected && !latest && (
-            <p className="notice info">
-              Chưa có nội dung trích xuất. Kiểm tra tệp trong mục Tài liệu &amp;
-              hỏi đáp.
-            </p>
-          )}
-          {selected?.archivedAt && (
-            <p className="notice info">
-              Tài liệu đã lưu trữ và không được dùng làm nguồn.
-            </p>
-          )}
-          {isFaq && (
-            <form
-              key={selected?.id || "new"}
-              onSubmit={async (event) => {
-                event.preventDefault();
-                if (busy) return;
-                if (selected) {
-                  await act("versions", body);
-                  return;
-                }
-                setBusy(true);
-                setError("");
-                setNotice("");
-                try {
-                  setSelected(
-                    await send<Document>("/knowledge/documents", "POST", {
-                      kind: "FAQ",
-                      ...body,
-                    }),
-                  );
-                  refresh();
-                  setNotice(
-                    "Đã lưu bản nháp. Hãy gửi duyệt khi nội dung sẵn sàng.",
-                  );
-                } catch (e) {
-                  setError(errorMessage(e));
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              <fieldset
-                disabled={busy || !writable || !!selected?.archivedAt}
-                style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
+          <div
+            key={selected?.id ?? kind}
+            className={styles.scrollArea}
+            role="region"
+            aria-label="Nội dung và lịch sử nguồn"
+            tabIndex={0}
+          >
+            {!selected && (!writable || !isFaq) && (
+              <p className="notice info">
+                Chọn một {isFaq ? "FAQ" : "tệp"} để xem nội dung và lịch sử duyệt.
+              </p>
+            )}
+            {selected && isFaq && !writable && !selected.archivedAt && (
+              <p className="notice info">
+                Chỉ biên tập viên và quản trị viên được sửa FAQ.
+              </p>
+            )}
+            {!isFaq && latest && (
+              <p className="notice info">
+                Nội dung trích xuất chỉ để xem. Để thay đổi nội dung, hãy tải tệp
+                mới trong mục Tài liệu &amp; hỏi đáp.
+              </p>
+            )}
+            {!isFaq && selected && !latest && (
+              <p className="notice info">
+                Chưa có nội dung trích xuất. Kiểm tra tệp trong mục Tài liệu &amp;
+                hỏi đáp.
+              </p>
+            )}
+            {selected?.archivedAt && (
+              <p className="notice info">
+                Tài liệu đã lưu trữ và không được dùng làm nguồn.
+              </p>
+            )}
+            {isFaq && (
+              <form
+                key={selected?.id || "new"}
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  if (busy) return;
+                  if (selected) {
+                    await act("versions", body);
+                    return;
+                  }
+                  setBusy(true);
+                  setError("");
+                  setNotice("");
+                  try {
+                    setSelected(
+                      await send<Document>("/knowledge/documents", "POST", {
+                        kind: "FAQ",
+                        ...body,
+                      }),
+                    );
+                    refresh();
+                    setNotice(
+                      "Đã lưu bản nháp. Hãy gửi duyệt khi nội dung sẵn sàng.",
+                    );
+                  } catch (e) {
+                    setError(errorMessage(e));
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
               >
-                {(
-                  [
-                    ["title", "Tiêu đề", 160],
-                    ["question", "Câu hỏi", 1000],
-                    ["answer", "Câu trả lời", 10000],
-                  ] as const
-                ).map(([key, label, max]) => (
-                  <div className="field" key={key}>
-                    <label htmlFor={`faq-${key}`}>{label}</label>
-                    <textarea
-                      id={`faq-${key}`}
-                      name={key}
-                      rows={key === "answer" ? 4 : key === "title" ? 1 : 2}
-                      className={styles.text}
-                      required
-                      maxLength={max}
-                      value={body[key]}
-                      onChange={(e) =>
-                        setBody({ ...body, [key]: e.target.value })
-                      }
-                    />
-                  </div>
-                ))}
-                <p className="notice info">
-                  Chỉ phiên bản đã duyệt và đang hoạt động mới được dùng làm
-                  nguồn trả lời.
-                </p>
-                {writable && (
-                  <button className="btn" type="submit">
-                    {busy
-                      ? "Đang xử lý…"
-                      : selected
-                        ? "Lưu thành phiên bản nháp mới"
-                        : "Lưu FAQ nháp"}
-                  </button>
-                )}
-              </fieldset>
-            </form>
-          )}
-          {selected && latest && !selected.archivedAt && (
-            <div className="row wrap mt">
-              {writable && latest?.status === "DRAFT" && (
-                <button
-                  className="btn"
-                  disabled={busy}
-                  onClick={() => void act("submit")}
+                <fieldset
+                  disabled={busy || !writable || !!selected?.archivedAt}
+                  style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
                 >
-                  Gửi phiên bản đã lưu để duyệt
-                </button>
-              )}
-              {reviewer && latest?.status === "PENDING_APPROVAL" && (
-                <>
+                  {(
+                    [
+                      ["title", "Tiêu đề", 160],
+                      ["question", "Câu hỏi", 1000],
+                      ["answer", "Câu trả lời", 10000],
+                    ] as const
+                  ).map(([key, label, max]) => (
+                    <div className="field" key={key}>
+                      <label htmlFor={`faq-${key}`}>{label}</label>
+                      <textarea
+                        id={`faq-${key}`}
+                        name={key}
+                        rows={key === "answer" ? 4 : key === "title" ? 1 : 2}
+                        className={styles.text}
+                        required
+                        maxLength={max}
+                        value={body[key]}
+                        onChange={(e) =>
+                          setBody({ ...body, [key]: e.target.value })
+                        }
+                      />
+                    </div>
+                  ))}
+                  <p className="notice info">
+                    Chỉ phiên bản đã duyệt và đang hoạt động mới được dùng làm
+                    nguồn trả lời.
+                  </p>
+                  {writable && (
+                    <button className="btn" type="submit">
+                      {busy
+                        ? "Đang xử lý…"
+                        : selected
+                          ? "Lưu thành phiên bản nháp mới"
+                          : "Lưu FAQ nháp"}
+                    </button>
+                  )}
+                </fieldset>
+              </form>
+            )}
+            {selected && latest && !selected.archivedAt && (
+              <div className="row wrap mt">
+                {writable && latest?.status === "DRAFT" && (
                   <button
                     className="btn"
                     disabled={busy}
-                    onClick={() => void act("review", { decision: "APPROVE" })}
+                    onClick={() => void act("submit")}
                   >
-                    Duyệt phiên bản đã lưu
+                    Gửi phiên bản đã lưu để duyệt
                   </button>
+                )}
+                {reviewer && latest?.status === "PENDING_APPROVAL" && (
+                  <>
+                    <button
+                      className="btn"
+                      disabled={busy}
+                      onClick={() => void act("review", { decision: "APPROVE" })}
+                    >
+                      Duyệt phiên bản đã lưu
+                    </button>
+                    <button
+                      className="btn secondary"
+                      disabled={busy}
+                      onClick={() => void act("review", { decision: "REJECT" })}
+                    >
+                      Từ chối
+                    </button>
+                  </>
+                )}
+                {reviewer && (
                   <button
                     className="btn secondary"
                     disabled={busy}
-                    onClick={() => void act("review", { decision: "REJECT" })}
-                  >
-                    Từ chối
-                  </button>
-                </>
-              )}
-              {reviewer && (
-                <button
-                  className="btn secondary"
-                  disabled={busy}
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        "Lưu trữ nguồn = loại tài liệu khỏi nguồn tri thức (không dùng để trả lời). Tiếp tục?",
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          "Lưu trữ nguồn = loại tài liệu khỏi nguồn tri thức (không dùng để trả lời). Tiếp tục?",
+                        )
                       )
-                    )
-                      void act("archive");
-                  }}
-                >
-                  Lưu trữ nguồn (không dùng làm nguồn)
-                </button>
-              )}
-            </div>
-          )}
-          {selected?.archivedAt && (
-            <div className="row wrap mt">
-              {reviewer && (
-                <button
-                  className="btn"
-                  disabled={busy}
-                  onClick={() => void act("restore")}
-                >
-                  Bỏ lưu trữ — dùng lại làm nguồn
-                </button>
-              )}
-            </div>
-          )}
-          {selected && latest && (
-            <>
-              <hr className="divider" />
-              <h3>Lịch sử và nguồn đã lưu</h3>
-              <p className="muted">
-                {isFaq
-                  ? "Thao tác duyệt áp dụng cho nội dung đã lưu. Hãy lưu thay đổi thành phiên bản mới trước khi gửi duyệt."
-                  : "Kiểm tra các đoạn đã trích xuất trước khi duyệt tệp. Chỉ phiên bản đang hoạt động được dùng để trả lời."}
-              </p>
-              {selected.versions.map((v) => (
-                <article key={v.id} className={styles.record}>
-                  <strong>
-                    v{v.version} · {labels[v.status]}
-                    {selected.activeVersionId === v.id
-                      ? " · Nguồn đang hoạt động"
-                      : ""}
-                  </strong>
-                  {isFaq ? (
-                    <>
-                      <h4>{v.body.title}</h4>
-                      <p className="prose-content">{v.body.question}</p>
-                      <p className="prose-content">{v.body.answer}</p>
-                    </>
-                  ) : (
-                    <details
-                      className={styles.extracted}
-                      open={v.id === latest.id}
-                    >
-                      <summary>
-                        Nội dung trích xuất · {v.chunks.length} đoạn
-                      </summary>
-                      {v.chunks.map((chunk, index) => (
-                        <div key={chunk.id}>
-                          <small className="muted">Đoạn {index + 1}</small>
-                          <p className="prose-content">{chunk.text}</p>
-                        </div>
-                      ))}
-                    </details>
-                  )}
-                  <small className="muted">
-                    Soạn: {v.createdBy}
-                    {v.reviewedBy
-                      ? ` · Duyệt: ${v.reviewedBy} · ${new Date(v.reviewedAt!).toLocaleString("vi-VN")}`
-                      : ""}
-                  </small>
-                </article>
-              ))}
-            </>
-          )}
+                        void act("archive");
+                    }}
+                  >
+                    Lưu trữ nguồn (không dùng làm nguồn)
+                  </button>
+                )}
+              </div>
+            )}
+            {selected?.archivedAt && (
+              <div className="row wrap mt">
+                {reviewer && (
+                  <button
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => void act("restore")}
+                  >
+                    Bỏ lưu trữ — dùng lại làm nguồn
+                  </button>
+                )}
+              </div>
+            )}
+            {selected && latest && (
+              <>
+                <hr className="divider" />
+                <h3>Lịch sử và nguồn đã lưu</h3>
+                <p className="muted">
+                  {isFaq
+                    ? "Thao tác duyệt áp dụng cho nội dung đã lưu. Hãy lưu thay đổi thành phiên bản mới trước khi gửi duyệt."
+                    : "Kiểm tra các đoạn đã trích xuất trước khi duyệt tệp. Chỉ phiên bản đang hoạt động được dùng để trả lời."}
+                </p>
+                {selected.versions.map((v) => (
+                  <article key={v.id} className={styles.record}>
+                    <strong>
+                      v{v.version} · {labels[v.status]}
+                      {selected.activeVersionId === v.id
+                        ? " · Nguồn đang hoạt động"
+                        : ""}
+                    </strong>
+                    {isFaq ? (
+                      <>
+                        <h4>{v.body.title}</h4>
+                        <p className="prose-content">{v.body.question}</p>
+                        <p className="prose-content">{v.body.answer}</p>
+                      </>
+                    ) : (
+                      <details
+                        className={styles.extracted}
+                        open={v.id === latest.id}
+                      >
+                        <summary>
+                          Nội dung trích xuất · {v.chunks.length} đoạn
+                        </summary>
+                        {v.chunks.map((chunk, index) => (
+                          <div key={chunk.id}>
+                            <small className="muted">Đoạn {index + 1}</small>
+                            <p className="prose-content">{chunk.text}</p>
+                          </div>
+                        ))}
+                      </details>
+                    )}
+                    <small className="muted">
+                      Soạn: {v.createdBy}
+                      {v.reviewedBy
+                        ? ` · Duyệt: ${v.reviewedBy} · ${new Date(v.reviewedAt!).toLocaleString("vi-VN")}`
+                        : ""}
+                    </small>
+                  </article>
+                ))}
+              </>
+            )}
+          </div>
         </section>
       </div>
     </>
