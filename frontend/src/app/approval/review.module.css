@@ -71,6 +71,26 @@
   white-space: pre-wrap;
   line-height: 1.65;
 }
+.menuPreview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 8px;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+}
+.menuPreview img {
+  width: 68px;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.history .menuPreview img { width: 36px; }
+.menuPreview:hover span, .menuPreview:focus-visible span { text-decoration: underline; }
+.menuPreview svg { vertical-align: middle; }
 .detail :global(.hint), .alertGrid :global(.hint) { font-size: 14px; }
 .summary {
   background: #eff5ff;

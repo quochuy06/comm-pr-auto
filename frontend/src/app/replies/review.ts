@@ -22,6 +22,27 @@ export function snapshotMismatch(d: ReplyDecision) {
     snapshot?.sources?.some(s => s.pageId != null && s.pageId !== d.pageId);
 }
 
+// Keep the attachment allowlist in sync with the backend's menuImageUrl.
+// Customer text can indicate intent, but can never supply the image URL.
+const menuImage = /(?:^|\s)(https:\/\/top2lowcode\.io\.vn\/media\/hien-menu-[a-f0-9]{10}\.png)$/;
+
+export function replyMenu(d: ReplyDecision) {
+  const snapshot = d.sourceSnapshot;
+  if (!d.adviceKey || snapshot?.requestId !== d.adviceKey || snapshot.pageId !== d.pageId ||
+      snapshotMismatch(d) || !d.replyText || d.status === "REJECTED" ||
+      (d.decision !== "PENDING_APPROVAL" && d.decision !== "READY_TO_SEND") ||
+      (d.channel !== "COMMENT" && d.channel !== "MESSENGER")) return null;
+
+  const request = d.inboundText.toLowerCase().replace(/đ/g, "d").normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim();
+  if (!/\b(?:menu|thuc don|bang gia)\b/.test(request)) return null;
+
+  const url = d.replyText.match(menuImage)?.[1];
+  if (!url || !snapshot.sources?.some(s => s.pageId === d.pageId &&
+      s.excerpt?.split(/\r?\n/).some(line => line.trim().match(menuImage)?.[1] === url))) return null;
+  return { url, caption: d.replyText.slice(0, -url.length).trimEnd() };
+}
+
 const failures = new Map([
   ["LOCAL_UNAVAILABLE", "Không kết nối được với Ollama."],
   ["LOCAL_TIMEOUT", "Ollama không trả lời kịp."],
