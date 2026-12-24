@@ -256,3 +256,29 @@ test("a matching item price still needs model approval and cannot cite another p
     else refused(answer);
   }
 });
+
+test("menu requests select a reviewed photo while questions about prices use the text source", async () => {
+  const url = "https://top2lowcode.io.vn/media/hien-menu-0123456789.png";
+  const photo = "Mời bạn xem thực đơn. " + url;
+  const price = "Giá trên menu là giá cuối cùng.";
+  const sources = ["Giá trên menu là giá cuối cùng chưa?\n" + price, "Xin menu?\n" + photo]
+    .map((excerpt, i) => ({ ...source, chunkId: "menu-" + i, excerpt }));
+  const db = { $queryRaw: async (_, ...args) => [{ ...current, kind: "UPLOAD",
+    text: sources.find(s => args.includes(s.chunkId)).excerpt }] };
+  for (const question of ["Menu", "gui cho minh anh menu nhe", "Cho em xem thực đơn với", "Bảng giá?",
+    "Giá trên menu là giá cuối cùng chưa?"]) {
+    const expected = question.startsWith("Giá") ? price : photo;
+    const result = await draftKnowledgeAnswer(db, { ...scope, question }, {
+      retrieve: async () => ({ ...evidence, sources }),
+      generate: async ({ prompt }) => {
+        const { options } = JSON.parse(prompt.split("\n").at(-1));
+        assert.equal(options.length, 1);
+        assert.equal(options[0].answer.includes("[Ảnh thực đơn]"), expected === photo);
+        assert.ok(!prompt.includes(url));
+        return ok;
+      },
+    });
+    assert.equal(result.reply, expected);
+    assert.equal(result.sources[0].chunkId, expected === photo ? "menu-1" : "menu-0");
+  }
+});

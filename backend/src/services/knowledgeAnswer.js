@@ -2,6 +2,7 @@ import { HttpError, text } from "../lib/errors.js";
 import { generateJSON } from "./hybridAI.js";
 import { answerContext } from "./knowledgeWorkflow.js";
 import { normalizeKeyword } from "./keywordRules.js";
+import { isMenuRequest, menuImageUrl } from "./menu.js";
 import { requiresRiskReview } from "./policy.js";
 import { QWEN } from "./localAI.js";
 
@@ -105,10 +106,15 @@ export async function draftKnowledgeAnswer(db, { pageId, question, documentId, r
     });
     if (matching.length === 1) candidates = matching;
   }
+  // Only a request for the menu itself should return the image. A question
+  // about a listed item's price needs a textual answer, even if it says "menu".
+  const menuRequest = isMenuRequest(input);
+  const hasMenu = candidates.some(s => s.excerpt?.split(/\r?\n/).some(line => menuImageUrl(line.trim())));
   for (const source of candidates) {
     const answers = await approvedReplies(db, pageId, source, documentId);
     if (!answers) return stop(stale, "SOURCE_CHANGED");
     for (const answer of answers) {
+      if (hasMenu && Boolean(menuImageUrl(answer)) !== menuRequest) continue;
       if (seen.has(answer)) continue;
       seen.add(answer);
       if (requestedTerms.length) {
@@ -125,8 +131,10 @@ export async function draftKnowledgeAnswer(db, { pageId, question, documentId, r
     const topic = source.excerpt.split(/\r?\n/, 1)[0].trim();
     // A sample weekday in a FAQ question must not restrict a daily schedule.
     const daily = /\b(?:hang|moi) ngay\b/.test(normalizeKeyword(answer));
-    return { id, ...(topic.endsWith("?") && !daily && { topic }), answer,
-      ...(unaccented && { unaccented: normalizeKeyword(answer) }) };
+    const url = menuImageUrl(answer);
+    const display = url ? answer.slice(0, -url.length).trim() + " [Ảnh thực đơn]" : answer;
+    return { id, ...(topic.endsWith("?") && !daily && { topic }), answer: display,
+      ...(unaccented && { unaccented: normalizeKeyword(display) }) };
   });
   // Keep the verdict from the local model even when there is only one
   // eligible answer. A single candidate is not proof that it fits.
