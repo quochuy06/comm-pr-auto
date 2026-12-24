@@ -71,7 +71,7 @@ jobs:
           node --test --test-concurrency=1 test/*.test.js
       - name: Deployment safety tests
         if: matrix.service == 'backend'
-        run: python3 -m unittest deploy/test_vps.py deploy/test_cd.py deploy/test_migrate_release.py deploy/test_facebook_credentials.py
+        run: python3 -m unittest deploy/test_vps.py deploy/test_cd.py deploy/test_deploy_clock.py deploy/test_migrate_release.py deploy/test_facebook_credentials.py
       - name: Frontend lint
         if: matrix.service == 'web'
         working-directory: frontend
