@@ -91,7 +91,21 @@ export async function draftKnowledgeAnswer(db, { pageId, question, documentId, r
   const seen = new Set();
   const requestedTerms = /%|％/.test(input) || /\b(?:giam|chiet khau|uu dai|khuyen mai|phan tram)\b/.test(normalized)
     ? offerTerms(input) : [];
-  for (const source of context.sources.slice(0, 3)) {
+  let candidates = context.sources.slice(0, 3);
+  // A short list can contain the price of a related item. If exactly one
+  // reviewed question names this item verbatim, keep only that source.
+  // Conflict detection has already run. The model still has to accept it.
+  const priceKey = value => normalizeKeyword(value).replace(/[?!.]+$/, "").trim()
+    .match(/^([a-z ]+?) (?:gia )?(?:bao nhieu(?: tien)?|nhieu|bn|gia sao)$/)?.[1];
+  const key = priceKey(input);
+  if (key && candidates.length > 1) {
+    const matching = candidates.filter(source => {
+      const question = source?.excerpt?.split(/\r?\n/, 1)[0];
+      return question?.endsWith("?") && question.split("?").some(part => priceKey(part) === key);
+    });
+    if (matching.length === 1) candidates = matching;
+  }
+  for (const source of candidates) {
     const answers = await approvedReplies(db, pageId, source, documentId);
     if (!answers) return stop(stale, "SOURCE_CHANGED");
     for (const answer of answers) {

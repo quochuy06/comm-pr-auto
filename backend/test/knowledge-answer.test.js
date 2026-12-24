@@ -233,3 +233,26 @@ test("A short model choice resolves to the exact second approved answer and its 
   assert.equal(result.reply, reply);
   assert.deepEqual(result.sources, [other]);
 });
+
+test("a matching item price still needs model approval and cannot cite another product", async () => {
+  const menu = ["Cà phê đen đá", "Cà phê sữa đá"].map((item, i) => ({
+    ...source, chunkId: "price-" + i,
+    excerpt: item + " bao nhiêu tiền?\n" + item + (i ? " 29.000đ." : " 25.000đ."),
+  }));
+  const db = { $queryRaw: async (_, ...params) => {
+    const item = menu.find(s => params.includes(s.chunkId));
+    return [{ ...current, kind: "UPLOAD", text: item.excerpt }];
+  } };
+  for (const verdict of ["A1", "INSUFFICIENT"]) {
+    const answer = await draftKnowledgeAnswer(db, { ...scope, question: "cà phê sữa đá giá bao nhiêu?" }, {
+      retrieve: async () => ({ ...evidence, sources: menu }),
+      generate: async ({ prompt }) => {
+        assert.doesNotMatch(prompt, /25\.000/);
+        assert.match(prompt, /29\.000/);
+        return { ...ok, result: { reply: verdict } };
+      },
+    });
+    if (verdict === "A1") assert.equal(answer.reply, "Cà phê sữa đá 29.000đ.");
+    else refused(answer);
+  }
+});
