@@ -64,6 +64,7 @@ export function createBridge({ ollamaPort = port(process.env.HYBRID_OLLAMA_PORT 
       const data = embed
         ? await call("embed", { model, input: input.texts, truncate: false })
         : await call("generate", { model, prompt: input.prompt, format: input.schema, stream: false,
+            ...(QWEN === "qwen3:0.6b" ? { think: false } : {}),
             options: { temperature: 0, num_ctx: 4096, num_predict: 512 } });
       if (data.model !== model || (!embed && (data.done !== true || data.done_reason !== "stop")))
         throw aiError("LOCAL_INVALID_RESPONSE");

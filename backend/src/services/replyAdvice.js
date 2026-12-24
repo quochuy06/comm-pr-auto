@@ -5,6 +5,8 @@ import { createFacebookClient, FacebookError } from "./facebook.js";
 import { dryRunRules } from "./keywordRules.js";
 import { adviceBlocker } from "./adviceRisk.js";
 import { answerBlocker, snapshotCurrent } from "./adviceEvidence.js";
+import { currentAnswerSources } from "./knowledgeAnswer.js";
+import { mentionsMenu, menuImageUrl } from "./menu.js";
 import { createContractJob, dispatchContractJob } from "./workflowRuntime.js";
 
 const day = 24 * 60 * 60 * 1000;
@@ -272,10 +274,20 @@ export async function sendAdvice(db, id, { clientFactory = createFacebookClient,
         throw new FacebookError("Tin nhắn không còn được xác minh trong cửa sổ 24 giờ.");
     }
     if (!await adviceStillCurrent(db, row)) throw new FacebookError("Cấu hình hoặc nguồn đã đổi trước khi gửi.");
+    // Keep the reviewed text in the decision and reservation. Only the single
+    // outbound request uses the image from the approved answer.
+    const imageUrl = advice.route.ai && advice.answerJobId && mentionsMenu(advice.text) && menuImageUrl(row.replyText);
+    // snapshotCurrent checks verbatim text for AUTO. A reviewer can edit a
+    // draft, so require that same evidence before converting it to an image.
+    if (imageUrl && row.decision !== "READY_TO_SEND" &&
+        !await currentAnswerSources(db, row.pageId, row.sourceSnapshot.sources, {
+          documentId: advice.route.documentId, reply: row.replyText,
+        })) throw new FacebookError("Nội dung menu không khớp nguồn đã duyệt.");
+    const payload = imageUrl ? { imageUrl } : row.replyText;
     attempting = true;
     externalReplyId = advice.channel === "COMMENT"
-      ? await client.reply(advice.remoteId, row.replyText)
-      : await client.sendMessage(advice.senderId, row.replyText);
+      ? await client.reply(advice.remoteId, payload)
+      : await client.sendMessage(advice.senderId, payload);
     sendStatus = "SENT";
   } catch (error) {
     sendStatus = attempting && (!(error instanceof FacebookError) || error.uncertain) ? "UNCERTAIN" : "FAILED";

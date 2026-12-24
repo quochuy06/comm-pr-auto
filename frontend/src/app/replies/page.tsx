@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
-import { Check, Mail, MessageCircle, Workflow } from "lucide-react";
+import { Check, ExternalLink, Mail, MessageCircle, Workflow } from "lucide-react";
 import { ReviewQueue } from "../approval/review-queue";
 import styles from "../approval/review.module.css";
 import { useResource, send, errorMessage } from "@/lib/api";
@@ -15,7 +16,7 @@ import {
   label,
 } from "@/components/ui";
 import { useAuth } from "@/components/shell";
-import { explainReview, snapshotMismatch } from "./review";
+import { explainReview, replyMenu, snapshotMismatch } from "./review";
 
 const intents = {
   INFORMATION: "Hỏi thông tin",
@@ -98,6 +99,39 @@ function ReviewContext({ decision: d }: { decision: ReplyDecision }) {
           </ol>
         </details>
       )}
+    </div>
+  );
+}
+
+function ReplyPreview({ decision, compact = false }: { decision: ReplyDecision; compact?: boolean }) {
+  const menu = replyMenu(decision);
+  if (!menu) return compact ? null : <p className={styles.answer}>{decision.replyText || "—"}</p>;
+
+  const preview = (
+    <a
+      className={styles.menuPreview}
+      href={menu.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label="Xem ảnh thực đơn Hiên Cà Phê trong thẻ mới"
+    >
+      <Image
+        unoptimized
+        src={menu.url}
+        referrerPolicy="no-referrer"
+        width={2048}
+        height={2897}
+        alt=""
+      />
+      <span>Xem thực đơn <ExternalLink size={14} aria-hidden="true" /></span>
+    </a>
+  );
+  return compact ? preview : (
+    <div className={styles.answer}>
+      {decision.status === "PENDING" ? (
+        <p>Sau khi duyệt, hệ thống chỉ gửi ảnh thực đơn.</p>
+      ) : menu.caption && <p>{menu.caption}</p>}
+      {preview}
     </div>
   );
 }
@@ -240,7 +274,7 @@ function DecisionCard({
             </div>
           </form>
         ) : (
-          <p className={styles.answer}>{d.replyText || "—"}</p>
+          <ReplyPreview decision={d} />
         )}
       </div>
       <ReviewContext decision={d} />
@@ -519,6 +553,7 @@ function ReplyDecisionResults({
                       <td>{d.inboundId || "—"}</td>
                       <td>
                         <SendResult decision={d} />
+                        <ReplyPreview decision={d} compact />
                       </td>
                     </tr>
                   ))}

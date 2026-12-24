@@ -1,5 +1,7 @@
-// Protocol shared by the private laptop process and the backend.
-export const QWEN = "qwen3:4b-instruct";
+// Bind both inference and receipt checks to the configured model. Never
+// substitute a model reported by the bridge for the one selected here.
+export const QWEN = process.env.HYBRID_AI_QWEN ?? "qwen3:4b-instruct";
+if (!["qwen3:4b-instruct", "qwen3:0.6b"].includes(QWEN)) throw new Error("Invalid HYBRID_AI_QWEN");
 export const BGE = "bge-m3";
 export const BGE_DIGEST = "7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab";
 export const EMBEDDING_REVISION = BGE_DIGEST.slice(0, 12) + "-nfc-v1";
