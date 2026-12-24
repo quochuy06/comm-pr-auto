@@ -128,7 +128,9 @@ function ReplyPreview({ decision, compact = false }: { decision: ReplyDecision; 
   );
   return compact ? preview : (
     <div className={styles.answer}>
-      {menu.caption && <p>{menu.caption}</p>}
+      {decision.status === "PENDING" ? (
+        <p>Sau khi duyệt, hệ thống chỉ gửi ảnh thực đơn.</p>
+      ) : menu.caption && <p>{menu.caption}</p>}
       {preview}
     </div>
   );

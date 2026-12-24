@@ -89,8 +89,10 @@
   border-radius: 6px;
 }
 .history .menuPreview img { width: 36px; }
+.history .menuPreview { min-width: max-content; }
+.menuPreview span { white-space: nowrap; }
 .menuPreview:hover span, .menuPreview:focus-visible span { text-decoration: underline; }
-.menuPreview svg { vertical-align: middle; }
+.menuPreview svg { display: inline-block; vertical-align: middle; }
 .detail :global(.hint), .alertGrid :global(.hint) { font-size: 14px; }
 .summary {
   background: #eff5ff;
