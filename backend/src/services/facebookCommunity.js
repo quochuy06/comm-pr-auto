@@ -5,8 +5,7 @@ import { createJob, dispatch } from "./workflows.js";
 import { evaluateCrisis } from "./crisis.js";
 import { queueAdviceInbound } from "./replyAdvice.js";
 import { wakeAdviceWorker } from "./adviceWorker.js";
-import { queueAutomaticComments, ingestInboxMessage, sendInboxReply, recoverInboxReplies } from "./facebookAutomation.js";
-import { createMessengerPoller } from "./messengerPoller.js";
+import { queueAutomaticComments, ingestInboxMessage, pollFacebookInbox, sendInboxReply, recoverInboxReplies } from "./facebookAutomation.js";
 import { importedTopic, saveFacebookPreview } from "./facebookPreview.js";
 import { facebookMetricFreshnessMs, saveFacebookMetricSnapshot } from "./facebookMetricSync.js";
 
@@ -228,7 +227,6 @@ export function wakeFacebookWorker() { wakeWorker(); }
 
 export function startFacebookWorker(db) {
   let stopped = false, running = false, processingEvents = false, nextPollAt = 0, nextDiscoveryAt = 0;
-  const pollInbox = createMessengerPoller(db, { stopped: () => stopped });
   // A webhook must not wait behind inbox polling, post discovery or metrics.
   // Only one drain at a time. Each event is still claimed in the database.
   const drainEvents = async () => {
@@ -247,8 +245,6 @@ export function startFacebookWorker(db) {
   };
   const tick = async () => {
     void drainEvents();
-    // Do not queue Messenger reads behind a slow comment or metrics refresh.
-    void pollInbox();
     if (stopped || running) return;
     running = true;
     try {
@@ -257,6 +253,8 @@ export function startFacebookWorker(db) {
       await sendPending();
       if (Date.now() >= nextPollAt && !stopped) {
         nextPollAt = Date.now() + 15000;
+        try { await pollFacebookInbox(db); } catch { /* Error is visible in settings. */ }
+        await sendPending();
         if (Date.now() >= nextDiscoveryAt) {
           nextDiscoveryAt = Date.now() + 120000;
           try {

@@ -67,11 +67,10 @@ export async function queueAutomaticComments(db) {
 
 // This function accepts only messages fetched from Meta or a signed webhook.
 // Comments never call it and a sender ID alone is never enough to queue a DM.
-export async function ingestInboxMessage(db, message, pageId, now = new Date(), onAuto) {
+export async function ingestInboxMessage(db, message, pageId, now = new Date()) {
   const incomingAt = new Date(message.created_time);
   if (typeof message.id !== "string" || !message.id || message.id.length > 500 || !/^\d+$/.test(message.from?.id || "") || message.from.id === pageId || !message.to?.data?.some(p => p.id === pageId) || !Number.isFinite(+incomingAt) || +incomingAt > +now + 60000 || +now - incomingAt >= 86400000) return null;
-  let auto = false;
-  const result = await db.$transaction(async tx => {
+  return db.$transaction(async tx => {
     await lock(tx, `messenger:${pageId}:${message.from.id}`);
     const adviceText = typeof message.message === "string" ? message.message.trim() : "";
     const rule = await tx.facebookAutomation.findUnique({ where: { id: "default" } });
@@ -80,7 +79,6 @@ export async function ingestInboxMessage(db, message, pageId, now = new Date(), 
       pageId, channel: "MESSENGER", remoteId: message.id, senderId: message.from.id,
       incomingAt, text: adviceText, stage: "CLASSIFY",
     }, { templateGreeting: activeTemplate && standaloneGreeting(adviceText) });
-    auto = advice?.mode === "AUTO";
     if (!activeTemplate) return null;
     if (await tx.facebookInboxReply.findUnique({ where: { inboundId: message.id } })) return null;
     const prior = await tx.facebookInboxReply.findFirst({ where: { pageId, senderId: message.from.id, status: { in: ["PENDING", "SENDING", "SENT", "UNCERTAIN"] }, OR: [{ createdAt: { gt: new Date(+now - greetingCooldownMs) } }, { attemptedAt: { gt: new Date(+now - greetingCooldownMs) } }] } });
@@ -92,11 +90,9 @@ export async function ingestInboxMessage(db, message, pageId, now = new Date(), 
     return tx.facebookInboxReply.create({ data: { inboundId: message.id, pageId, senderId: message.from.id, senderName, incomingText, incomingAt, replyText: greeting(rule.messengerTemplate, senderName), automationVersion: rule.version,
       status: skipReason ? "SKIPPED" : "PENDING", error: skipReason } });
   });
-  if (auto) onAuto?.();
-  return result;
 }
 
-export async function pollFacebookInbox(db, client = createFacebookClient(), receive = ingestInboxMessage) {
+export async function pollFacebookInbox(db, client = createFacebookClient()) {
   const rule = await db.facebookAutomation.findUnique({ where: { id: "default" } });
   const advice = adviceRuntimeEnabled() && await db.automationChannel.findUnique({ where: { pageId_channel: {
     pageId: client.pageId, channel: "MESSENGER",
@@ -105,7 +101,7 @@ export async function pollFacebookInbox(db, client = createFacebookClient(), rec
   if (!greetingEnabled && (!advice || advice.mode === "OFF")) return;
   try {
     const inbox = await client.inbox();
-    for (const message of inbox.messages) await receive(db, message, client.pageId);
+    for (const message of inbox.messages) await ingestInboxMessage(db, message, client.pageId);
     if (greetingEnabled) await db.facebookAutomation.updateMany({ where: { id: rule.id, pageId: client.pageId }, data: { messengerSyncedAt: new Date(), messengerSyncError: inbox.complete ? null : "Đã đọc tối đa 100 hội thoại/lượt và 20 tin gần nhất/hội thoại; chưa đầy đủ hộp thư." } });
   } catch (e) {
     if (greetingEnabled) await db.facebookAutomation.updateMany({ where: { id: rule.id, pageId: client.pageId }, data: { messengerSyncedAt: new Date(), messengerSyncError: errorText(e) } });

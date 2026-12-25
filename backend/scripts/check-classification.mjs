@@ -1,4 +1,3 @@
-import { QWEN } from "../src/services/localAI.js";
 // Score only synthetic examples. Never read messages from the database.
 import { readFile } from "node:fs/promises";
 import { classifyInbound } from "../src/services/classificationModel.js";
@@ -13,7 +12,7 @@ for (const { id, channel, text, ...expected } of examples) {
     fields.push("issueType");
     score.comments++;
   }
-  const failure = errorCode || (telemetry?.model !== QWEN ? "UNEXPECTED_MODEL" : null);
+  const failure = errorCode || (telemetry?.model !== "qwen3:4b-instruct" ? "UNEXPECTED_MODEL" : null);
   const mismatches = [];
   if (!failure) {
     score.valid++;

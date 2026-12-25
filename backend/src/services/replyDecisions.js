@@ -170,7 +170,6 @@ export async function listReplyDecisions(db, { pageId, channel, status } = {}) {
       ...(channel ? { channel } : {}),
       ...(status ? { status } : {}),
     },
-    include: { advice: { select: { incomingAt: true, createdAt: true } } },
     orderBy: { createdAt: "desc" },
     take: 200,
   });

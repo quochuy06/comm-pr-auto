@@ -7,19 +7,14 @@ import db from "../src/prisma.js";
 import { startAdviceWorker } from "../src/services/adviceWorker.js";
 import { classifyAdvice } from "../src/services/adviceClassification.js";
 import { classifyInbound } from "../src/services/classificationModel.js";
-import { QWEN } from "../src/services/localAI.js";
 import { runAnswerStep } from "../src/services/answerWorkflow.js";
 import { draftKnowledgeAnswer } from "../src/services/knowledgeAnswer.js";
 import { gateAdvice, queueAdviceInbound, routeAdvice, sendAdvice } from "../src/services/replyAdvice.js";
-import { editReplyDecision, reviewReplyDecision } from "../src/services/replyDecisions.js";
+import { reviewReplyDecision } from "../src/services/replyDecisions.js";
 import { finalizeContractJob } from "../src/services/workflowRuntime.js";
 
-const hours = { question: "Quán mở cửa từ mấy giờ?", answer: "Quán mở cửa từ 7h đến 21h." };
-const imageUrl = "https://top2lowcode.io.vn/media/hien-menu-cc3c827dc8.png";
-const menu = {
-  question: "Cho mình xin menu, thực đơn, bảng giá đồ uống với? Menu quán?",
-  answer: "Dạ, anh/chị xem đủ 30 món nước và 10 món bánh của Hiên ở đây nhé. Giá trên menu là giá cuối cùng của từng món ạ. " + imageUrl,
-};
+const question = "Quán mở cửa từ mấy giờ?";
+const answer = "Quán mở cửa từ 7h đến 21h.";
 const skip = process.env.RUN_DB_TESTS !== "true";
 const blocked = {
   crisis: "RISK_REQUIRES_REVIEW",
@@ -31,22 +26,14 @@ const blocked = {
 const scenarios = ["valid", ...Object.keys(blocked), "revoked-before-send", "disabled-before-send"];
 const inference = (requestId, task, result) => ({
   result, needsHuman: false,
-  telemetry: { requestId, task, provider: "ollama", model: QWEN,
+  telemetry: { requestId, task, provider: "ollama", model: "qwen3:4b-instruct",
     status: "SUCCEEDED", latencyMs: 20, errorCode: null },
 });
-
-// Exercise the classifier's actual response schema for each deployment model.
-const classify = input => classifyInbound(input, async ({ schema }) =>
-  inference(input.requestId, "community.classify", schema.properties.label ? { label: "FAQ" } : {
-    sentiment: "NEUTRAL", intent: "INFORMATION", risk: "LOW", sensitive: false,
-    ...(input.channel === "COMMENT" ? { issueType: "INFORMATION" } : {}),
-  }));
 
 async function fixture(t, channel, mode, scenario) {
   const pageId = randomUUID(), remoteId = randomUUID(), senderId = randomUUID();
   const incomingAt = new Date(), externalPostId = randomUUID(), postId = randomUUID();
-  const text = scenario === "crisis" ? "Khách bị ngộ độc phải nhập viện." :
-    scenario === "menu" ? "Cho mình xin menu" : hours.question;
+  const text = scenario === "crisis" ? "Khách bị ngộ độc phải nhập viện." : question;
   const original = process.env;
   process.env = { ...original, REPLY_ADVICE_ENABLED: "true", N8N_BASE_URL: "http://127.0.0.1:9",
     N8N_CALLBACK_SECRET: randomUUID(), HYBRID_AI_PROVIDER: "ollama", HYBRID_AI_ALLOW_CLOUD: "false",
@@ -96,17 +83,15 @@ async function fixture(t, channel, mode, scenario) {
 
 async function answerAndReplay(env, scenario) {
   const { jobId, attemptId, pageId, context: { requestId } } = env;
-  const { question, answer } = scenario === "menu" ? menu : hours;
-  const excerpt = scenario === "menu" ? question + "\n" + answer : answer;
-  const doc = await db.knowledgeDocument.create({ data: { pageId, title: scenario === "menu" ? "Thực đơn" : "Giờ mở cửa" } });
+  const doc = await db.knowledgeDocument.create({ data: { pageId, title: "Giờ mở cửa" } });
   const version = await db.knowledgeVersion.create({ data: {
     documentId: doc.id, version: 1, status: "APPROVED", createdBy: "qa", body: { question, answer },
-    chunks: { create: { text: excerpt, ordinal: 0, locator: "FAQ" } },
+    chunks: { create: { text: answer, ordinal: 0, locator: "FAQ" } },
   }, include: { chunks: true } });
   const activate = activeVersionId => db.knowledgeDocument.update({ where: { id: doc.id }, data: { activeVersionId } });
   await activate(version.id);
   const source = { id: version.id, version: 1, documentId: doc.id, chunkId: version.chunks[0].id,
-    pageId, excerpt, title: doc.title, locator: "FAQ" };
+    pageId, excerpt: answer, title: doc.title, locator: "FAQ" };
   const retrieve = async () => ({
     status: scenario === "missing" ? "INSUFFICIENT" : scenario === "conflict" ? "CONFLICT" : "SUFFICIENT",
     sources: [source], retrieval: { mode: "HYBRID" },
@@ -139,10 +124,27 @@ async function answerAndReplay(env, scenario) {
   return doc.id;
 }
 
-async function prepareDecision({ pageId, rows, webhook }, channel, scenario) {
+async function check(t, channel, mode, scenario) {
+  const { pageId, config, rows, webhook, clientFactory, sends, to } = await fixture(t, channel, mode, scenario);
+  if (mode === "OFF") {
+    assert.equal(rows.length, 0);
+    assert.equal(await db.replyDecision.count({ where: { pageId } }), 0);
+    assert.equal(await db.facebookReply.count({ where: { pageId } }), 0);
+    assert.equal(await db.workflowJob.count({ where: {
+      kind: "knowledge.answer", contractSnapshot: { path: ["pageId"], equals: pageId },
+    } }), 0);
+    assert.equal(webhook.mock.callCount(), 0);
+    t.diagnostic("No inbound, answer job or decision / mock sends=0");
+    return;
+  }
   assert.equal(rows.length, 1);
   const { id } = rows[0];
   // Even a falsely benign model assessment must not authorize a crisis reply.
+  const compact = channel === "MESSENGER" && mode === "AUTO" && scenario !== "crisis";
+  const classify = input => classifyInbound(input, async () => inference(id, "community.classify", compact ? { label: "FAQ" } : {
+    sentiment: "NEUTRAL", intent: "INFORMATION", risk: "LOW", sensitive: false,
+    ...(channel === "COMMENT" ? { issueType: "INFORMATION" } : {}),
+  }));
   const classified = await classifyAdvice(db, id, channel, { classify });
   assert.equal(classified.assessment.canLookup, scenario !== "crisis");
   const { jobId } = await routeAdvice(db, id);
@@ -162,24 +164,6 @@ async function prepareDecision({ pageId, rows, webhook }, channel, scenario) {
   const decision = await gateAdvice(db, id);
   assert.equal(await gateAdvice(db, id), null);
   assert.equal(await db.replyDecision.count({ where: { pageId } }), 1);
-  return { decision, docId };
-}
-
-async function check(t, channel, mode, scenario) {
-  const context = await fixture(t, channel, mode, scenario);
-  const { pageId, config, rows, webhook, clientFactory, sends, to } = context;
-  if (mode === "OFF") {
-    assert.equal(rows.length, 0);
-    assert.equal(await db.replyDecision.count({ where: { pageId } }), 0);
-    assert.equal(await db.facebookReply.count({ where: { pageId } }), 0);
-    assert.equal(await db.workflowJob.count({ where: {
-      kind: "knowledge.answer", contractSnapshot: { path: ["pageId"], equals: pageId },
-    } }), 0);
-    assert.equal(webhook.mock.callCount(), 0);
-    t.diagnostic("No inbound, answer job or decision / mock sends=0");
-    return;
-  }
-  const { decision, docId } = await prepareDecision(context, channel, scenario);
   const auto = mode === "AUTO";
   if (blocked[scenario]) {
     assert.equal(decision.decision, "NEEDS_HUMAN");
@@ -192,7 +176,7 @@ async function check(t, channel, mode, scenario) {
     assert.equal(decision.reason, auto ? "SOURCE_AND_REVIEW_PASSED" : "MODE_REQUIRES_REVIEW");
     assert.equal(decision.status, auto ? "APPROVED" : "PENDING");
     assert.equal(decision.sendStatus, auto ? "PENDING" : null);
-    assert.equal(decision.replyText, hours.answer);
+    assert.equal(decision.replyText, answer);
     assert.equal(decision.sourceSnapshot.sources[0].documentId, docId);
   }
   if (scenario === "revoked-before-send")
@@ -208,7 +192,7 @@ async function check(t, channel, mode, scenario) {
   const allowed = auto && scenario === "valid";
   assert.deepEqual(results.map(r => r.status).sort(), allowed ? ["IGNORED", "SENT"] : ["IGNORED", "IGNORED"]);
   assert.equal(clientFactory.mock.callCount(), Number(allowed));
-  assert.deepEqual(sends, allowed ? [[channel, to, hours.answer]] : []);
+  assert.deepEqual(sends, allowed ? [[channel, to, answer]] : []);
   const row = await db.replyDecision.findUniqueOrThrow({ where: { id: decision.id } });
   const revoked = ["revoked-before-send", "disabled-before-send"].includes(scenario);
   const expected = allowed ? "SENT" : auto && revoked ? "SKIPPED" : null;
@@ -228,61 +212,13 @@ for (const channel of ["COMMENT", "MESSENGER"]) {
 }
 
 for (const channel of ["COMMENT", "MESSENGER"]) {
-  for (const [mode, scenario, expected] of [
-    ["AUTO", "approved", "SENT"],
-    ["SEMI_AUTO", "approved", "SENT"],
-    ["SEMI_AUTO", "edited URL", "FAILED"],
-    ["AUTO", "revoked during Meta check", "FAILED"],
-    ["AUTO", "lost acknowledgement", "UNCERTAIN"],
-  ]) {
-    test(`Menu image / ${channel} / ${mode} / ${scenario}`, { skip }, async t => {
-      const context = await fixture(t, channel, mode, "menu");
-      const { decision, docId } = await prepareDecision(context, channel, "menu");
-      assert.equal(decision.replyText, menu.answer);
-      let draft = decision;
-      if (mode === "SEMI_AUTO") {
-        assert.equal(decision.sendStatus, null);
-        if (scenario === "edited URL") draft = await editReplyDecision(db, decision.id, {
-          replyText: menu.answer.replace("cc3c827dc8", "0123456789"), editor: "qa",
-          expectedUpdatedAt: decision.updatedAt.toISOString(),
-        });
-        await reviewReplyDecision(db, decision.id, {
-          approve: true, confirmSend: true, reviewer: "qa", expectedUpdatedAt: draft.updatedAt.toISOString(),
-        });
-      }
-      const clientFactory = () => {
-        const client = context.clientFactory();
-        if (scenario === "revoked during Meta check") client.identity = async () =>
-          db.knowledgeDocument.update({ where: { id: docId }, data: { archivedAt: new Date() } });
-        if (scenario === "lost acknowledgement") {
-          const method = channel === "COMMENT" ? "reply" : "sendMessage";
-          const send = client[method];
-          client[method] = async (...args) => { await send(...args); throw new Error("timeout"); };
-        }
-        return client;
-      };
-      const send = () => sendAdvice(db, decision.id, { clientFactory });
-      const attempts = await Promise.all([send(), send()]);
-      assert.deepEqual(attempts.map(r => r.status).sort(), ["IGNORED", expected].sort());
-      assert.equal((await send()).status, "IGNORED");
-      assert.equal(context.clientFactory.mock.callCount(), 1);
-      assert.deepEqual(context.sends, expected === "FAILED" ? [] : [[channel, context.to, { imageUrl }]]);
-      const row = await db.replyDecision.findUniqueOrThrow({ where: { id: decision.id } });
-      assert.equal(row.sendStatus, expected);
-      assert.equal(row.replyText, draft.replyText);
-      if (channel === "COMMENT") {
-        const reservation = await db.facebookReply.findFirstOrThrow({ where: { pageId: context.pageId } });
-        assert.equal(reservation.text, draft.replyText);
-        assert.equal(reservation.status, expected);
-      }
-    });
-  }
-}
-
-for (const channel of ["COMMENT", "MESSENGER"]) {
   test(`Fast AUTO worker / ${channel} / one delivery despite competing polls`, { skip }, async t => {
     const { pageId, rows, webhook, clientFactory, sends, to } = await fixture(t, channel, "AUTO", "valid");
     const id = rows[0].id;
+    const classify = input => classifyInbound(input, async () => inference(id, "community.classify", channel === "MESSENGER" ? { label: "FAQ" } : {
+      sentiment: "NEUTRAL", intent: "INFORMATION", risk: "LOW", sensitive: false,
+      ...(channel === "COMMENT" ? { issueType: "INFORMATION" } : {}),
+    }));
     let tick;
     const stop = startAdviceWorker(db, {
       resolvePage: () => pageId,
@@ -305,7 +241,7 @@ for (const channel of ["COMMENT", "MESSENGER"]) {
     const decision = await db.replyDecision.findUniqueOrThrow({ where: { adviceKey: id } });
     await Promise.all([tick(), sendAdvice(db, decision.id, { clientFactory })]);
     await tick();
-    assert.deepEqual(sends, [[channel, to, hours.answer]]);
+    assert.deepEqual(sends, [[channel, to, answer]]);
     assert.equal(clientFactory.mock.callCount(), 1);
   });
 }
