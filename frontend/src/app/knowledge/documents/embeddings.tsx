@@ -6,7 +6,7 @@ import { Empty, Notice } from "@/components/ui";
 import { errorMessage, send, useResource } from "@/lib/api";
 
 const states = {
-  INACTIVE: { text: "Chưa có nguồn hoạt động", color: "" },
+  INACTIVE: { text: "Chưa hoạt động", color: "" },
   PENDING: { text: "Chờ đồng bộ", color: "warn" },
   PROCESSING: { text: "Đang xử lý", color: "" },
   READY: { text: "Sẵn sàng", color: "good" },
@@ -58,6 +58,8 @@ export function EmbeddingsSection({
       const normalize = item.kind === "FAQ" ? searchKey : fileSearchKey;
       return normalize(item.title).includes(normalize(query));
     }) ?? [];
+  const active = items.filter((item) => item.status !== "INACTIVE");
+  const inactive = items.filter((item) => item.status === "INACTIVE");
   const canSync = role === "ADMIN" || role === "EDITOR";
   const [pending, setPending] = useState<string | null>(null);
   const [syncError, setSyncError] = useState("");
@@ -90,6 +92,43 @@ export function EmbeddingsSection({
     }
   }
 
+  function renderItem(item: EmbeddingItem) {
+    const state = states[item.status];
+    const action = item.status === "PENDING" ? "Đồng bộ" : "Đồng bộ lại";
+    return (
+      <li className="workflow-item" key={item.documentId}>
+        <div className="row wrap between">
+          <div style={{ overflowWrap: "anywhere" }}>
+            <strong>{name(item)}</strong>
+            <p className="hint">
+              {item.kind === "FAQ" ? "FAQ" : "Tệp tải lên"}
+              {item.versionId &&
+                ` · Phiên bản ${item.version} · ${item.indexed}/${item.total} đoạn`}
+            </p>
+          </div>
+          <div className="row wrap">
+            <span className={`badge ${state.color}`}>{state.text}</span>
+            {canSync &&
+              item.versionId &&
+              item.total > 0 &&
+              ["PENDING", "READY", "ERROR"].includes(item.status) && (
+                <button
+                  type="button"
+                  className="btn secondary small"
+                  aria-label={`${action} ${name(item)}`}
+                  disabled={!!pending}
+                  onClick={() => void sync(item)}
+                >
+                  {pending === item.documentId ? "Đang gửi…" : action}
+                </button>
+              )}
+          </div>
+        </div>
+        <Notice error={item.error ?? ""} />
+      </li>
+    );
+  }
+
   return (
     <section className="card" id="embeddings" aria-labelledby="embedding-title">
       <div className="row wrap between">
@@ -108,9 +147,8 @@ export function EmbeddingsSection({
         </button>
       </div>
       <p className="muted mt">
-        Chỉ đồng bộ phiên bản đã duyệt và còn hiệu lực.{" "}
         {canSync
-          ? "Đồng bộ lại sẽ bổ sung những đoạn còn thiếu."
+          ? "Đồng bộ lại để bổ sung đoạn còn thiếu từ nguồn đã duyệt."
           : "Chỉ quản trị viên và biên tập viên có quyền đồng bộ."}
       </p>
       <input
@@ -137,43 +175,15 @@ export function EmbeddingsSection({
           {!items.length && (
             <li className="muted mt">Không tìm thấy nguồn phù hợp.</li>
           )}
-          {items.map((item) => {
-            const state = states[item.status];
-            const action =
-              item.status === "PENDING" ? "Đồng bộ" : "Đồng bộ lại";
-            return (
-              <li className="workflow-item" key={item.documentId}>
-                <div className="row wrap between">
-                  <div style={{ overflowWrap: "anywhere" }}>
-                    <strong>{name(item)}</strong>
-                    <p className="hint">
-                      {item.kind === "FAQ" ? "FAQ" : "Tệp tải lên"}
-                      {item.versionId &&
-                        ` · Phiên bản ${item.version} · ${item.indexed}/${item.total} đoạn`}
-                    </p>
-                  </div>
-                  <div className="row wrap">
-                    <span className={`badge ${state.color}`}>{state.text}</span>
-                    {canSync &&
-                      item.versionId &&
-                      item.total > 0 &&
-                      ["PENDING", "READY", "ERROR"].includes(item.status) && (
-                        <button
-                          type="button"
-                          className="btn secondary small"
-                          aria-label={`${action} ${name(item)}`}
-                          disabled={!!pending}
-                          onClick={() => void sync(item)}
-                        >
-                          {pending === item.documentId ? "Đang gửi…" : action}
-                        </button>
-                      )}
-                  </div>
-                </div>
-                <Notice error={item.error ?? ""} />
-              </li>
-            );
-          })}
+          {active.map(renderItem)}
+          {!!inactive.length && (
+            <li>
+              <details open={!!query.trim() || !active.length}>
+                <summary>Nguồn chưa hoạt động ({inactive.length})</summary>
+                <ul>{inactive.map(renderItem)}</ul>
+              </details>
+            </li>
+          )}
         </ul>
       )}
     </section>
