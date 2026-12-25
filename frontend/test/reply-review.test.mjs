@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deliveryNotice, explainReview, messengerTiming, replyMenu, sendIssue, snapshotMismatch } from "../src/app/replies/review.ts";
+import { canRequestSuggestion, deliveryNotice, explainReview, isCallNotice, messengerTiming, replyMenu, sendIssue, snapshotMismatch } from "../src/app/replies/review.ts";
 
 const draft = {
   pageId: "p", adviceKey: "a", channel: "COMMENT", decision: "PENDING_APPROVAL",
@@ -138,4 +138,60 @@ test("only a confirmed delivery is presented as sent", () => {
     assert.doesNotMatch(deliveryNotice({ ...draft, sendStatus }).message, /Đã gửi/);
   for (const sendStatus of ["UNCERTAIN", "SKIPPED", "FAILED"])
     assert.ok(deliveryNotice({ ...draft, sendStatus }).error);
+});
+
+const manual = {
+  ...draft, channel: "MESSENGER", suggestionKind: "REVIEW",
+  reason: "RISK_REQUIRES_REVIEW", inboundText: "Mình có phản ánh",
+  sourceSnapshot: {
+    pageId: "p", requestId: "a", reviewDraft: "LISTEN",
+    classification: { intent: "COMPLAINT", risk: "HIGH", sentiment: "CRISIS" },
+  },
+};
+
+test("a personal draft cannot replace a reviewed AI suggestion on a flagged conversation", () => {
+  const ready = explainReview(manual);
+  assert.equal(ready.blocked, false);
+  assert.match(ready.reason, /khiếu nại/);
+  assert.equal(explainReview({ ...manual, decision: "NEEDS_HUMAN" }).blocked, true);
+  assert.equal(explainReview({ ...manual, replyText: " " }).blocked, true);
+  assert.equal(explainReview({ ...manual, sourceSnapshot: { pageId: "p", requestId: "a" } }).blocked, true);
+  assert.equal(explainReview({ ...manual, channel: "COMMENT" }).blocked, true);
+  for (const patch of [
+    { attemptedAt: "2026-12-24T10:00:00Z" }, { sendStatus: "PENDING" }, { pageId: "other" },
+    { adviceKey: "wrong" }, { decision: "SKIPPED" }, { sendStatus: "SKIPPED" }, { suggestionKind: null },
+  ]) {
+    assert.equal(canRequestSuggestion({ ...manual, ...patch }), false);
+    assert.equal(explainReview({ ...manual, ...patch }).blocked, true);
+  }
+});
+
+test("expired Messenger windows only permit drafting while the server offers it", () => {
+  for (const suggestionKind of ["REVIEW", "ACKNOWLEDGEMENT", "KNOWLEDGE", null]) {
+    const item = { ...manual, suggestionKind, deliveryBlock: "Hết hạn trả lời." };
+    assert.equal(canRequestSuggestion(item), suggestionKind !== null);
+    assert.equal(explainReview(item).blocked, true);
+    assert.equal(explainReview(item).reason, item.deliveryBlock);
+  }
+});
+
+test("a manual clarification can be reviewed when sources conflict or are missing", () => {
+  for (const reason of ["KNOWLEDGE_CONFLICT", "MISSING_APPROVED_SOURCES"]) {
+    const item = { ...manual, reason, suggestionKind: "KNOWLEDGE",
+      sourceSnapshot: { pageId: "p", requestId: "a", reviewDraft: "CLARIFY" } };
+    assert.equal(explainReview(item).blocked, false);
+    assert.match(explainReview(item).reason, /nguồn/);
+    assert.equal(explainReview({ ...item, sourceSnapshot: null }).blocked, true);
+  }
+});
+
+test("call notices are distinct from customer requests and the prompt never repeats the name", () => {
+  for (const inboundText of ["Cuộc gọi video đã kết thúc.", "Bạn có thể gọi cho Khách A trong 7 ngày tới."]) {
+    const item = { ...manual, inboundText };
+    assert.equal(isCallNotice(item), true);
+    assert.equal(isCallNotice({ ...item, channel: "COMMENT" }), false);
+    assert.match(explainReview(item).reason, /thông báo cuộc gọi/);
+    assert.doesNotMatch(explainReview(item).reason, /Khách A/);
+  }
+  assert.equal(isCallNotice({ ...manual, inboundText: "Cuộc gọi video đã kết thúc sao ạ?" }), false);
 });

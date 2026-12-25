@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { HttpError } from "../lib/errors.js";
 import { adviceStillCurrent, sendAdvice } from "./replyAdvice.js";
-import { containsContact, createSuggestion, deliveryBlock, suggestionKind } from "./replySuggestions.js";
+import { containsContact, createSuggestion, deliveryBlock, expiredMessenger, suggestionKind } from "./replySuggestions.js";
 import { currentAdviceConfig } from "./automationMode.js";
 import { requiresRiskReview } from "./policy.js";
 
@@ -114,14 +114,20 @@ export async function suggestReplyDecision(db, id, { reviewer, expectedUpdatedAt
     const advice = await tx.adviceInbound.findUnique({ where: { id: record.adviceKey } });
     if (!advice || +advice.updatedAt !== +record.advice.updatedAt || !suggestionKind({ ...record, advice }))
       throw new HttpError(409, changedMessage);
-    await currentAdviceConfig(tx, advice);
+    if (!expiredMessenger({ ...record, advice })) await currentAdviceConfig(tx, advice);
+    const acknowledgement = evidence.acknowledgement || evidence.reviewDraft;
+    // Regenerating a previously ungrounded answer can now find valid sources.
+    // Retire the old choice so the new evidence is always rechecked on delivery.
+    const snapshot = { ...record.sourceSnapshot };
+    delete snapshot.acknowledgement;
+    delete snapshot.reviewDraft;
     const data = {
       replyText, decision: "PENDING_APPROVAL",
-      sourceSnapshot: { ...record.sourceSnapshot, ...evidence },
-      reason: evidence.acknowledgement ? record.reason : "REVIEWER_REQUESTED_DRAFT",
+      sourceSnapshot: { ...snapshot, ...evidence },
+      reason: acknowledgement ? record.reason : "REVIEWER_REQUESTED_DRAFT",
       updatedAt: new Date(Math.max(Date.now(), +record.updatedAt + 1)),
     };
-    if (!evidence.acknowledgement && !await adviceStillCurrent(tx, { ...record, ...data, advice }))
+    if (!acknowledgement && !await adviceStillCurrent(tx, { ...record, ...data, advice }))
       throw new HttpError(409, "Nguồn đã thay đổi. Hãy kiểm tra lại trước khi soạn.");
     const { count } = await tx.replyDecision.updateMany({
       where: { ...pendingReply(record), sendStatus: null, attemptedAt: null }, data,
@@ -159,7 +165,7 @@ export async function reviewReplyDecision(db, id, { approve, reviewer, reason, e
       if (block) throw new HttpError(409, block);
       if (immediate && requiresRiskReview(finalText))
         throw new HttpError(409, "Nội dung phản hồi có dấu hiệu rủi ro. Hãy kiểm tra lại.");
-      if (record.sourceSnapshot?.acknowledgement) {
+      if (record.sourceSnapshot?.acknowledgement || record.sourceSnapshot?.reviewDraft) {
         if (!immediate) throw new HttpError(409, "Cần xác nhận trực tiếp lời tiếp nhận trước khi gửi.");
         if (containsContact(finalText))
           throw new HttpError(400, "Hãy bỏ thông tin liên hệ và liên kết khỏi lời tiếp nhận.");
@@ -253,7 +259,7 @@ export async function listReplyDecisions(db, { pageId, channel, status } = {}) {
       c.mode === record.mode && c.version === advice.configVersion);
     const block = deliveryBlock(record) || (changed ? "Kênh đã tắt hoặc cấu hình đã thay đổi từ khi nhận tin." : null);
     return {
-      ...record, suggestionKind: block ? null : suggestionKind(record), deliveryBlock: block,
+      ...record, suggestionKind: changed && !expiredMessenger(record) ? null : suggestionKind(record), deliveryBlock: block,
       advice: advice && { incomingAt: advice.incomingAt, createdAt: advice.createdAt },
     };
   });

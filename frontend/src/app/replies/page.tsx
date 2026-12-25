@@ -34,8 +34,10 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/components/shell";
 import {
+  canRequestSuggestion,
   deliveryNotice,
   explainReview,
+  isCallNotice,
   messengerTiming,
   replyMenu,
   sendIssue,
@@ -62,7 +64,7 @@ function ReviewContext({ decision: d }: { decision: ReplyDecision }) {
   const labels = linked ? snapshot.classification : null;
   const sources = snapshot?.sources;
   const review = explainReview(d);
-  const canSuggest = d.suggestionKind && !d.deliveryBlock;
+  const canSuggest = canRequestSuggestion(d);
   const purchase = d.suggestionKind === "ACKNOWLEDGEMENT" && canSuggest;
 
   return (
@@ -76,7 +78,9 @@ function ReviewContext({ decision: d }: { decision: ReplyDecision }) {
           </p>
         </div>
       )}
-      {purchase && d.replyText && <p className="hint">{review?.reason}</p>}
+      {purchase && d.replyText && !d.deliveryBlock && (
+        <p className="hint">{review?.reason}</p>
+      )}
       {labels && (
         <details className="mt">
           <summary>
@@ -276,21 +280,31 @@ function DecisionCard({
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const actionable = d.status === "PENDING";
+  const offersDraft = canRequestSuggestion(d);
+  const canSuggest = canReview && offersDraft;
+  const canEdit =
+    canReview &&
+    actionable &&
+    !snapshotMismatch(d) &&
+    !d.attemptedAt &&
+    !d.sendStatus &&
+    d.decision !== "SKIPPED" &&
+    (!d.deliveryBlock || offersDraft);
   const version = d.updatedAt ?? d.createdAt;
   const activeDraft =
-    canReview && actionable && draft?.version === version ? draft : null;
+    canReview && actionable && draft?.version === version &&
+    (draft.kind !== "edit" || canEdit) ? draft : null;
   const editing = activeDraft?.kind === "edit";
   const rejecting = activeDraft?.kind === "reject";
   const review = explainReview(d);
-  const canSend = Boolean(
-    d.adviceKey && !snapshotMismatch(d) && !review?.blocked,
-  );
-  const canSuggest = Boolean(
-    canReview &&
-    actionable &&
-    d.suggestionKind &&
-    !d.deliveryBlock &&
-    !snapshotMismatch(d),
+  const canSend = canEdit && d.adviceKey && !review?.blocked;
+  const manual = offersDraft && (d.suggestionKind === "REVIEW" || d.sourceSnapshot?.reviewDraft);
+  const showNote = offersDraft && (d.deliveryBlock || manual);
+  const warning = Boolean(
+    d.deliveryBlock ||
+    d.sourceSnapshot?.classification?.risk === "HIGH" ||
+    d.sourceSnapshot?.classification?.sensitive ||
+    d.sourceSnapshot?.classification?.intent === "COMPLAINT",
   );
   const base = `/reply-decisions/${d.id}`;
   function sendNow(text: string) {
@@ -299,7 +313,10 @@ function DecisionCard({
       d.channel === "COMMENT"
         ? "công khai dưới bình luận Facebook"
         : "riêng qua Messenger";
-    if (!window.confirm(`Gửi phản hồi này ${destination}?\n\n${text.trim()}`))
+    const question = manual
+      ? `${review?.reason}\n\nBạn đã kiểm tra và đồng ý gửi phản hồi này ${destination}?`
+      : `Gửi phản hồi này ${destination}?`;
+    if (!window.confirm(`${question}\n\n${text.trim()}`))
       return;
     void act(
       base + "/send",
@@ -365,9 +382,19 @@ function DecisionCard({
         <small className="muted">{dateTime(d.createdAt)}</small>
       </div>
       <h2>
-        {d.channel === "COMMENT" ? "Bình luận của khách" : "Tin nhắn của khách"}
+        {d.channel === "COMMENT"
+          ? "Bình luận của khách"
+          : isCallNotice(d)
+            ? "Thông báo cuộc gọi"
+            : "Tin nhắn của khách"}
       </h2>
       <blockquote className={styles.quote}>{d.inboundText}</blockquote>
+      {showNote && review && (
+        <div className={warning ? "notice error" : "notice info"}>
+          {d.deliveryBlock && <strong>Chỉ lưu nháp. </strong>}
+          {activityDetail(review.reason) || "Hãy kiểm tra lại hội thoại."}
+        </div>
+      )}
       <div>
         <div className="row between wrap">
           <strong>
@@ -444,7 +471,7 @@ function DecisionCard({
               >
                 {operation === base
                   ? "Đang lưu…"
-                  : canSend
+                  : canSend || canSuggest
                     ? "Lưu nháp"
                     : "Lưu nội dung phản hồi"}
               </button>
@@ -459,13 +486,15 @@ function DecisionCard({
             </div>
           </form>
         ) : !d.replyText && canSuggest ? (
-          <p className="hint" role="status">
-            {operation === base + "/suggest"
-              ? "AI đang chuẩn bị bản nháp để bạn duyệt."
-              : d.suggestionKind === "ACKNOWLEDGEMENT"
-                ? "AI có thể soạn lời tiếp nhận yêu cầu của khách."
-                : "AI sẽ tra cứu nguồn đã duyệt để soạn bản nháp."}
-          </p>
+          !showNote && (
+            <p className="hint" role="status">
+              {operation === base + "/suggest"
+                ? "AI đang chuẩn bị bản nháp để bạn duyệt."
+                : d.suggestionKind === "ACKNOWLEDGEMENT"
+                  ? "AI có thể soạn lời tiếp nhận yêu cầu của khách."
+                  : "AI sẽ tra cứu nguồn đã duyệt để soạn bản nháp."}
+            </p>
+          )
         ) : (
           <ReplyPreview decision={d} />
         )}
@@ -500,7 +529,7 @@ function DecisionCard({
               <Check size={17} aria-hidden="true" /> Duyệt phản hồi
             </button>
           )}
-          {!d.deliveryBlock && (
+          {canEdit && (
             <button
               className="btn secondary small"
               disabled={busy}

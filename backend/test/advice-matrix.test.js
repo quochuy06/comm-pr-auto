@@ -273,6 +273,64 @@ for (const channel of ["COMMENT", "MESSENGER"]) {
   }
 }
 
+test("A retired classifier can only provide context for a fresh human-reviewed clarification", { skip }, async t => {
+  const context = await fixture(t, "MESSENGER", "AUTO", "missing");
+  const { decision } = await prepareDecision(context, "MESSENGER", "missing");
+  const { route } = await db.adviceInbound.findUniqueOrThrow({ where: { id: decision.adviceKey } });
+  route.ai.telemetry.model = "qwen3:0.6b";
+  await db.adviceInbound.update({ where: { id: decision.adviceKey }, data: { route } });
+  const draft = await suggestReplyDecision(db, decision.id, {
+    reviewer: "qa", expectedUpdatedAt: decision.updatedAt.toISOString(),
+  }, {
+    generate: async ({ requestId, task, schema }) => {
+      assert.ok(!schema.properties.reply.enum.includes("A1"));
+      return inference(requestId, task, { reply: "VERIFY" });
+    },
+  });
+  assert.equal(draft.sourceSnapshot.reviewDraft, "VERIFY");
+  assert.equal(draft.sendStatus, null);
+  assert.equal(draft.status, "PENDING");
+  assert.equal(context.clientFactory.mock.callCount(), 0);
+});
+
+for (const regenerate of [false, true]) {
+  test("Missing evidence gives a manual clarification, then " +
+    (regenerate ? "a fresh grounded draft" : "an explicitly confirmed reply"), { skip }, async t => {
+    const context = await fixture(t, "MESSENGER", "AUTO", "missing");
+    const { decision, docId } = await prepareDecision(context, "MESSENGER", "missing");
+    const version = row => ({ reviewer: "qa", expectedUpdatedAt: row.updatedAt.toISOString() });
+    const suggest = (row, sufficient) => suggestReplyDecision(db, row.id, version(row), {
+      generate: async ({ schema, requestId, task }) => {
+        const options = schema.properties.reply.enum;
+        const reply = options.includes("INSUFFICIENT") ? sufficient ? "A1" : "INSUFFICIENT" : options[0];
+        return inference(requestId, task, { reply });
+      },
+    });
+    const send = row => reviewAndSendReply(db, row.id,
+      { ...version(row), confirmSend: true, replyText: row.replyText }, { clientFactory: context.clientFactory });
+    const draft = await suggest(decision, false);
+    assert.ok(draft.sourceSnapshot.reviewDraft);
+    assert.deepEqual(draft.sourceSnapshot.sources, []);
+    assert.doesNotMatch(draft.replyText, /7h|21h/);
+    assert.equal(draft.sendStatus, null);
+    assert.equal(draft.status, "PENDING");
+    assert.equal(context.clientFactory.mock.callCount(), 0);
+    if (!regenerate) {
+      assert.equal((await send(draft)).sendStatus, "SENT");
+      assert.deepEqual(context.sends, [["MESSENGER", context.to, draft.replyText]]);
+    } else {
+      const fresh = await suggest(draft, true);
+      assert.equal(fresh.sourceSnapshot.reviewDraft, undefined);
+      assert.equal(fresh.replyText, hours.answer);
+      assert.equal(fresh.sourceSnapshot.sources[0].documentId, docId);
+      await db.knowledgeDocument.update({ where: { id: docId }, data: { archivedAt: new Date() } });
+      await assert.rejects(send(draft), { status: 409 });
+      await assert.rejects(send(fresh), { status: 409 });
+      assert.equal(context.clientFactory.mock.callCount(), 0);
+    }
+  });
+}
+
 for (const channel of ["COMMENT", "MESSENGER"]) {
   for (const revoke of [false, true]) {
     test(`Reviewer knowledge suggestion / ${channel} / ${revoke ? "source withdrawn" : "edit and send"}`, { skip }, async t => {
