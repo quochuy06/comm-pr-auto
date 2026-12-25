@@ -24,3 +24,15 @@
 .plans {
   align-items: start;
 }
+.schedule .connection {
+  padding: 0 4px 0 12px;
+  margin-bottom: 16px;
+  font-weight: 600;
+}
+.connection span svg { color: #087559; }
+.plan summary > * { margin-left: 8px; }
+.plan[open] summary { margin-bottom: 12px; }
+.plan:not([open]) { padding-block: 10px; }
+
+.entry > time { display: inline-block; margin-right: 12px; }
+.entry > button, .entry > a { margin-top: 6px; }
