@@ -268,7 +268,7 @@ test("menu requests select a reviewed photo while questions about prices use the
   const db = { $queryRaw: async (_, ...args) => [{ ...current, kind: "UPLOAD",
     text: sources.find(s => args.includes(s.chunkId)).excerpt }] };
   for (const question of ["menu", "gui cho minh anh menu nhe", "Cho em xem thực đơn với", "Bảng giá?",
-    "Giá trên menu là giá cuối cùng chưa?"]) {
+    "Cho mình xin menu", "xin thực đơn", "Giá trên menu là giá cuối cùng chưa?"]) {
     const expected = question.startsWith("Giá") ? price : photo;
     const result = await draftKnowledgeAnswer(db, { ...scope, question }, {
       retrieve: async () => ({ ...evidence, sources }),
@@ -276,9 +276,13 @@ test("menu requests select a reviewed photo while questions about prices use the
         const { options } = JSON.parse(prompt.split("\n").at(-1));
         assert.equal(options.length, 1);
         assert.equal(options[0].answer.includes("[Ảnh thực đơn]"), expected === photo);
-        if (expected === photo) {
+        if (question === "menu") {
           assert.match(prompt, /menu image fully answers/);
           assert.equal(options[0].unaccented, undefined);
+        } else if (expected === photo) {
+          assert.doesNotMatch(prompt, /menu image fully answers/);
+          if (question === "gui cho minh anh menu nhe")
+            assert.match(options[0].unaccented, /anh thuc don/);
         }
         assert.ok(!prompt.includes(url));
         return ok;
