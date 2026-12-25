@@ -196,7 +196,8 @@ export async function retrieveAnswer(db, { question, pageId = "default", documen
 
   if (conversation && retrieval.mode === "HYBRID" && !retrieval.reason) {
     const ranked = conversationCandidates(chunks, question, pageId);
-    if (ranked) return { retrieval, conversation: true, status: ranked.conflict ? "CONFLICT" : "SUFFICIENT",
+    if (ranked) return { retrieval, conversation: true,
+      status: ranked.conflict ? "CONFLICT" : ranked.insufficient ? "INSUFFICIENT" : "SUFFICIENT",
       sources: ranked.sources ?? [], conflicts: [], answer: null, brandVoice: await getBrandVoice(db, pageId) };
   }
 

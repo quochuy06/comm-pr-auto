@@ -6,9 +6,10 @@ import { requiresRiskReview } from "./policy.js";
 // clauses ("ổ cắm" in a much longer question about working at the café).
 const noise = new Set(("toi minh em anh chi ben quan voi hoi cung co khong muon nao nay lieu khi thi duoc " +
   "khach bao nhieu nhung sao vay moi cho gi the ve hay ban neu nhe gia la den mot nhu trong cac va o dau " +
-  "do tuong rat tai ngay hoac luc can xin nho nhan giup ghe dinh day chu cach hieu lam viec").split(" "));
+  "do tuong rat tai ngay hoac luc can xin nho nhan giup ghe dinh day chu cach hieu lam viec nha vao").split(" "));
 const words = s => new Set(normalizeKeyword(s.toLowerCase().normalize("NFC")
   .replace(/mạng(?: không dây)?|internet/gu, "wifi").replace(/nghỉ bán/gu, "đóng cửa")
+  .replace(/cún(?: cưng)?|thú cưng/gu, "thucung")
   .replace(/xe máy/gu, "xemay").replace(/xe hơi|ô tô/gu, "oto")
   .replace(/địa chỉ (?:email|là \S+@)/gu, "email").replace(/địa chỉ|ở đâu/gu, "diachi")
   .replace(/liên hệ|số điện thoại/gu, "lienhe")).replace(/wi[ -]?fi/g, "wifi")
@@ -40,6 +41,10 @@ export function conversationCandidates(chunks, question, pageId) {
   const best = ranked[0];
   if (!best || best.similarity < 0.5 || best.score < 0.61 ||
       !ranked.some(r => r.similarity >= 0.56)) return null;
+  // A single shared noun such as "phòng" is poor evidence for the rest
+  // of a specific query. Do not turn a weak match into a free-form answer.
+  if (terms.size >= 4 && best.matched.length < 2 && best.similarity < 0.65)
+    return { insufficient: true };
   // No model verdict may choose between competing documents or conflicting
   // answers for the same FAQ. Inspect these before truncating the prompt.
   const options = ranked.filter(r => r.score >= 0.54 && r.similarity >= 0.46);
@@ -89,6 +94,12 @@ export function conversationSelections(choices, question) {
     for (let i = start; i <= choices.size; i++) append([...ids, "A" + i], i + 1);
   }
   append([], 1);
+  // An answer may already include a second condition, for example the
+  // outdoor seating policy for pets. Avoid repeating it in a second quote.
+  if (parts.length > 1 && anchors.length === parts.length && anchors.some(a => a.length === 1)) {
+    const complete = [...sets.values()].find(items => items.length === 1);
+    if (complete) return new Map([["A1", complete]]);
+  }
   // If exactly one complete answer fits, review it as a single option.
   // Otherwise the model can select among all combinations of relevant facts.
   if (sets.size === 1) return new Map([["A1", sets.values().next().value]]);
