@@ -40,6 +40,36 @@ test("AUTO Messenger classifies simple questions once with a short code and pres
   }
 });
 
+test("unfamiliar AUTO Messenger questions keep all four labels in a shorter prompt without overriding risk", async () => {
+  const message = { channel: "MESSENGER", text: "Lần đầu ghé, khách bên bạn hay chọn gì để uống thế?",
+    requestId: "unfamiliar", mode: "AUTO" };
+  const calls = [];
+  const model = async request => {
+    calls.push(request);
+    return { result: messageLabels, needsHuman: false };
+  };
+  const answer = await classifyInbound(message, model);
+  assert.equal(calls.length, 1);
+  assert.equal(answer.assessment.canLookup, true);
+  await classifyInbound({ ...message, mode: "SEMI_AUTO" }, model);
+  const [auto, manual] = calls;
+  assert.deepEqual(auto.schema, manual.schema);
+  assert.deepEqual(auto.schema.required, ["sentiment", "intent", "risk", "sensitive"]);
+  assert.equal(auto.schema.additionalProperties, false);
+  assert.ok(auto.prompt.length < manual.prompt.length);
+  assert.match(auto.prompt, /what people buy.*INFORMATION/);
+  assert.match(auto.prompt, /place an order.*PURCHASE/);
+  assert.deepEqual(JSON.parse(auto.prompt.split("\n").at(-1)), { channel: message.channel, text: message.text });
+  for (const patch of [{ risk: "MEDIUM" }, { sensitive: true }, { intent: "PURCHASE" },
+    { intent: "COMPLAINT" }, { sentiment: "NEGATIVE" }, { intent: "OTHER" }]) {
+    const result = await classifyInbound(message, generate({ ...messageLabels, ...patch }));
+    assert.equal(result.assessment.canLookup, false);
+    assert.equal(result.needsHuman, true);
+  }
+  const fallback = await classifyInbound(message, generate(messageLabels, true));
+  assert.equal(fallback.assessment.canLookup, false);
+});
+
 test("compact responses fail closed and cannot leak into ambiguous, risky or other-channel input", async () => {
   const message = { channel: "MESSENGER", mode: "AUTO", text: "Quán mở cửa mấy giờ?" };
   for (const result of [null, {}, [], { label: "faq" }, { label: "FAQ " }, { label: "REVIEW" },
