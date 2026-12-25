@@ -15,12 +15,14 @@ export function wakeAdviceWorker(db) {
   wakeups.get(db)?.();
 }
 
-async function nextStep(db, pageId, now) {
+async function nextStep(db, pageId, now, sending) {
+  if (sending.size === 2) return;
   const channels = await db.automationChannel.findMany({
     where: { pageId, mode: "AUTO", channel: { in: ["COMMENT", "MESSENGER"] } },
     select: { channel: true, version: true, updatedAt: true },
   });
-  if (!channels.length) return;
+  const available = channels.map(c => c.channel).filter(channel => !sending.has(channel));
+  if (!available.length) return;
   const scope = {
     pageId, mode: "AUTO",
     OR: channels.map(({ channel, version, updatedAt }) => ({
@@ -30,12 +32,13 @@ async function nextStep(db, pageId, now) {
   };
   const pending = await db.replyDecision.findFirst({
     where: {
-      pageId, mode: "AUTO", decision: "READY_TO_SEND", sendStatus: "PENDING",
+      pageId, mode: "AUTO", channel: { in: available }, decision: "READY_TO_SEND", sendStatus: "PENDING",
       status: "APPROVED", advice: { is: { ...scope, stage: "COMPLETE" } },
     },
-    orderBy: { createdAt: "asc" }, select: { id: true },
+    // MESSENGER first, oldest approved decision within each channel.
+    orderBy: [{ channel: "desc" }, { createdAt: "asc" }], select: { id: true, channel: true },
   });
-  if (pending) return { action: "sendAdvice", id: pending.id };
+  if (pending) return { action: "sendAdvice", id: pending.id, channel: pending.channel };
 
   const fields = { id: true, stage: true, channel: true, commentId: true, answerJobId: true, route: true, updatedAt: true };
   const rows = await db.adviceInbound.findMany({
@@ -59,20 +62,24 @@ async function nextStep(db, pageId, now) {
     where: { id: { in: ids }, status: { in: ["QUEUED", "RUNNING"] } },
     select: { id: true, createdAt: true },
   }) : [];
-  const ready = reviews.find(row => !running.some(job => job.id === row.answerJobId));
+  // Keep both channels visible to the shared model guard, even during a
+  // slow send. Only an idle channel may advance another request.
+  const eligible = rows.filter(row => available.includes(row.channel))
+    .sort((a, b) => Number(b.channel === "MESSENGER") - Number(a.channel === "MESSENGER"));
+  const ready = eligible.find(row => row.stage === "REVIEW" && !running.some(job => job.id === row.answerJobId));
   if (ready) return { action: "gateAdvice", id: ready.id };
 
   // Allow the current answer callback to finish before starting another
   // inference on the serial local model. n8n reconciles abandoned claims.
   if (running.some(job => now - job.createdAt < 30_000) ||
       rows.some(row => row.route?.classificationPending && now - row.updatedAt < 60_000)) return;
-  const routed = rows.find(row => row.stage === "ROUTE");
+  const routed = eligible.find(row => row.stage === "ROUTE");
   if (routed) return { action: "routeAdvice", id: routed.id };
-  const commentIds = rows.filter(row => row.stage === "COMMENT_TRIAGE").map(row => row.commentId).filter(Boolean);
+  const commentIds = eligible.filter(row => row.stage === "COMMENT_TRIAGE").map(row => row.commentId).filter(Boolean);
   const analyzed = commentIds.length ? await db.comment.findMany({
     where: { id: { in: commentIds }, pageId, analysisStatus: "DONE" }, select: { id: true },
   }) : [];
-  for (const row of rows) {
+  for (const row of eligible) {
     if (row.route?.classificationPending) continue;
     if (row.stage === "COMMENT_TRIAGE" && row.channel === "COMMENT" && row.commentId) {
       if (!analyzed.some(comment => comment.id === row.commentId)) continue;
@@ -87,7 +94,9 @@ export function startAdviceWorker(db, { handlers = services, schedule = setInter
   let stopped = false;
   let rescan = false;
   let active;
-  async function run() {
+  const sending = new Map();
+  const report = err => console.error("Advice worker:", err.code || err.name);
+  async function run(deliveries) {
     if (process.env.BACKGROUND_JOBS_ENABLED === "false" || !adviceRuntimeEnabled()) return;
     let pageId;
     try { pageId = resolvePage(); } catch { return; }
@@ -95,25 +104,36 @@ export function startAdviceWorker(db, { handlers = services, schedule = setInter
     // read the new state before proceeding, and never spin on an unclaimed row.
     const visited = new Set();
     while (!stopped && visited.size < 4) {
-      const step = await nextStep(db, pageId, Date.now());
+      const step = await nextStep(db, pageId, Date.now(), sending);
       if (!step || stopped || !adviceRuntimeEnabled() || process.env.BACKGROUND_JOBS_ENABLED === "false") return;
       const key = step.action + ":" + step.id;
       if (visited.has(key)) return;
       visited.add(key);
-      if (step.action === "classifyAdvice") await handlers.classifyAdvice(db, step.id, step.channel);
+      if (step.action === "sendAdvice") {
+        // Meta can take several seconds. Free the scanner for the other
+        // channel while this channel keeps its single delivery slot.
+        const delivery = Promise.resolve(handlers.sendAdvice(db, step.id))
+          .catch(report).finally(() => sending.delete(step.channel));
+        sending.set(step.channel, delivery);
+        deliveries.push(delivery);
+      } else if (step.action === "classifyAdvice") await handlers.classifyAdvice(db, step.id, step.channel);
       else await handlers[step.action](db, step.id);
     }
   }
   const tick = () => {
     if (!active && !stopped) {
-      active = run().catch(err => console.error("Advice worker:", err.code || err.name))
+      const deliveries = [];
+      active = run(deliveries).catch(report)
         .finally(() => {
           active = undefined;
           if (rescan && !stopped) {
             rescan = false;
             void tick();
           }
-        });
+        })
+        // A caller awaiting this tick still observes the sends it started.
+        // The next scan need not wait for those network calls.
+        .then(() => Promise.all(deliveries));
     }
     return active;
   };
@@ -129,6 +149,6 @@ export function startAdviceWorker(db, { handlers = services, schedule = setInter
     stopped = true;
     if (wakeups.get(db) === wake) wakeups.delete(db);
     clearInterval(timer);
-    return active;
+    return Promise.all([active, ...sending.values()]);
   };
 }

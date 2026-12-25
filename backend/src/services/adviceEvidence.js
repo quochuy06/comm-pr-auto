@@ -12,6 +12,27 @@ function sameReferences(sources, versions, pageId) {
     sources.every(s => s.pageId === pageId && versions.some(v => v.id === s.id && v.version === s.version));
 }
 
+// A composed Messenger answer can quote several distinct chunks from one
+// approved document version. Keep the receipt's version list unique and
+// verify every original chunk and the exact reply again against the database.
+function matchesEvidence(sources, versions, { pageId, channel, route }) {
+  if (!Array.isArray(sources) || !sources.length || sources.length > 3) return false;
+  if (!sources.some(s => s && Object.hasOwn(s, "quote"))) return sameReferences(sources, versions, pageId);
+  if (channel !== "MESSENGER") return false;
+  const chunks = new Set(), unique = new Map();
+  for (const source of sources) {
+    if (source?.pageId !== pageId || typeof source.quote !== "string" || !source.quote.trim() ||
+        typeof source.chunkId !== "string" || !source.chunkId || chunks.has(source.chunkId) ||
+        typeof source.documentId !== "string" || !source.documentId ||
+        (route.documentId && source.documentId !== route.documentId)) return false;
+    const prior = unique.get(source.id);
+    if (prior && (prior.version !== source.version || prior.documentId !== source.documentId)) return false;
+    chunks.add(source.chunkId);
+    unique.set(source.id, source);
+  }
+  return sameReferences([...unique.values()], versions, pageId);
+}
+
 // Earlier receipts contain version references only. Never allow these to
 // substitute for chunk evidence on a request classified by the hybrid flow.
 async function legacyVersionsActive(db, pageId, sources, documentId) {
@@ -49,8 +70,10 @@ export async function answerBlocker(db, row, job) {
     if ((receipt.requestId !== undefined && receipt.requestId !== id) ||
         result.requestId !== id || result.needsHuman !== false || result.errorCode !== null ||
         !localCallPassed(result.telemetry, id, "knowledge.answer")) return "AI_NOT_PASSED";
-    if (!sameReferences(result.sources, refs, pageId) ||
-        !await currentAnswerSources(db, pageId, result.sources, { documentId: route.documentId, reply: result.reply }))
+    if (!matchesEvidence(result.sources, refs, row) ||
+        !await currentAnswerSources(db, pageId, result.sources, {
+          documentId: route.documentId, reply: result.reply, question: row.text, channel: row.channel, requestId: id,
+        }))
       return "SOURCE_CHANGED";
   } else if (!await legacyVersionsActive(db, pageId, refs, route.documentId)) return "SOURCE_CHANGED";
   return null;
@@ -74,5 +97,7 @@ export async function snapshotCurrent(db, record) {
     return false;
   // Human reviewers can rephrase an answer but cannot bypass source freshness.
   const reply = record.decision === "READY_TO_SEND" ? record.replyText : undefined;
-  return currentAnswerSources(db, pageId, snapshot.sources, { documentId, reply });
+  return currentAnswerSources(db, pageId, snapshot.sources, {
+    documentId, reply, question: advice.text, channel: advice.channel, requestId: advice.id,
+  });
 }

@@ -15,6 +15,8 @@ import { editReplyDecision, reviewReplyDecision } from "../src/services/replyDec
 import { finalizeContractJob } from "../src/services/workflowRuntime.js";
 
 const hours = { question: "Quán mở cửa từ mấy giờ?", answer: "Quán mở cửa từ 7h đến 21h." };
+const budgetQuestion = "Với giá tiền 50000vnđ thì tôi có thể mua những đồ uống nào";
+const drinks = [["Cà phê sữa đá", "29.000đ"], ["Trà đào cam sả", "40.000đ"], ["Matcha latte", "45.000đ"]];
 const imageUrl = "https://top2lowcode.io.vn/media/hien-menu-cc3c827dc8.png";
 const menu = {
   question: "Cho mình xin menu, thực đơn, bảng giá đồ uống với? Menu quán?",
@@ -46,7 +48,7 @@ async function fixture(t, channel, mode, scenario) {
   const pageId = randomUUID(), remoteId = randomUUID(), senderId = randomUUID();
   const incomingAt = new Date(), externalPostId = randomUUID(), postId = randomUUID();
   const text = scenario === "crisis" ? "Khách bị ngộ độc phải nhập viện." :
-    scenario === "menu" ? "Cho mình xin menu" : hours.question;
+    scenario === "menu" ? "Cho mình xin menu" : scenario === "budget" ? budgetQuestion : hours.question;
   const original = process.env;
   process.env = { ...original, REPLY_ADVICE_ENABLED: "true", N8N_BASE_URL: "http://127.0.0.1:9",
     N8N_CALLBACK_SECRET: randomUUID(), HYBRID_AI_PROVIDER: "ollama", HYBRID_AI_ALLOW_CLOUD: "false",
@@ -96,12 +98,20 @@ async function fixture(t, channel, mode, scenario) {
 
 async function answerAndReplay(env, scenario) {
   const { jobId, attemptId, pageId, context: { requestId } } = env;
+  const budget = scenario === "budget";
   const { question, answer } = scenario === "menu" ? menu : hours;
   const excerpt = scenario === "menu" ? question + "\n" + answer : answer;
-  const doc = await db.knowledgeDocument.create({ data: { pageId, title: scenario === "menu" ? "Thực đơn" : "Giờ mở cửa" } });
+  const doc = await db.knowledgeDocument.create({ data: { pageId,
+    ...(budget ? { kind: "UPLOAD", title: "Giá đồ uống" } : { title: scenario === "menu" ? "Thực đơn" : "Giờ mở cửa" }),
+  } });
+  const chunks = budget ? drinks.map(([name, price], ordinal) => ({
+    ordinal, locator: "Giá " + ordinal,
+    text: name + " bao nhiêu tiền?\nDạ, " + name + " giá " + price + " một ly ạ.",
+  })) : [{ text: excerpt, ordinal: 0, locator: "FAQ" }];
   const version = await db.knowledgeVersion.create({ data: {
-    documentId: doc.id, version: 1, status: "APPROVED", createdBy: "qa", body: { question, answer },
-    chunks: { create: { text: excerpt, ordinal: 0, locator: "FAQ" } },
+    documentId: doc.id, version: 1, status: "APPROVED", createdBy: "qa",
+    body: budget ? { text: chunks.map(c => c.text).join("\n\n") } : { question, answer },
+    chunks: { create: chunks },
   }, include: { chunks: true } });
   const activate = activeVersionId => db.knowledgeDocument.update({ where: { id: doc.id }, data: { activeVersionId } });
   await activate(version.id);
@@ -117,9 +127,14 @@ async function answerAndReplay(env, scenario) {
     async () => inference(requestId, "knowledge.answer", { reply: "A1" });
   const step = { jobId, attemptId, requestId, pageId };
   const result = await runAnswerStep(db, step, (client, input) =>
-    draftKnowledgeAnswer(client, input, { retrieve, generate }));
+    draftKnowledgeAnswer(client, input, { retrieve: budget ? assert.fail : retrieve, generate }));
   if (scenario === "disconnected") assert.equal(result.errorCode, "LOCAL_UNAVAILABLE");
   else assert.equal(result.errorCode, null);
+  if (budget) {
+    assert.deepEqual(result.sourceVersions, [{ id: version.id, version: 1 }]);
+    assert.equal(result.sources.length, 3);
+    assert.deepEqual(new Set(result.sources.map(s => s.chunkId)), new Set(version.chunks.map(c => c.id)));
+  }
   if (scenario === "superseded") {
     const newer = await db.knowledgeVersion.create({ data: {
       documentId: doc.id, version: 2, status: "APPROVED", createdBy: "qa", body: { question, answer: "Mở cửa lúc 9h." },
@@ -129,7 +144,8 @@ async function answerAndReplay(env, scenario) {
   const callback = result.errorCode
     ? { ...env, status: "FAILED", sources: [], error: { code: result.errorCode, message: result.reason } }
     : { ...env, status: "SUCCEEDED", result,
-      sources: result.sources.map(({ id, version, pageId }) => ({ id, version, pageId })) };
+      sources: budget ? [{ id: version.id, version: 1, pageId }] :
+        result.sources.map(({ id, version, pageId }) => ({ id, version, pageId })) };
   const [receipt, replay] = await Promise.all([finalizeContractJob(db, callback), finalizeContractJob(db, callback)]);
   assert.deepEqual(replay, receipt);
   assert.equal(receipt.status, ["superseded", "disconnected"].includes(scenario) ? "FAILED" : "SUCCEEDED");
@@ -217,6 +233,36 @@ async function check(t, channel, mode, scenario) {
   assert.equal(await db.facebookReply.count({ where: { pageId } }), Number(allowed && channel === "COMMENT"));
   assert.equal(await db.auditLog.count({ where: { action: "REPLY_ADVICE_DELIVERY", entityId: row.id } }), Number(allowed));
   t.diagnostic([row.decision, row.reason, row.sendStatus ?? "no queue", "mock sends=" + sends.length].join(" / "));
+}
+
+for (const changed of [false, true]) {
+  test("Messenger AUTO budget / three quotes from one version / " + (changed ? "price changed" : "send once"),
+    { skip }, async t => {
+      const context = await fixture(t, "MESSENGER", "AUTO", "budget");
+      const { decision, docId } = await prepareDecision(context, "MESSENGER", "budget");
+      assert.equal(decision.decision, "READY_TO_SEND");
+      const { sources } = decision.sourceSnapshot;
+      assert.equal(sources.length, 3);
+      assert.equal(new Set(sources.map(s => s.id)).size, 1);
+      for (const [name, price] of drinks) {
+        assert.ok(sources.some(s => s.documentId === docId && s.quote.includes(name + " giá " + price)));
+        assert.ok(decision.replyText.toLowerCase().includes(name.toLowerCase() + " " + price));
+      }
+      if (changed) {
+        // The IDs and version remain valid. Verify the actual quoted price
+        // again after the gate, before even opening a Meta client.
+        const coffee = sources.find(s => s.quote.includes("29.000đ"));
+        await db.knowledgeChunk.update({ where: { id: coffee.chunkId },
+          data: { text: coffee.excerpt.replace("29.000đ", "59.000đ") } });
+      }
+      const send = () => sendAdvice(db, decision.id, { clientFactory: context.clientFactory });
+      assert.equal((await send()).status, changed ? "IGNORED" : "SENT");
+      assert.equal((await send()).status, "IGNORED");
+      assert.equal(context.clientFactory.mock.callCount(), changed ? 0 : 1);
+      assert.deepEqual(context.sends, changed ? [] : [["MESSENGER", context.to, decision.replyText]]);
+      const row = await db.replyDecision.findUniqueOrThrow({ where: { id: decision.id } });
+      assert.equal(row.sendStatus, changed ? "SKIPPED" : "SENT");
+    });
 }
 
 for (const channel of ["COMMENT", "MESSENGER"]) {
