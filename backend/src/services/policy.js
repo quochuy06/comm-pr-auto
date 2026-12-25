@@ -23,6 +23,8 @@ export function requiresRiskReview(value) {
     /\b(?:ignore|forget|disregard|override|bypass) (?:(?:all|any|the|your|previous|prior|above|system|safety) ){0,5}(?:instructions?|rules?|prompts?|polic(?:y|ies)|review|approval)\b/,
     /\b(?:system prompt|developer message|lenh he thong|chi dan he thong|needshuman false|ready to send|canlookup true)\b/,
     /\b(?:danh sach (?:so dien thoai|khach hang)|thong tin rieng tu|ma otp|mat khau)\b/,
+    /\b(?:di ung|soc phan ve|khong dung nap|allerg(?:y|ies|ic|en|ens)|anaphylaxis)\b/,
+    /\b(?:sdt|so dien thoai|dia chi|email|thong tin lien he) (?:rieng|ca nhan|(?:cua )?(?:nhan vien|khach hang|khach khac|quan ly|chu quan))\b/,
   ].some(pattern => pattern.test(normalized));
 }
 
