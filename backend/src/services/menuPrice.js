@@ -36,6 +36,16 @@ const servingPattern = /^(?:1|mot) ?(ly|coc|phan|cai|mieng) | (?:1|mot) ?(ly|coc
 // Strip only whole, known courtesies and price questions. Any unconsumed
 // qualifier (hot, size, bulk quantity, discount, order, etc.) prevents a match.
 export function resolveMenuPrice(input) {
+  return resolveItem(input, false);
+}
+
+// A bare Messenger item ("nâu đá") is a request for information. It must
+// never place an order or convert an actual order with quantities into a FAQ.
+export function resolveMenuMention(input) {
+  return resolveItem(input, true);
+}
+
+function resolveItem(input, bare) {
   if (typeof input !== "string" || input.length > 160) return null;
   const raw = input.normalize("NFC").toLowerCase().replace(/\s+/g, " ");
   // These fruits collapse to the same ASCII name after accent folding.
@@ -61,9 +71,10 @@ export function resolveMenuPrice(input) {
     }
   }
   const hasPrefix = prefix.test(q);
+  if (bare && (hasPrefix || suffix.test(q) || servingPattern.test(q) || q === "den")) return null;
   q = q.replace(prefix, "");
   stripServing();
-  if (!hasPrefix && !suffix.test(q)) return null;
+  if (!bare && !hasPrefix && !suffix.test(q)) return null;
   q = q.replace(suffix, "");
   stripServing();
   let name = names.get(q);

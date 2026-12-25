@@ -219,3 +219,27 @@ test("Messenger goes first, but neither channel can bypass the serial local mode
   await f.tick();
   assert.deepEqual(f.calls, [["classifyAdvice", "message", "MESSENGER"]]);
 });
+
+test("prepare one more Messenger draft during delivery, but wait to gate and send it", async t => {
+  const f = fixture(t);
+  const network = Promise.withResolvers();
+  const second = { id: "second", channel: "MESSENGER", stage: "CLASSIFY" };
+  f.rows = [second, { ...second, id: "third" }];
+  f.pending = { id: "first", channel: "MESSENGER" };
+  const first = f.start({
+    sendAdvice: async (_, id) => { f.calls.push(id); f.pending = null; await network.promise; },
+    classifyAdvice: async (_, id) => { f.calls.push(id); second.stage = "ROUTE"; },
+    routeAdvice: async () => { f.calls.push("draft"); second.stage = "REVIEW"; },
+    gateAdvice: async () => { f.calls.push("gate"); f.rows = []; f.pending = { ...second }; },
+  });
+  try {
+    await settle();
+    await f.tick();
+    assert.deepEqual(f.calls, ["first", "second", "draft"]);
+  } finally {
+    network.resolve();
+    await first;
+  }
+  await f.tick();
+  assert.deepEqual(f.calls, ["first", "second", "draft", "gate", "second"]);
+});

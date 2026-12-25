@@ -15,7 +15,7 @@ test("café service requests resolve to the first question in each reviewed sour
     ["Quán ở đâu?", "địa chỉ quán ở đâu?", "Cho mình xin vị trí của quán với ạ"],
     ["Xin map quán, chỉ đường tới Hiên được không?", "cho xin map quán"],
     ["Số điện thoại quán là gì?", "sđt quán là gì ạ?", "Cho mình xin email của quán", "hotline"],
-    [wifi, "Quán có wi-fi miễn phí không?", "Wifi co mat phi khong", "Wi Fi miễn phí?".normalize("NFD")],
+    [wifi, "Bên mình có mạng không?", "Quán có wi-fi miễn phí không?", "Wifi co mat phi khong", "Wi Fi miễn phí?".normalize("NFD")],
     [sockets, "Có chỗ sạc laptop ko?", "Có ổ điện không?", "Có ổ cắm điện không?"],
     [bike, "Quán mình có chỗ gửi xe không?", "Để xe máy ở đâu?", "Gửi xe có mất phí không?"],
     ["Quán có bãi đậu ô tô không?", "Có chỗ để xe hơi không", "có bãi đậu ô tô ko?"],
@@ -32,6 +32,8 @@ test("café service requests resolve to the first question in each reviewed sour
 test("one message can cover multiple topics without repeating a source", () => {
   for (const [text, keys] of [
     ["Quán mình ở đâu và mở đến mấy giờ?", [visit]],
+    ["Có thể cho xin địa chỉ của quán và cách liên hệ không?", ["Quán ở đâu?", "Số điện thoại quán là gì?"]],
+    ["Quán mở cửa đến mấy giờ vậy bạn?", [hours]],
     ["Quán ơi, cho mình hỏi giờ mở cửa và địa chỉ quán với ạ", [visit]],
     ["Địa chỉ và giờ mở cửa của quán như thế nào?", [visit]],
     ["Có wifi với chỗ cắm sạc laptop không?", [wifi, sockets]],

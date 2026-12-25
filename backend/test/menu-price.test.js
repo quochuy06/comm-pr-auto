@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { normalizeKeyword } from "../src/services/keywordRules.js";
-import { menuQuote, resolveMenuPrice } from "../src/services/menuPrice.js";
+import { menuQuote, resolveMenuMention, resolveMenuPrice } from "../src/services/menuPrice.js";
 
 const allItems = [
   "Cà phê phin nóng", "Cà phê đen đá", "Cà phê sữa đá", "Bạc xỉu", "Cà phê muối", "Cà phê trứng", "Cà phê dừa",
@@ -19,6 +19,18 @@ test("all 40 items resolve under changes in accents, case, punctuation and singl
       "Cho mình hỏi " + name.normalize("NFD") + " bao nhiêu tiền một " + (i < 30 ? "ly" : "phần") + " ạ?"])
       assert.equal(resolveMenuPrice(text), name, text);
   }
+});
+
+test("a bare item name can request information without treating orders as price questions", () => {
+  for (const name of allItems) assert.equal(resolveMenuMention(name), name);
+  for (const text of ["nâu đá", "nau da?", "CF sữa", "cà phê nâu đá ạ"]) {
+    assert.equal(resolveMenuMention(text), "Cà phê sữa đá");
+    assert.equal(resolveMenuPrice(text), null);
+  }
+  for (const text of ["đen", "1 ly nâu đá", "cho mình nâu đá", "nâu đá một ly", "nâu đá 2", "bán tôi nâu đá",
+    "đặt nâu đá", "nâu đá size lớn", "nâu đá với bánh", "có nâu đá không", "nâu đá bị hỏng", "nâu đá giao ngay",
+    "xin giá nâu đá", "nâu đá bao nhiêu", "nâu đá còn hàng không?", "nước ép dừa", "cà phê", "matcha"])
+    assert.equal(resolveMenuMention(text), null, text);
 });
 
 test("aliases preserve the item and separate common coffee, tea and pastry names", () => {

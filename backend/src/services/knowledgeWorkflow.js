@@ -168,11 +168,11 @@ export async function checkContext(db, { documentId, versionId, pageId }) {
 
 // WF05: approved-source retrieval for answer drafting. Returns the citation
 // set (version ids) the workflow must stay within; no sending happens here.
-export async function answerContext(db, { question, pageId, documentId, requestId }) {
+export async function answerContext(db, { question, pageId, documentId, requestId, conversation = false }) {
   let attempt;
   const result = await retrieveAnswer(db, {
     question: text(question, "Câu hỏi", 1000),
-    pageId, documentId,
+    pageId, documentId, conversation,
   }, texts => embedTexts(texts, { requestId, onAttempt: entry => { attempt = entry; } }));
   if (attempt && requestId) result.retrieval.telemetry = attempt;
   // A keyword preview is still useful in the UI, but an AI failure must
@@ -184,6 +184,7 @@ export async function answerContext(db, { question, pageId, documentId, requestI
     return { status: "INSUFFICIENT", answer: null, sources: [], conflicts: [],
       brandVoice: result.brandVoice, retrieval: { ...result.retrieval, reason: failedIndex ? "INDEX_FAILED" : reason } };
   return {
+    ...(result.conversation && { conversation: true }),
     retrieval: result.retrieval,
     status: result.status,
     answer: result.answer,

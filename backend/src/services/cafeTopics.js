@@ -13,7 +13,7 @@ const topics = [
   [hours, /^(?:may (?:gio|h) (?:mo|dong)(?: cua)?|(?:mo|dong)(?: cua)? (?:luc|khi) nao)$/],
   [hours, /^(?:hom nay|mai|ngay mai|chu nhat|cuoi tuan|ngay le) (?:quan )?(?:co )?mo(?: cua)?(?: (?:den |toi |tu )?may gio)?$/],
   ["Xin map quán, chỉ đường tới Hiên được không?", /^(?:(?:link )?(?:map|google maps)|chi duong(?: (?:toi|den) hien)?|duong di)$/],
-  ["Số điện thoại quán là gì?", /^(?:(?:so dien thoai|sdt|hotline|email|so lien lac|so lien he)(?: lien he)?(?: la gi| la bao nhieu| bao nhieu)?|lien he (?:bang cach nao|the nao))$/],
+  ["Số điện thoại quán là gì?", /^(?:(?:so dien thoai|sdt|hotline|email|so lien lac|so lien he|cach lien he|thong tin lien he)(?: lien he)?(?: la gi| la bao nhieu| bao nhieu)?|lien he (?:bang cach nao|the nao))$/],
   ["Quán có Wi-Fi miễn phí không?", /^(?:wifi|wi-fi|wi fi)(?: (?:mien phi|free|co mien phi|co mat phi|mat phi))?$/],
   ["Có ổ cắm sạc laptop để học bài, làm việc không?", /^(?:cho (?:cam |cam dien )?sac|o (?:cam|dien|cam dien)(?: sac)?|cho cam dien|o sac)(?: (?:laptop|may tinh|dien thoai))?$/],
   ["Quán có điều hòa máy lạnh không?", /^(?:dieu hoa|may lanh|phong may lanh|phong dieu hoa|dieu hoa may lanh)$/],
@@ -30,10 +30,11 @@ const topics = [
 
 function identify(part) {
   const request = part.trim()
+    .replace(/^(?:ban )?co the (?=cho |gui )/, "")
     .replace(/^(?:cho (?:minh|em|anh|chi|toi) |(?:minh|em|anh|chi|toi) )?(?:xin hoi |hoi |xin |hoi xin |cho xin )?/, "")
     .replace(/^(?:(?:quan|ben) (?:minh|ban|em|anh|chi)|quan|hien|o day) /, "")
     .replace(/^co (?:(?:the|duoc) )?/, "")
-    .replace(/ (?:voi|vay|nha|nhe|a|ha|the|ban oi|em oi)(?: a)?$/, "")
+    .replace(/ (?:voi|vay|nha|nhe|a|ha|the|ban oi|em oi)(?: (?:ban|em|shop))?(?: a)?$/, "")
     .replace(/ (?:(?:co )?duoc )?(?:khong|ko|k|hong)$/, "")
     .replace(/ (?:cua )?(?:quan(?: minh| ban| em)?|hien|ben minh|ben em)(?= (?:o dau|la gi|la bao nhieu|bao nhieu|(?:nhu )?the nao)$|$)/, "");
   return topics.find(([, pattern]) => pattern.test(request))?.[0];
@@ -41,7 +42,7 @@ function identify(part) {
 
 export function cafeTopics(input) {
   if (typeof input !== "string" || input.length > 220 || !input.trim() || requiresRiskReview(input)) return null;
-  const text = normalizeKeyword(input).replace(/[.!?]+$/, "").trim()
+  const text = normalizeKeyword(input.normalize("NFC").replace(/mạng(?: không dây)?|internet/giu, "wifi")).replace(/[.!?]+$/, "").trim()
     .replace(/^(?:da |chao )?(?:quan oi|ban oi|hien oi|shop oi|em oi|chao quan|chao ban|hello|hi)[,!.]? /, "")
     .replace(/^(?:da,? )?cho (?:minh|em|anh|chi|toi) (?:xin )?hoi[,:]? /, "")
     .replace(/ (?:voi|vay|nhe|nha)(?: a)?$/, "");

@@ -44,19 +44,26 @@ export function cafeQuestion(text) {
   return null;
 }
 
-function quoteRows(rows) {
+function quoteRows(rows, plan) {
   const items = new Map();
   for (const source of rows) {
     const [question, ...lines] = source.excerpt.split(/\r?\n/).map(s => s.trim());
     if (!question.endsWith("?")) continue;
     const name = resolveMenuPrice(question.split("?")[0]);
     if (!name) continue;
+    if (plan.kind === "prices" && !plan.products.includes(name)) continue;
+    if (plan.kind === "mixed" && plan.product !== name) continue;
+    if (plan.category && !matchesCategory(plan.category, { category: menuCategory(name) })) continue;
     const quotes = lines.map(quote => ({ quote, price: menuQuote(name, quote) }))
       .filter(item => item.price !== null).sort((a, b) => a.quote.length - b.quote.length);
     if (!quotes.length) continue;
     // Never pick between competing current prices, even in different documents.
-    if (new Set(quotes.map(item => item.price)).size > 1 || items.has(name)) return null;
     const { price, quote } = quotes[0];
+    if (new Set(quotes.map(item => item.price)).size > 1) return null;
+    if (items.has(name)) {
+      if (items.get(name).source.quote !== quote) return null;
+      continue;
+    }
     items.set(name, { name, amount: Number(price.replace(".", "")), category: menuCategory(name),
       source: { ...source, quote } });
   }
@@ -68,7 +75,8 @@ function serviceReply(rows, topics) {
   for (const topic of topics) {
     const matches = rows.filter(s => s.excerpt.startsWith(topic + "\n") || s.excerpt.startsWith(topic + "\r\n") ||
       s.excerpt.startsWith(topic + " "));
-    if (matches.length !== 1) return null;
+    if (matches.length > 1) return { conflict: true };
+    if (!matches.length) return null;
     const source = matches[0];
     const quote = source.excerpt.split(/\r?\n/).slice(1).map(s => s.trim()).find(Boolean);
     if (!quote || quote.endsWith("?") || /https?:\/\//i.test(quote)) return null;
@@ -153,11 +161,13 @@ export async function cafeAnswer(db, { question, pageId, documentId, requestId }
     ORDER BY d.id, c.ordinal LIMIT 501 FOR SHARE OF d, v, c`;
   if (rows.length > 500) return null;
   if (plan.kind === "topics") return serviceReply(rows, plan.topics);
-  const items = quoteRows(rows);
+  const resolved = await withPreference(db, { requestId, pageId, question }, plan);
+  const items = quoteRows(rows, resolved);
   if (!items) return null;
   if (plan.kind === "mixed") {
     const item = items.find(i => i.name === plan.product);
     const service = serviceReply(rows, plan.topics);
+    if (service?.conflict) return service;
     if (!item || !service) return null;
     return { sources: [item.source, ...service.sources], reply: item.source.quote + "\n" + service.reply };
   }
@@ -168,7 +178,7 @@ export async function cafeAnswer(db, { question, pageId, documentId, requestId }
     const last = parts.pop();
     return { sources: prices.map(item => item.source), reply: "Dạ, " + parts.join(", ") + " và " + last + " ạ." };
   }
-  return suggestions(items, await withPreference(db, { requestId, pageId, question }, plan));
+  return suggestions(items, resolved);
 }
 
 // Rebuild from the original question and live rows, never from text supplied by
@@ -176,5 +186,5 @@ export async function cafeAnswer(db, { question, pageId, documentId, requestId }
 export async function currentCafeAnswer(db, pageId, sources, { documentId, question, channel, reply, requestId }) {
   if (channel !== "MESSENGER" || !sources.every(s => s?.quote && s.pageId === pageId)) return false;
   const live = await cafeAnswer(db, { question, pageId, documentId, requestId });
-  return Boolean(live && (reply === undefined || live.reply === reply) && isDeepStrictEqual(live.sources, sources));
+  return Boolean(live && !live.conflict && (reply === undefined || live.reply === reply) && isDeepStrictEqual(live.sources, sources));
 }

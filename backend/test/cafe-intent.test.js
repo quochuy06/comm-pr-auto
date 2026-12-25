@@ -45,6 +45,31 @@ test("popular items, suggestions and cheapest items remain distinct", () => {
     assert.deepEqual(cafeIntent(text), { kind, category }, text);
 });
 
+test("casual questions about what other customers buy or choose stay separate from orders and sales data", () => {
+  for (const [category, ...cases] of [
+    ["all", "Món thường được mua là món gì", "Những món bán chạy của quán là món gì",
+      "Món nào bán chạy nhất quán mình vậy ạ", "Các món bán chạy của quán là những món nào vậy bạn ơi?",
+      "Món tủ của quán là gì vậy bạn?", "Món hay mua", "Khách thường gọi món nào?",
+      "Vậy bạn ơi, món nào được ưa thích nhất?", "Các món nào được khách hàng lựa chọn nhiều?",
+      "Khách ở đây thường hay gọi món gì?", "Món nào được chọn?", "Món khách hay mua là món nào?",
+      "Vậy bạn, mọi người gọi món gì nhiều nhất?", "Những món được mua nhiều nhất là gì vậy bạn"],
+    ["drink", "Những đồ uống nào được khách hay chọn?", "Nước nào khách thường gọi vậy bạn ơi?"],
+    ["cake", "nhung loai banh nao duoc mua nhieu nhat vay ban", "Khách hay mua bánh nào?"],
+    ["coffee", "Các món cà phê bán chạy của quán là món gì?"],
+    ["tea", "Trà nào được ưa thích?", "Vậy bạn ơi trà nào được chọn nhiều nhất?"],
+  ]) for (const text of cases) assert.deepEqual(cafeIntent(text), { kind: "popular", category }, text);
+  for (const text of ["Vậy bạn có thể gợi ý cho mình món nào ngon được không?",
+    "Vậy bạn ơi, gợi ý giúp mình những món ngon với"])
+    assert.deepEqual(cafeIntent(text), { kind: "suggest", category: "all" }, text);
+  for (const text of ["Cho mình món tủ", "Mua món hay mua", "vậy bạn gọi món bán chạy cho mình",
+    "Vậy bán món tủ", "Thế bán bánh", "Khách mua món gì?", "Khách gọi món nào?",
+    "Gọi món khách thường gọi", "Khách mua những món gì hôm nay?", "Món nào thường được mua dưới 40k",
+    "Những món bán chạy thu được bao nhiêu tiền?", "Doanh thu các món bán chạy là bao nhiêu?",
+    "Món bán chạy nhất bán được mấy ly?", "Món được ưa thích nhất và doanh số", "Mon khong duoc chon",
+    "Khách nào thường mua món gì?", "Món nào được mua cho trẻ dị ứng?", "Cho mình số điện thoại khách hay mua"])
+    assert.equal(cafeIntent(text), null, text);
+});
+
 test("follow-up preferences identify a category without placing orders or assuming specific items", () => {
   for (const [category, ...cases] of [
     ["tea", "Trà", "Mình thích trà", "em thich tra hon a", "Thế trà thì sao?"],

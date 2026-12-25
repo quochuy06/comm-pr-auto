@@ -1,6 +1,7 @@
 import { HttpError } from "../lib/errors.js";
 import { retrievalChunks } from "./knowledgeIndex.js";
 import { normalizeKeyword } from "./keywordRules.js";
+import { conversationCandidates } from "./conversation.js";
 
 // HOANG-API03: hợp đồng truy xuất/trả lời có nguồn. Nguyên tắc bất biến:
 // - CHỈ dùng phiên bản đã kích hoạt (activeVersionId — tức đã duyệt) đúng Page;
@@ -181,7 +182,7 @@ export async function updateBrandVoice(db, { tone, style, forbidden, version }, 
 
 // Truy xuất + kiểm tra nguồn cho một câu hỏi. KHÔNG gửi đi đâu cả — luồng soạn
 // thảo/gửi thuộc HOANG-WF05/PHUC-WF05/06.
-export async function retrieveAnswer(db, { question, pageId = "default", documentId } = {}, embed) {
+export async function retrieveAnswer(db, { question, pageId = "default", documentId, conversation = false } = {}, embed) {
   const q = normalizeKeyword(question).replace(/[^a-z0-9]+/g, " ").trim();
   const words = [...new Set(q.split(" ").filter(w => w.length >= 2 && !STOPWORDS.has(w)))];
   // "đen đá" folds to two Vietnamese stop words ("đến", "đã").
@@ -192,6 +193,13 @@ export async function retrieveAnswer(db, { question, pageId = "default", documen
   const { chunks, retrieval } = await retrievalChunks(db, { pageId, documentId, question }, embed);
   const hours = openingHoursEvidence(question, chunks, pageId);
   if (hours) return { ...hours, retrieval, brandVoice: await getBrandVoice(db, pageId) };
+
+  if (conversation && retrieval.mode === "HYBRID" && !retrieval.reason) {
+    const ranked = conversationCandidates(chunks, question, pageId);
+    if (ranked) return { retrieval, conversation: true,
+      status: ranked.conflict ? "CONFLICT" : ranked.insufficient ? "INSUFFICIENT" : "SUFFICIENT",
+      sources: ranked.sources ?? [], conflicts: [], answer: null, brandVoice: await getBrandVoice(db, pageId) };
+  }
 
   const scored = [];
   for (const { text, similarity, indexed, ...source } of chunks) {

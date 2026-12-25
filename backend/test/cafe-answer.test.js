@@ -96,3 +96,17 @@ test("draft, callback and delivery pin the exact price lines, Page, channel, que
   assert.equal((await draft(async () => { throw new Error("offline"); })).needsHuman, true);
   assert.equal((await draft(async x => ({ ...await generate(x), result: { reply: "CONFLICT" } }))).reply, null);
 });
+
+test("conflicting service hours cannot fall back to an arbitrary answer, unrelated prices remain usable", async () => {
+  const question = "Quán mở cửa mấy giờ?";
+  const morning = row("a", question, "Mở từ 7h.");
+  const evening = row("b", question, "Mở từ 17h.");
+  const result = await draftKnowledgeAnswer({ $queryRaw: async () => [morning, evening] },
+    { ...scope, question }, { generate: assert.fail, retrieve: assert.fail });
+  assert.equal(result.status, "CONFLICT");
+  assert.equal(result.needsHuman, true);
+  const conflict = { ...menu[1], chunkId: "changed", excerpt: menu[1].excerpt.replace("29.000", "35.000") };
+  const tea = await cafeAnswer({ $queryRaw: async () => [...menu, conflict] }, { ...scope, question: "Trà nào ngon?" });
+  assert.match(tea.reply, /trà vải 35\.000đ/);
+  assert.doesNotMatch(tea.reply, /cà phê/);
+});
