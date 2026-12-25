@@ -1,76 +1,158 @@
 "use client";
-import { CoffeeIllustration } from "@/components/brand";
-import { Pencil, Plus, X, CalendarDays } from "lucide-react";
+import { BarChart3, Pencil, Plus, X, CalendarDays, Search } from "lucide-react";
+import { searchKey } from "@/lib/presentation";
+import styles from "./campaigns.module.css";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { useResource, send, errorMessage } from "@/lib/api";
 import type { Campaign } from "@/lib/types";
 import { PageTitle, Notice, Empty } from "@/components/ui";
 import { useAuth } from "@/components/shell";
+function Description({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const short = text.replace(/\s+/g, " ").trim();
+  const long = short.length > 130 || text.split("\n").length > 2;
+  return (
+    <p className="muted">
+      {long && !expanded ? (
+        short.slice(0, 130) + "…"
+      ) : (
+        <span className="prose-content">{text}</span>
+      )}
+      {long && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="text-action"
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? "Thu gọn" : "Xem thêm"}
+        </button>
+      )}
+    </p>
+  );
+}
+
+const batchSize = 8;
 export default function CampaignsPage() {
-  const { data, error, refresh } = useResource<Campaign[]>("/campaigns");
+  const { data, error, loading, refresh } =
+    useResource<Campaign[]>("/campaigns");
   const [editing, setEditing] = useState<Campaign | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [actionError, setError] = useState("");
   const user = useAuth();
   const dialog = useRef<HTMLDialogElement>(null);
-  const writable = user?.role !== "REVIEWER";
+  const writable = user?.role === "ADMIN" || user?.role === "EDITOR";
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(batchSize);
+  const needle = searchKey(query);
+  const filtered =
+    data?.filter((c) =>
+      searchKey(c.name + " " + (c.description || "")).includes(needle),
+    ) ?? [];
   return (
     <>
-      <PageTitle
-        title="Chiến dịch"
-        description="Nhóm các bài PR theo mục tiêu và cung cấp ngữ cảnh thống nhất cho AI."
-      >
-        {writable && (
-          <button
-            className="btn"
-            onClick={() => {
-              setEditing(null);
-              dialog.current?.showModal();
-            }}
-          >
-            <Plus size={18} />
-            Tạo chiến dịch
-          </button>
-        )}
+      <PageTitle title="Chiến dịch">
+        <div className="row wrap">
+          <Link href="/planning" className="btn secondary">
+            <CalendarDays size={17} aria-hidden />
+            Lịch đăng
+          </Link>
+          {writable && (
+            <button
+              className="btn"
+              onClick={() => {
+                setEditing(null);
+                dialog.current?.showModal();
+              }}
+            >
+              <Plus size={18} />
+              Tạo chiến dịch
+            </button>
+          )}
+        </div>
       </PageTitle>
       <Notice error={error} message={message} />
-      <section className="campaign-list">
-        {data?.map((c, index) => (
-          <article className="card" key={c.id}>
-            <div className="row between wrap">
-              <h2>{c.name}</h2>
-              <span className="badge">{c._count?.posts || 0} bài</span>
+      {loading && <p role="status">Đang tải chiến dịch…</p>}
+      {error && (
+        <button className="btn secondary" onClick={refresh}>
+          Tải lại
+        </button>
+      )}
+      {!!data?.length && (
+        <section
+          className={`card ${styles.list}`}
+          aria-label="Danh sách chiến dịch"
+        >
+          <div className="row between wrap">
+            <div className={styles.search}>
+              <Search size={17} aria-hidden />
+              <input
+                type="search"
+                aria-label="Tìm chiến dịch"
+                placeholder="Tìm theo tên hoặc mô tả"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setLimit(batchSize);
+                }}
+              />
             </div>
-            <CoffeeIllustration variant={index} />
-            <p className="muted prose-content">
-              {c.description || "Chưa có mô tả."}
-            </p>
-            <div className="row between wrap">
-              {writable && (
-                <button
-                  className="btn secondary small"
-                  onClick={() => {
-                    setEditing(c);
-                    dialog.current?.showModal();
-                  }}
+            <span role="status" className="muted compact">
+              {filtered.length} chiến dịch
+            </span>
+          </div>
+          {filtered.slice(0, limit).map((c) => (
+            <article key={c.id} aria-label={c.name}>
+              <div>
+                <div className="row wrap">
+                  <h2>{c.name}</h2>
+                  <small className="muted">{c._count?.posts ?? 0} bài</small>
+                </div>
+                {c.description && <Description text={c.description} />}
+              </div>
+              <div className={`row ${styles.actions}`}>
+                <Link
+                  href={{ pathname: "/insights", query: { campaign: c.name } }}
+                  className="text-action"
+                  aria-label={`Báo cáo của ${c.name}`}
                 >
-                  <Pencil size={16} />
-                  Chỉnh sửa
-                </button>
-              )}
-              <Link href="/planning" className="text-action">
-                <CalendarDays size={17} />
-                Lịch đăng
-              </Link>
-            </div>
-          </article>
-        ))}
-        {data?.length === 0 && (
-          <Empty>Chưa có chiến dịch. Hãy tạo chiến dịch đầu tiên.</Empty>
-        )}
-      </section>
+                  <BarChart3 size={17} aria-hidden /> Báo cáo
+                </Link>
+                {writable && (
+                  <button
+                    className="btn secondary small"
+                    aria-label={`Chỉnh sửa ${c.name}`}
+                    onClick={() => {
+                      setEditing(c);
+                      dialog.current?.showModal();
+                    }}
+                  >
+                    <Pencil size={16} aria-hidden /> Chỉnh sửa
+                  </button>
+                )}
+              </div>
+            </article>
+          ))}
+          {!filtered.length && (
+            <Empty>Không tìm thấy chiến dịch phù hợp.</Empty>
+          )}
+          {limit < filtered.length && (
+            <button
+              className="btn secondary"
+              onClick={() => setLimit(limit + batchSize)}
+            >
+              Xem thêm chiến dịch
+            </button>
+          )}
+        </section>
+      )}
+      {data?.length === 0 && (
+        <Empty>
+          Chưa có chiến dịch.{writable && " Hãy tạo chiến dịch đầu tiên."}
+        </Empty>
+      )}
       {writable && (
         <dialog
           ref={dialog}
@@ -114,6 +196,10 @@ export default function CampaignsPage() {
                   { name: f.get("name"), description: f.get("description") },
                 );
                 setMessage("Đã lưu chiến dịch.");
+                if (!editing) {
+                  setQuery("");
+                  setLimit(batchSize);
+                }
                 setEditing(null);
                 form.reset();
                 dialog.current?.close();
