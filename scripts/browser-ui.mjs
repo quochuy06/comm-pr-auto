@@ -180,7 +180,12 @@ async function check(browser, width) {
           replyText: suggestion,
           updatedAt,
           decision: "PENDING_APPROVAL",
-          sourceSnapshot: { ...order.sourceSnapshot, acknowledgement: "CHECK" },
+          sourceSnapshot: {
+            ...order.sourceSnapshot,
+            ...(order.suggestionKind === "ACKNOWLEDGEMENT"
+              ? { acknowledgement: "CHECK" }
+              : { reviewDraft: "LISTEN" }),
+          },
         };
       } else {
         order = {
@@ -190,6 +195,15 @@ async function check(browser, width) {
           replyText: request.postDataJSON().replyText,
         };
       }
+      return route.fulfill({ json: { data: order } });
+    }
+    if (order && request.method() === "PATCH" && pathname === "/api/reply-decisions/order") {
+      posted.push({ pathname, ...request.postDataJSON() });
+      order = {
+        ...order,
+        replyText: request.postDataJSON().replyText,
+        updatedAt: "2026-12-25T05:00:02Z",
+      };
       return route.fulfill({ json: { data: order } });
     }
     if (request.method() !== "GET") return route.abort();
@@ -371,6 +385,77 @@ async function check(browser, width) {
   await main.getByText(order.deliveryBlock).waitFor();
   assert.equal(await sendNow.count(), 0);
   assert.equal(await main.getByRole("button", { name: /Gợi ý/ }).count(), 0);
+
+  // Expiry affects delivery independently of draft availability.
+  const suggest = main.getByRole("button", { name: "Gợi ý bằng AI" });
+  const edit = main.getByRole("button", { name: "Sửa phản hồi" });
+  order = {
+    ...order,
+    updatedAt: createdAt,
+    suggestionKind: "REVIEW",
+    reason: "AI_NOT_PASSED",
+    decision: "NEEDS_HUMAN",
+    replyText: null,
+  };
+  await page.reload();
+  await main.getByText(order.deliveryBlock).waitFor();
+  await suggest.click();
+  await main.getByText(suggestion, { exact: true }).waitFor();
+  assert.equal(await sendNow.count(), 0);
+  await edit.click();
+  await draft.fill("Mình sẽ kiểm tra lại nhé.");
+  assert.equal(await sendNow.count(), 0);
+  await main.getByRole("button", { name: "Lưu nháp" }).click();
+  await main.getByText("Mình sẽ kiểm tra lại nhé.", { exact: true }).waitFor();
+  assert.equal(await sendNow.count(), 0);
+  assert.deepEqual(posted.slice(3), [
+    { pathname: "/api/reply-decisions/order/suggest", expectedUpdatedAt: createdAt },
+    { pathname: "/api/reply-decisions/order", expectedUpdatedAt: updatedAt,
+      replyText: "Mình sẽ kiểm tra lại nhé." },
+  ]);
+  await verify();
+
+  order = {
+    ...order,
+    inboundText: "Mình có phản ánh.",
+    updatedAt: createdAt,
+    deliveryBlock: null,
+    decision: "NEEDS_HUMAN",
+    replyText: null,
+    reason: "RISK_REQUIRES_REVIEW",
+    sourceSnapshot: {
+      pageId, requestId: "inbound",
+      classification: { intent: "COMPLAINT", risk: "HIGH", sentiment: "CRISIS" },
+    },
+  };
+  await page.reload();
+  await main.getByText(/Có dấu hiệu khiếu nại/).waitFor();
+  assert.equal(await sendNow.count(), 0);
+  await suggest.click();
+  await main.getByText(suggestion, { exact: true }).waitFor();
+  assert.equal(posted.length, 6);
+  let reviewedText = suggestion;
+  if (width <= 640) {
+    await edit.click();
+    reviewedText = "Cảm ơn bạn đã phản ánh, mình xin phép kiểm tra lại ngay.";
+    await draft.fill(reviewedText);
+  }
+  await verify();
+  page.once("dialog", (dialog) => {
+    confirmation = dialog.message();
+    return dialog.accept();
+  });
+  await sendNow.click();
+  await main.getByText("Đã gửi tin nhắn qua Messenger.").waitFor();
+  assert.match(confirmation, /khiếu nại/);
+  assert.ok(confirmation.includes("Messenger") && confirmation.includes(reviewedText));
+  assert.equal(posted.length, 7);
+  assert.deepEqual(posted[6], {
+    pathname: "/api/reply-decisions/order/send",
+    expectedUpdatedAt: updatedAt,
+    replyText: reviewedText,
+    confirmSend: true,
+  });
   await page.goto(base + "/settings/ai");
   await main.getByText("Quá thời gian chờ phản hồi").waitFor();
   await main.getByText("Chi tiết theo mô hình").click();

@@ -23,6 +23,33 @@ export function snapshotMismatch(d: ReplyDecision) {
     snapshot?.sources?.some(s => s.pageId != null && s.pageId !== d.pageId);
 }
 
+// The server may offer a draft even after Messenger delivery has expired.
+export function canRequestSuggestion(d: ReplyDecision) {
+  return Boolean(d.adviceKey && d.suggestionKind && d.status === "PENDING" &&
+    (d.decision === "NEEDS_HUMAN" || d.decision === "PENDING_APPROVAL") &&
+    !d.attemptedAt && !d.sendStatus && !snapshotMismatch(d));
+}
+
+export function isCallNotice(d: ReplyDecision) {
+  return d.channel === "MESSENGER" &&
+    /^(?:Cuộc gọi(?: video)? đã kết thúc|Bạn có thể gọi cho .+ trong 7 ngày tới)\.?$/iu.test(d.inboundText.trim());
+}
+
+function manualReviewNote(d: ReplyDecision) {
+  const labels = d.sourceSnapshot?.classification;
+  if (isCallNotice(d))
+    return "Đây có thể là thông báo cuộc gọi. Chỉ trả lời nếu khách cần hỗ trợ.";
+  if (labels?.intent === "COMPLAINT" || labels?.risk === "HIGH" || labels?.sentiment === "CRISIS")
+    return "Có dấu hiệu khiếu nại. Hãy kiểm tra tình huống và chỉ gửi lời tiếp nhận sau khi bạn đã duyệt.";
+  if (labels?.sensitive || labels?.risk === "MEDIUM")
+    return "Nội dung có thể nhạy cảm. Hãy kiểm tra bản nháp và bỏ thông tin riêng tư trước khi gửi.";
+  if (d.reason === "KNOWLEDGE_CONFLICT")
+    return "Các nguồn chưa thống nhất. Hãy xác minh thông tin trước khi trả lời khách.";
+  if (d.reason === "MISSING_APPROVED_SOURCES" || d.suggestionKind === "KNOWLEDGE")
+    return "Chưa đủ nguồn đã duyệt. Hãy kiểm tra thông tin hoặc hỏi thêm khách.";
+  return "AI có thể gợi ý lời tiếp nhận hoặc câu hỏi làm rõ để bạn duyệt.";
+}
+
 // The final write records the API result. It cannot prove that the customer
 // received or opened a message. An uncertain attempt may be updated much later.
 export function messengerTiming(d: ReplyDecision) {
@@ -149,6 +176,26 @@ export function explainReview(d: ReplyDecision) {
   const reason = (code === "AI_NOT_PASSED" && aiFailure(d)) || reasons.get(code) || code;
   if (d.deliveryBlock && d.status === "PENDING")
     return { title: "Chưa thể gửi", reason: d.deliveryBlock, blocked: true };
+  if (d.status === "PENDING" && (d.decision === "SKIPPED" || d.sendStatus === "SKIPPED"))
+    return {
+      title: "Đã bỏ qua lượt gửi",
+      reason: reason || "Phản hồi này không đủ điều kiện gửi.",
+      next: "Không thể gửi từ lượt này. Kiểm tra lại kênh và nội dung gốc.",
+      blocked: true,
+    };
+  if (d.status === "PENDING" && (d.sendStatus || d.attemptedAt))
+    return { title: "Đã xử lý gửi", reason: "Xem lịch sử gửi để tránh trả lời trùng.", blocked: true };
+  if (d.status === "PENDING" && (d.suggestionKind === "REVIEW" || d.sourceSnapshot?.reviewDraft)) {
+    const verified = canRequestSuggestion(d) && d.channel === "MESSENGER" &&
+      (d.suggestionKind === "REVIEW" || d.suggestionKind === "KNOWLEDGE") &&
+      d.sourceSnapshot?.requestId === d.adviceKey && d.sourceSnapshot?.pageId === d.pageId &&
+      d.sourceSnapshot?.reviewDraft;
+    return {
+      title: "Cần bạn duyệt",
+      reason: manualReviewNote(d),
+      blocked: !verified || d.decision !== "PENDING_APPROVAL" || !d.replyText?.trim(),
+    };
+  }
   if (d.adviceKey && code === "RISK_REQUIRES_REVIEW" && !snapshotMismatch(d) &&
       (d.suggestionKind === "ACKNOWLEDGEMENT" || d.sourceSnapshot?.acknowledgement)) {
     if (d.status === "APPROVED")
@@ -164,13 +211,6 @@ export function explainReview(d: ReplyDecision) {
 
   // Editing changes the decision to PENDING_APPROVAL but does not restore
   // the missing evidence, sender window or policy checks of an inbound.
-  if (d.decision === "SKIPPED" || d.sendStatus === "SKIPPED")
-    return {
-      title: "Đã bỏ qua lượt gửi",
-      reason: reason || "Phản hồi này không đủ điều kiện gửi.",
-      next: "Không thể gửi từ lượt này. Kiểm tra lại kênh và nội dung gốc.",
-      blocked: true,
-    };
   if (d.adviceKey && (d.decision === "NEEDS_HUMAN" || blockers.has(code)))
     return {
       title: "Cần người xử lý · Đã chặn gửi",
