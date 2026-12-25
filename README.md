@@ -6,6 +6,14 @@
 
 Website hỗ trợ đặt lịch đăng bài đã duyệt lên Facebook Page. Tài khoản, dữ liệu, AI và workflow chạy thật. Luồng Facebook cần cấu hình token riêng và nghiệm thu bằng một bài đã duyệt trên Page thật.
 
+## Tạo video Grok Imagine qua Kie.ai trên máy
+
+Đặt `VIDEO_PROVIDER=kie` cho backend và nạp `KIE_API_KEY` từ tệp riêng trong `.local/`. Chỉ bật `KIE_ENABLE_VIDEO=true` sau khi kiểm tra số dư và giá trên Kie.ai. API số dư trả tổng credit, bao gồm cả credit đã mua. Studio ước tính 4,5 credit mỗi giây ở 720p. Giá có thể thay đổi.
+
+Ví dụ, nếu đã lưu các biến trên vào `.local/kie.env`, chạy `cd backend && node --env-file=../.local/kie.env src/server.js` từ thư mục dự án. Tải lại Studio sau khi đổi nhà cung cấp. Khi gọi API trực tiếp, gửi `expectedProvider: "kie"` cùng yêu cầu tạo video để xác nhận đúng nhà cung cấp.
+
+Cài `ffprobe` và `ffmpeg` có libx264 trên máy chạy backend. Nếu không chạy n8n HOANG-WF07, đặt `VIDEO_LOCAL_WORKER=true` khi chạy backend ở môi trường phát triển có bật tác vụ nền. Khởi động lại backend và mở `/studio/video`. Mặc định Grok tạo video dọc 9:16 dài 15 giây. Nếu Grok làm tròn khung hình thành 704×1280, backend phóng theo tỷ lệ, cắt giữa về 720×1280 rồi kiểm tra lại MP4 trước khi lưu. Tắt `KIE_ENABLE_VIDEO` để chặn tạo mới. Giữ khóa trong backend đến khi đã tải xong video.
+
 ## Đăng lên Facebook Page
 - Sau khi sao lưu database, chạy `npm run db:migrate` và `npm run db:generate` trong `backend/`.
 - Lưu `FACEBOOK_PAGE_ID`, `FACEBOOK_PAGE_ACCESS_TOKEN`, `FACEBOOK_GRAPH_API_VERSION` (ví dụ `v26.0`) trong `.local/facebook.env` ở root, hoặc biến môi trường backend. Dùng token Page, không dùng token tài khoản cá nhân. Không commit hoặc gửi token vào frontend/n8n.
