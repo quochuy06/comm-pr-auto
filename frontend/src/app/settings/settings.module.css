@@ -14,8 +14,12 @@
   min-width: 0;
 }
 .thresholds {
-  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 18px;
+  align-items: end;
+}
+.thresholds label {
+  font-size: 14px;
 }
 .columns > div > section:first-child {
   margin-top: 0;

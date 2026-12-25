@@ -86,7 +86,7 @@ export default function LoginPage() {
           </p>
         </section>
       </div>
-      <PublicLinks />
+      <PublicLinks showLogin={false} />
     </main>
   );
 }

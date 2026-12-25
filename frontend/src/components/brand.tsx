@@ -12,13 +12,13 @@ export function Brand() {
   );
 }
 
-export function PublicLinks() {
+export function PublicLinks({ showLogin = true }: { showLogin?: boolean }) {
   return (
     <nav className="public-links" aria-label="Thông tin ứng dụng">
       <Link href="/privacy">Quyền riêng tư</Link>
       <Link href="/terms">Điều khoản</Link>
       <Link href="/data-deletion">Xóa dữ liệu</Link>
-      <Link href="/login">Đăng nhập</Link>
+      {showLogin && <Link href="/login">Đăng nhập</Link>}
     </nav>
   );
 }

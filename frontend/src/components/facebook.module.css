@@ -1,0 +1,50 @@
+.insights {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  container-type: inline-size;
+}
+.insights a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  font-weight: 600;
+  min-height: 36px;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 10px 0;
+  padding: 14px;
+  background: var(--bg);
+  border-radius: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.metrics dd {
+  margin: 4px 0 0;
+  font-size: 18px;
+  font-weight: 650;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+@container (max-width: 400px) {
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.greeting {
+  border-bottom: 1px solid var(--border);
+}
+.greeting summary {
+  padding: 12px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+.greeting summary small {
+  display: block;
+  margin: 4px 0 0 16px;
+  font-weight: 400;
+  color: var(--muted);
+}

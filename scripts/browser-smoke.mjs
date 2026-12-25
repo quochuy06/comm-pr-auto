@@ -18,7 +18,7 @@ await page.getByRole("heading", { name: "Tổng quan truyền thông" }).waitFor
 for (const [route, title] of [
   ["/", "Tổng quan truyền thông"],
   ["/campaigns", "Chiến dịch"],
-  ["/studio", "Content Studio"],
+  ["/studio", "Studio bài viết"],
   ["/planning", "Kế hoạch & lịch đăng"],
   ["/insights", "Chuyển thể & báo cáo"],
   ["/approval", "Hàng đợi duyệt"],

@@ -11,6 +11,32 @@ import { displayError } from "@/lib/presentation";
 import { ImageAssessment } from "@/components/image-assessment";
 import { FacebookPostControls } from "@/components/facebook";
 import { useAuth } from "@/components/shell";
+function PublishedText({ content }: { content: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const long = content.length > 360 || content.split("\n").length > 6;
+  return (
+    <div className={styles.copy}>
+      <p
+        id="published-content"
+        className={`prose-content ${long && !expanded ? styles.excerpt : ""}`}
+      >
+        {content}
+      </p>
+      {long && (
+        <button
+          type="button"
+          className="text-action"
+          aria-expanded={expanded}
+          aria-controls="published-content"
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? "Thu gọn nội dung" : "Xem toàn bộ nội dung"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function Preview({ id }: { id: string }) {
   const {
     data: post,
@@ -38,6 +64,32 @@ function Preview({ id }: { id: string }) {
     !active &&
     !!post.content &&
     (post.imageStatus === "FAILED" || post.imageReviewStatus === "ERROR");
+  const compactReview =
+    post.status === "PUBLISHED" &&
+    !active &&
+    !post.job?.error &&
+    post.job?.status !== "FAILED" &&
+    !post.imageError &&
+    post.imageStatus !== "FAILED" &&
+    (!post.risk || ["LOW", "UNKNOWN"].includes(post.risk)) &&
+    (!hasAssessment || ["PASS", "MANUAL"].includes(post.imageReviewStatus)) &&
+    (hasAssessment || !!post.reviewReason || post.risk === "LOW");
+  const assessment = (
+    <>
+      {post.risk && post.risk !== "UNKNOWN" && (
+        <div className="row wrap">
+          <span>Rủi ro</span>
+          <Badge value={post.risk} />
+        </div>
+      )}
+      {hasAssessment && post.status !== "PUBLISHING" && (
+        <ImageAssessment post={post} refresh={refresh} />
+      )}
+      {post.reviewReason && (
+        <p className="hint">Kiểm tra AI: {post.reviewReason}</p>
+      )}
+    </>
+  );
   return (
     <div className={`stack ${styles.preview}`}>
       <Notice error={actionError || error} />
@@ -75,7 +127,11 @@ function Preview({ id }: { id: string }) {
         <h3>{post.headline}</h3>
       )}
       {post.content ? (
-        <p className="prose-content">{post.content}</p>
+        post.status === "PUBLISHED" ? (
+          <PublishedText content={post.content} />
+        ) : (
+          <p className="prose-content">{post.content}</p>
+        )
       ) : active ? (
         <p className="muted">Nội dung sẽ hiện ở đây khi AI soạn xong.</p>
       ) : null}
@@ -86,17 +142,13 @@ function Preview({ id }: { id: string }) {
           alt={post.headline || "Ảnh bài viết"}
         />
       )}
-      {post.risk && post.risk !== "UNKNOWN" && (
-        <div className="row wrap">
-          <span>Rủi ro</span>
-          <Badge value={post.risk} />
-        </div>
-      )}
-      {hasAssessment && post.status !== "PUBLISHING" && (
-        <ImageAssessment post={post} refresh={refresh} />
-      )}
-      {post.reviewReason && (
-        <p className="hint">Kiểm tra AI: {post.reviewReason}</p>
+      {compactReview ? (
+        <details className={styles.more}>
+          <summary>Kết quả kiểm tra bài viết</summary>
+          {assessment}
+        </details>
+      ) : (
+        assessment
       )}
       {user?.role !== "REVIEWER" && canRegenerate && (
         <details className={styles.more}>
@@ -179,7 +231,7 @@ export default function StudioPage() {
   return (
     <>
       <PageTitle
-        title="Content Studio"
+        title="Studio bài viết"
         description={
           reviewer
             ? "Tài khoản người duyệt có thể xem kết quả."
@@ -192,7 +244,11 @@ export default function StudioPage() {
       </PageTitle>
       <div className={reviewer ? styles.reader : `grid two ${styles.columns}`}>
         {!reviewer && (
-          <section className="card">
+          <section
+            className={`card ${styles.composer}`}
+            id="compose-post"
+            tabIndex={-1}
+          >
             <h2>Thông tin bài viết</h2>
             <Notice error={campaignError} />
             <form
@@ -290,7 +346,14 @@ export default function StudioPage() {
           </section>
         )}
         <section ref={preview} className={`card ${styles.previewCard}`}>
-          <h2>Xem trước</h2>
+          <div className={`row between ${styles.heading}`}>
+            <h2>Xem trước</h2>
+            {selected && !reviewer && (
+              <a className="text-action" href="#compose-post">
+                Soạn bài mới
+              </a>
+            )}
+          </div>
           <Notice error={postsError} />
           <PostPicker
             id="selectedPost"
