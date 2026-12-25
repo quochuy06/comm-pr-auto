@@ -1,7 +1,7 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
+import { useId, useRef, useState, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { searchKey } from "@/lib/presentation";
 import styles from "./review.module.css";
 
@@ -11,6 +11,19 @@ interface QueueItem {
   subtitle: string;
   icon: ReactNode;
   detail: ReactNode;
+}
+
+const dateFormat = new Intl.DateTimeFormat("vi-VN", {
+  hour: "2-digit",
+  minute: "2-digit",
+  day: "2-digit",
+  month: "2-digit",
+  year: "2-digit",
+});
+
+export function queueDate(date: string) {
+  const value = new Date(date);
+  return Number.isNaN(value.getTime()) ? "" : dateFormat.format(value);
 }
 
 export function ReviewQueue({
@@ -23,6 +36,7 @@ export function ReviewQueue({
   summary?: (select: (id: string) => void) => ReactNode;
 }) {
   const id = useId();
+  const list = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const search = searchKey(query);
   const matches = search
@@ -54,9 +68,17 @@ export function ReviewQueue({
       const top = panel.getBoundingClientRect().top;
       if (fromSummary || top < 68 || top > window.innerHeight / 2) {
         panel.scrollIntoView({ block: "start" });
-        panel.focus({ preventScroll: true });
       }
+      panel.focus({ preventScroll: true });
     });
+  }
+
+  function returnToList() {
+    const option = list.current?.querySelector<HTMLButtonElement>(
+      'button[aria-pressed="true"]',
+    );
+    option?.scrollIntoView({ block: "center" });
+    option?.focus({ preventScroll: true });
   }
 
   return (
@@ -65,7 +87,8 @@ export function ReviewQueue({
       <div className={styles.queue}>
         <section className={`card ${styles.selector}`}>
           <h2>
-            {title} · {items.length}
+            {title} · {search && `${matches.length}/`}
+            {items.length}
           </h2>
           {(items.length > 5 || query) && (
             <input
@@ -74,10 +97,13 @@ export function ReviewQueue({
               placeholder="Tìm theo nội dung…"
               className={styles.search}
               value={query}
-              onChange={(event) => setQuery(event.currentTarget.value)}
+              onChange={(event) => {
+                setQuery(event.currentTarget.value);
+                if (list.current) list.current.scrollTop = 0;
+              }}
             />
           )}
-          <div className={styles.list}>
+          <div className={styles.list} ref={list}>
             {matches.map((item) => (
               <button
                 className={styles.option}
@@ -112,6 +138,15 @@ export function ReviewQueue({
             hidden={item.id !== current?.id}
             className={styles.detail}
           >
+            {items.length > 1 && item.id === current?.id && (
+              <button
+                type="button"
+                className={styles.returnLink}
+                onClick={returnToList}
+              >
+                <ChevronLeft size={16} aria-hidden="true" /> Về danh sách
+              </button>
+            )}
             {visited.has(item.id) && item.detail}
           </div>
         ))}

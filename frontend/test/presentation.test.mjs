@@ -22,11 +22,15 @@ test("readable document names omit separators, order prefixes and numeric suffix
   assert.equal(displayFileName(original), "Hiên Cà Phê menu và dịch vụ");
   assert.equal(
     displayFileName("01-tri-thức-thương-hiệu.txt"),
-    "tri thức thương hiệu",
+    "Tri thức thương hiệu",
   );
   assert.equal(
     displayFileName("Giờ_mở—cửa--2026-12-24 (2).DOCX"),
     "Giờ mở cửa",
+  );
+  assert.equal(
+    displayFileName("02-faq-chiến-dịch-pr.txt"),
+    "FAQ chiến dịch PR",
   );
   assert.equal(displayFileName("Menu20261224.pdf"), "Menu");
   assert.equal(displayFileName("Bảng-giá-123.docx"), "Bảng giá");

@@ -460,8 +460,8 @@ export default function VideoStudioPage() {
         <p className="notice info">
           Wan 3 · 720p.{" "}
           {options.enabled
-            ? "Tạo từ Studio dùng API tính phí theo thời lượng."
-            : "API tính phí đang tắt."}{" "}
+            ? "Video tạo tại đây được tính phí theo thời lượng."
+            : "Tính năng tạo video trả phí đang tắt."}{" "}
           <a
             href="https://fal.ai/sandbox?models=d9ohpgcregj2ncqltp7g&op=video.text_to_video"
             target="_blank"

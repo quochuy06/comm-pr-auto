@@ -2,29 +2,36 @@ import { useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useResource } from "@/lib/api";
 import { dateTime, Empty, Notice } from "@/components/ui";
-import { cost, latency, number, providerCalls, type Usage } from "./metrics";
+import {
+  cost,
+  latency,
+  modelPurpose,
+  number,
+  providerCalls,
+  type Usage,
+} from "./metrics";
 import styles from "./usage.module.css";
 
 const causes = new Map([
-  ["LOCAL_TIMEOUT", "Ollama quá thời gian chờ"],
-  ["LOCAL_UNAVAILABLE", "Mất kết nối với Ollama"],
-  ["LOCAL_BUSY", "Ollama quá tải"],
-  ["LOCAL_UNAUTHORIZED", "Không xác thực được kết nối với laptop"],
-  ["LOCAL_NOT_CONFIGURED", "Chưa cấu hình kết nối với laptop"],
-  ["LOCAL_INVALID_REQUEST", "Yêu cầu gửi tới Ollama không hợp lệ"],
-  ["LOCAL_INVALID_RESPONSE", "Dữ liệu từ Ollama không hợp lệ"],
-  ["LOCAL_MODEL_MISSING", "Thiếu mô hình trên laptop"],
-  ["LOCAL_INFERENCE_ERROR", "Ollama xử lý thất bại"],
+  ["LOCAL_TIMEOUT", "Máy cá nhân phản hồi quá chậm"],
+  ["LOCAL_UNAVAILABLE", "Mất kết nối với máy cá nhân"],
+  ["LOCAL_BUSY", "Máy cá nhân quá tải"],
+  ["LOCAL_UNAUTHORIZED", "Không có quyền kết nối với máy cá nhân"],
+  ["LOCAL_NOT_CONFIGURED", "Chưa thiết lập kết nối với máy cá nhân"],
+  ["LOCAL_INVALID_REQUEST", "Yêu cầu gửi tới máy cá nhân không hợp lệ"],
+  ["LOCAL_INVALID_RESPONSE", "Dữ liệu từ máy cá nhân không hợp lệ"],
+  ["LOCAL_MODEL_MISSING", "Thiếu mô hình trên máy cá nhân"],
+  ["LOCAL_INFERENCE_ERROR", "Máy cá nhân không xử lý được yêu cầu"],
   ["CLOUD_TIMEOUT", "Gemini quá thời gian chờ"],
   ["CLOUD_UNAVAILABLE", "Không gọi được Gemini"],
   ["CLOUD_INVALID_RESPONSE", "Dữ liệu từ Gemini không hợp lệ"],
 ]);
 
 function Reasons({ title, items }: { title: string; items: Usage["errors"] }) {
+  if (!items.length) return null;
   return (
     <div>
       <h3>{title}</h3>
-      {items.length === 0 && <span className="muted">Không phát sinh</span>}
       {items.map(({ code, count }) => (
         <div className="row between workflow-item" key={code}>
           <div>{causes.get(code) ?? "Lỗi khác"}</div>
@@ -69,11 +76,11 @@ function UsageSummary({ data }: { data: Usage }) {
       <div className="row wrap between">
         <span>
           <i className={styles.local} />
-          Ollama · Máy cá nhân <strong>{number(ollama)}</strong>
+          Máy cá nhân <strong>{number(ollama)}</strong>
         </span>
         <span>
           <i className={styles.cloud} />
-          Gemini · Đám mây <strong>{number(gemini)}</strong>
+          Gemini <strong>{number(gemini)}</strong>
         </span>
       </div>
       <div className={styles.bar} aria-hidden>
@@ -88,9 +95,9 @@ function UsageSummary({ data }: { data: Usage }) {
             key={model.provider + "/" + model.model}
           >
             <div>
-              <strong>{model.model}</strong>
+              <strong>{modelPurpose(model.model)}</strong>
               <span className="muted block">
-                {model.provider === "ollama" ? "Ollama" : "Gemini"}
+                {model.provider === "ollama" ? "Máy cá nhân" : "Đám mây"}
               </span>
             </div>
             <dl>
@@ -122,13 +129,15 @@ function UsageSummary({ data }: { data: Usage }) {
           </div>
         ))}
         <p className="hint">
-          Tính cả lượt tạo vector. Khi xảy ra lỗi, thống kê ghi nhận mô hình đã
-          thử gọi. Chỉ ước tính chi phí khi đủ số token và đơn giá cho mọi lượt
-          trong nhóm.
+          Thống kê gồm cả lượt xử lý dữ liệu tìm kiếm và lượt gặp lỗi. Chỉ ước
+          tính chi phí khi có đủ dữ liệu sử dụng và đơn giá cho mọi lượt trong
+          nhóm.
         </p>
       </details>
       {(data.errors.length > 0 || data.fallbackReasons.length > 0) && (
-        <div className="grid two mt">
+        <div
+          className={`grid mt ${data.errors.length && data.fallbackReasons.length ? "two" : ""}`}
+        >
           <Reasons title="Lượt lỗi theo nguyên nhân" items={data.errors} />
           <Reasons title="Lý do chuyển dự phòng" items={data.fallbackReasons} />
         </div>
@@ -138,7 +147,7 @@ function UsageSummary({ data }: { data: Usage }) {
 }
 
 function Period({ days }: { days: number }) {
-  const { data, loading, error, refresh } = useResource<Usage>(
+  const { data, loading, error, refresh, refreshing } = useResource<Usage>(
     `/ai/usage?days=${days}`,
     60000,
   );
@@ -156,16 +165,25 @@ function Period({ days }: { days: number }) {
     );
   return (
     <>
-      <div className="row between wrap mb">
+      <div className="row mb">
         <span className="muted compact">
-          {dateTime(data.from)} – {dateTime(data.to)}
+          <time dateTime={data.from}>{dateTime(data.from)}</time> –{" "}
+          <time dateTime={data.to}>{dateTime(data.to)}</time>
         </span>
-        <button className="btn secondary small" onClick={refresh}>
-          <RefreshCw size={14} aria-hidden /> Cập nhật thống kê
+        <button
+          type="button"
+          className="icon-button"
+          title="Cập nhật thống kê"
+          aria-label="Cập nhật thống kê"
+          aria-busy={refreshing}
+          disabled={refreshing}
+          onClick={refresh}
+        >
+          <RefreshCw size={17} aria-hidden />
         </button>
       </div>
       {data.totals.calls === 0 ? (
-        <Empty>Chưa ghi nhận lượt gọi Hybrid AI trong khoảng này.</Empty>
+        <Empty>Chưa ghi nhận lượt sử dụng AI trong khoảng này.</Empty>
       ) : (
         <UsageSummary data={data} />
       )}

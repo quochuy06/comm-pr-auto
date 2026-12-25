@@ -1,3 +1,4 @@
+import { SourceText } from "@/components/source-text";
 import { useEffect, useRef, useState } from "react";
 import { displayFileName, sourceLocation } from "@/lib/presentation";
 import { Notice } from "@/components/ui";
@@ -71,6 +72,7 @@ function AnswerResult({
 
   const failed = job.status === "FAILED" || !!result.errorCode;
   const conflict = result.status === "CONFLICT";
+  const issue = result.retrieval?.reason;
   const grounded =
     !failed &&
     job.status === "SUCCEEDED" &&
@@ -97,7 +99,9 @@ function AnswerResult({
               <span className="badge warn">Cần người duyệt</span>
             )}
           </div>
-          <p className="prose-content mt">{result.reply}</p>
+          <p className="prose-content mt">
+            <SourceText text={result.reply} />
+          </p>
         </>
       ) : (
         <div className={failed || conflict ? "notice error" : "notice info"}>
@@ -118,23 +122,23 @@ function AnswerResult({
                 · Phiên bản {source.version}
                 {sourceLocation(source.locator) &&
                   ` · ${sourceLocation(source.locator)}`}
-                <p>{source.excerpt}</p>
+                <p>
+                  <SourceText text={source.excerpt} />
+                </p>
               </li>
             ))}
           </ol>
         </>
       )}
-      <p className="hint prose-content">
-        {result.retrieval?.mode === "HYBRID" &&
-          "Tìm theo từ khóa và ngữ nghĩa. "}
-        {result.retrieval?.mode === "KEYWORD" && "Chỉ tìm theo từ khóa. "}
-        {result.retrieval?.reason === "EMBEDDING_UNAVAILABLE" &&
-          "Tìm kiếm theo ngữ nghĩa đang gián đoạn. "}
-        {result.retrieval?.reason === "NO_CURRENT_VECTORS" &&
-          "Chưa có nguồn đã đồng bộ. "}
-        {result.retrieval?.reason === "PARTIAL_INDEX" &&
-          "Một số đoạn chưa đồng bộ. "}
-      </p>
+      {issue === "EMBEDDING_UNAVAILABLE" && (
+        <p className="hint">Tìm kiếm theo ngữ nghĩa đang gián đoạn.</p>
+      )}
+      {issue === "NO_CURRENT_VECTORS" && (
+        <p className="hint">Chưa có nguồn đã đồng bộ.</p>
+      )}
+      {issue === "PARTIAL_INDEX" && (
+        <p className="hint">Một số đoạn chưa đồng bộ.</p>
+      )}
     </div>
   );
 }

@@ -1,8 +1,8 @@
 "use client";
-import { ShieldCheck } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search, ShieldCheck } from "lucide-react";
 import styles from "../settings.module.css";
 import { useState, useSyncExternalStore } from "react";
-import { displayFileName } from "@/lib/presentation";
+import { displayFileName, searchKey } from "@/lib/presentation";
 import view from "./automation.module.css";
 import { api, send, errorMessage, useResource } from "@/lib/api";
 import { useAuth } from "@/components/shell";
@@ -168,12 +168,12 @@ function ChannelModesSection() {
           </h2>
           <div className={styles.rules}>
             <p>
-              Phản hồi nhạy cảm hoặc có rủi ro cần người duyệt. Thông cáo khủng
-              hoảng luôn cần người duyệt.
+              Phản hồi nhạy cảm, có rủi ro và thông cáo khủng hoảng luôn cần
+              người duyệt.
             </p>
             <p>
-              Mẫu chào cố định có cấu hình riêng. Hệ thống kiểm tra để tránh trả
-              lời trùng.
+              Lời chào có cài đặt riêng. Hệ thống kiểm tra để tránh trả lời
+              trùng.
             </p>
           </div>
         </section>
@@ -209,12 +209,13 @@ function RuleDescription({
   rule: Pick<
     KeywordRule,
     "matchType" | "priority" | "replyText" | "sourceDocId"
-  >;
+  > & { channel?: Channel };
   sources: RuleSource[];
 }) {
   return (
     <>
       <p className="hint">
+        {rule.channel && <>{channelLabel[rule.channel]} · </>}
         {rule.matchType === "WORD" ? "Khớp từ" : "Khớp cụm"} · Ưu tiên{" "}
         {rule.priority}
       </p>
@@ -225,6 +226,8 @@ function RuleDescription({
     </>
   );
 }
+
+const rulesPerPage = 10;
 
 function KeywordRulesSection() {
   const user = useAuth();
@@ -242,6 +245,22 @@ function KeywordRulesSection() {
   );
   const [editing, setEditing] = useState<KeywordRule | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [channel, setChannel] = useState("");
+  const [page, setPage] = useState(0);
+  const needle = searchKey(query);
+  const matches = (rules ?? []).filter((rule) => {
+    if (channel && channel !== rule.channel) return false;
+    if (!needle || searchKey(rule.keywordRaw).includes(needle)) return true;
+    return (
+      rule.sourceDocId &&
+      searchKey(ruleSourceName(rule.sourceDocId, sources)).includes(needle)
+    );
+  });
+  const lastPage = Math.max(0, Math.ceil(matches.length / rulesPerPage) - 1);
+  const currentPage = Math.min(page, lastPage);
+  const start = currentPage * rulesPerPage;
+  const visible = matches.slice(start, start + rulesPerPage);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -393,57 +412,144 @@ function KeywordRulesSection() {
         <Notice error={error || loadError} message={notice} />
         {!editorOpen ? (
           <>
-            <p className="hint mb">
-              Luật không phân biệt chữ hoa, chữ thường và dấu tiếng Việt.
-            </p>
             {loading ? (
               <p>Đang tải danh sách luật…</p>
             ) : !rules?.length ? (
               <Empty>Chưa có luật từ khóa.</Empty>
             ) : (
-              <div className={view.rules}>
-                {rules.map((rule) => (
-                  <article key={rule.id} className={view.rule}>
-                    <div>
-                      <h3>
-                        {rule.keywordRaw}{" "}
-                        <span className={rule.active ? "badge good" : "badge"}>
-                          {rule.active ? "Đang bật" : "Đã tắt"}
-                        </span>
-                      </h3>
-                      <span className="muted compact">
-                        {channelLabel[rule.channel]}
-                      </span>
-                      <RuleDescription rule={rule} sources={sources} />
-                    </div>
-                    {admin && (
-                      <div className="row wrap">
-                        <button
-                          className="btn secondary small"
-                          disabled={busy}
-                          onClick={() => edit(rule)}
-                        >
-                          Sửa
-                        </button>
-                        <button
-                          className="btn secondary small"
-                          disabled={busy}
-                          onClick={() => void toggle(rule)}
-                        >
-                          {rule.active ? "Tắt" : "Bật"}
-                        </button>
-                        <button
-                          className="btn danger small"
-                          disabled={busy}
-                          onClick={() => void remove(rule)}
-                        >
-                          Xóa
-                        </button>
-                      </div>
-                    )}
-                  </article>
-                ))}
-              </div>
+              <>
+                <div className={view.filters}>
+                  <div className={view.search}>
+                    <Search size={17} aria-hidden />
+                    <input
+                      type="search"
+                      aria-label="Tìm từ khóa hoặc tên nguồn"
+                      placeholder="Từ khóa hoặc nguồn"
+                      value={query}
+                      onChange={(event) => {
+                        setQuery(event.target.value);
+                        setPage(0);
+                      }}
+                    />
+                  </div>
+                  <select
+                    aria-label="Lọc luật theo kênh"
+                    value={channel}
+                    onChange={(event) => {
+                      setChannel(event.target.value);
+                      setPage(0);
+                    }}
+                  >
+                    <option value="">Tất cả kênh</option>
+                    {Object.entries(channelLabel).map(([key, name]) => (
+                      <option value={key} key={key}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {needle && documents.data?.nextCursor && (
+                  <button
+                    type="button"
+                    className={styles.link}
+                    disabled={busy}
+                    onClick={loadMore}
+                  >
+                    Tải thêm nguồn để tìm
+                  </button>
+                )}
+                <div className={view.pagination}>
+                  <span role="status">
+                    {lastPage > 0 &&
+                      `${start + 1}–${start + visible.length} / `}
+                    {matches.length} luật
+                  </span>
+                  {lastPage > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        disabled={!currentPage}
+                        aria-label="Trang trước"
+                        onClick={() => setPage(currentPage - 1)}
+                      >
+                        <ChevronLeft size={19} aria-hidden />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        disabled={currentPage === lastPage}
+                        aria-label="Trang sau"
+                        onClick={() => setPage(currentPage + 1)}
+                      >
+                        <ChevronRight size={19} aria-hidden />
+                      </button>
+                    </>
+                  )}
+                </div>
+                {!matches.length ? (
+                  <Empty>
+                    <p>Không có luật phù hợp.</p>
+                    <button
+                      type="button"
+                      className="btn secondary small"
+                      onClick={() => {
+                        setQuery("");
+                        setChannel("");
+                        setPage(0);
+                      }}
+                    >
+                      Xóa bộ lọc
+                    </button>
+                  </Empty>
+                ) : (
+                  <div
+                    className={view.rules}
+                    key={`${currentPage}-${channel}-${needle}`}
+                  >
+                    {visible.map((rule) => (
+                      <article key={rule.id} className={view.rule}>
+                        <div>
+                          <h3>
+                            {rule.keywordRaw}{" "}
+                            <span
+                              className={rule.active ? "badge good" : "badge"}
+                            >
+                              {rule.active ? "Đang bật" : "Đã tắt"}
+                            </span>
+                          </h3>
+                          <RuleDescription rule={rule} sources={sources} />
+                        </div>
+                        {admin && (
+                          <div className="row wrap">
+                            <button
+                              className="btn secondary small"
+                              disabled={busy}
+                              onClick={() => edit(rule)}
+                            >
+                              Sửa
+                            </button>
+                            <button
+                              className="btn secondary small"
+                              disabled={busy}
+                              onClick={() => void toggle(rule)}
+                            >
+                              {rule.active ? "Tắt" : "Bật"}
+                            </button>
+                            <button
+                              className="btn danger small"
+                              disabled={busy}
+                              onClick={() => void remove(rule)}
+                            >
+                              Xóa
+                            </button>
+                          </div>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
             {!admin && (
               <p className="hint mt">
@@ -464,6 +570,9 @@ function KeywordRulesSection() {
                   defaultValue={editing?.keywordRaw ?? ""}
                   placeholder="Ví dụ: giá cà phê sữa"
                 />
+                <p className="hint">
+                  Luật không phân biệt chữ hoa, chữ thường và dấu tiếng Việt.
+                </p>
               </div>
               <div className="grid two">
                 <div className="field">
@@ -957,10 +1066,7 @@ export default function AutomationSettingsPage() {
   if (!opened.includes(active)) setOpened([...opened, active]);
   return (
     <>
-      <PageTitle
-        title="Tự động hóa"
-        description="Quản lý cách trả lời bình luận và tin nhắn trên Facebook."
-      />
+      <PageTitle title="Tự động hóa" />
       <div role="group" aria-label="Cấu hình tự động hóa" className="tabs">
         {sections.map(({ id, label }) => (
           <button

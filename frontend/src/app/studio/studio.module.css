@@ -111,3 +111,24 @@
 .outbox form button {
   margin-top: 8px;
 }
+.copy p,
+.heading h2 {
+  margin: 0;
+}
+.excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+}
+.heading {
+  margin-bottom: 16px;
+}
+.composer {
+  scroll-margin-top: 80px;
+}
+@media (min-width: 861px) {
+  .heading a {
+    display: none;
+  }
+}

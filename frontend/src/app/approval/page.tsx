@@ -3,7 +3,7 @@ import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { Check, FileText, MessageCircle, ShieldAlert } from "lucide-react";
-import { ReviewQueue } from "./review-queue";
+import { queueDate, ReviewQueue } from "./review-queue";
 import styles from "./review.module.css";
 import { useResource, send, errorMessage } from "@/lib/api";
 import { activityDetail } from "@/lib/activity";
@@ -32,6 +32,7 @@ function PostReview({
 }) {
   const [busy, setBusy] = useState(false);
   const [replaceBanner, setReplaceBanner] = useState(false);
+  const reviewReason = activityDetail(post.reviewReason);
   const disabled =
     !canReview ||
     busy ||
@@ -56,8 +57,13 @@ function PostReview({
         <div>
           <h2>{post.headline || post.topic}</h2>
           <small className="muted">
-            {post.campaign?.name || "Bài độc lập"} · {post.platform} ·{" "}
-            {dateTime(post.createdAt)}
+            {[
+              post.campaign?.name || "Bài độc lập",
+              activityDetail(post.platform),
+              dateTime(post.createdAt),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </small>
         </div>
         <Badge value={post.status} />
@@ -96,9 +102,7 @@ function PostReview({
             <span className="muted compact">Rủi ro</span>
             <Badge value={post.risk} />
           </div>
-          <p className="hint mt">
-            {activityDetail(post.reviewReason) || "Chưa có nhận xét chi tiết."}
-          </p>
+          {reviewReason && <p className="hint mt">{reviewReason}</p>}
           <ImageAssessment post={post} refresh={refresh} />
           {post.imagePrompt && (
             <details className="mt">
@@ -214,18 +218,20 @@ function CommentReview({
     <article className="card" id={`comment-${c.id}`}>
       <h2>{c.post?.topic}</h2>
       <div className="row wrap">
-        <strong>{c.author}</strong>
+        <strong>
+          {c.source === "FACEBOOK" ? c.author : "Bình luận mô phỏng"}
+        </strong>
         <Badge value={c.sentiment} />
         <Badge value={c.risk} />
         <Badge value={c.analysisStatus} />
       </div>
       <blockquote className={styles.quote}>{c.text}</blockquote>
-      <p className="hint">
-        {c.source === "FACEBOOK"
-          ? "Facebook · Phản hồi sẽ được gửi công khai sau khi duyệt"
-          : "Mô phỏng"}
-        {c.remoteDeleted ? " · Bình luận đã bị xóa" : ""}
-      </p>
+      {c.source === "FACEBOOK" && (
+        <p className="hint">
+          Facebook · Phản hồi sẽ được gửi công khai sau khi duyệt
+          {c.remoteDeleted ? " · Bình luận đã bị xóa" : ""}
+        </p>
+      )}
       <FacebookReplyDelivery comment={c} refresh={refresh} />
       <Notice error={error} />
       {reason && <p className="hint mb">{reason}</p>}
@@ -300,7 +306,7 @@ function CommentReview({
 export default function ApprovalPage() {
   const posts = useResource<Post[]>("/posts", 6000);
   const comments = useResource<ReviewComment[]>("/comments", 6000);
-  const [tab, setTab] = useState("posts");
+  const [selectedTab, setTab] = useState<"posts" | "comments" | null>(null);
   const user = useAuth();
   const canReview = user?.role === "ADMIN" || user?.role === "REVIEWER";
   const pendingPosts =
@@ -317,12 +323,16 @@ export default function ApprovalPage() {
             c.facebookReply?.status || "",
           )),
     ) || [];
+  // Choose a non-empty queue once. Later polls must not move the reviewer.
+  const tab =
+    selectedTab ??
+    (!posts.loading && !pendingPosts.length && pendingComments.length
+      ? "comments"
+      : "posts");
+  if (!selectedTab && !posts.loading && !comments.loading) setTab(tab);
   return (
     <>
-      <PageTitle
-        title="Hàng đợi duyệt"
-        description="Kiểm tra bài viết và phản hồi trước khi duyệt."
-      />
+      <PageTitle title="Hàng đợi duyệt" />
       <Notice error={posts.error || comments.error} />
       <div className="tabs">
         <button
@@ -352,7 +362,7 @@ export default function ApprovalPage() {
             items={pendingPosts.map((p) => ({
               id: p.id,
               title: p.headline || p.topic,
-              subtitle: `${p.status === "DRAFT" ? "Đang soạn" : "Chờ duyệt"} · ${dateTime(p.createdAt)}`,
+              subtitle: `${p.status === "DRAFT" ? "Đang soạn" : "Chờ duyệt"} · ${queueDate(p.createdAt)}`,
               icon: p.bannerUrl ? (
                 <Image
                   src={p.bannerUrl}
@@ -411,8 +421,10 @@ export default function ApprovalPage() {
                   ? label(c.facebookReply.status)
                   : c.analysisStatus === "FAILED"
                     ? "Lỗi phân tích"
-                    : c.author,
-                dateTime(c.createdAt),
+                    : c.source === "FACEBOOK"
+                      ? c.author
+                      : "Chờ duyệt",
+                queueDate(c.createdAt),
               ].join(" · "),
               detail: (
                 <CommentReview

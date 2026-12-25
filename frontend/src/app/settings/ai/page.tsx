@@ -5,6 +5,8 @@ import { RefreshCw, ArrowRight, ChartColumn } from "lucide-react";
 import { useResource } from "@/lib/api";
 import { Notice, PageTitle } from "@/components/ui";
 import { UsageDashboard } from "./usage";
+import { modelPurpose } from "./metrics";
+import styles from "./usage.module.css";
 
 type AIStatus = {
   provider: "ollama" | "gemini";
@@ -17,59 +19,88 @@ type AIStatus = {
 
 const errors: Record<string, string> = {
   LOCAL_UNAVAILABLE:
-    "Không kết nối được với laptop. Kiểm tra Ollama và đường truyền riêng.",
-  LOCAL_TIMEOUT:
-    "Laptop không phản hồi kịp. Kiểm tra tải trên máy rồi thử lại.",
+    "Không kết nối được với máy cá nhân. Hãy kiểm tra dịch vụ AI và đường truyền.",
+  LOCAL_TIMEOUT: "Máy cá nhân phản hồi chậm. Hãy thử lại sau.",
   LOCAL_UNAUTHORIZED:
-    "Xác thực thất bại. Quản trị viên cần kiểm tra khóa kết nối với laptop.",
-  LOCAL_NOT_CONFIGURED: "Máy chủ chưa cấu hình kết nối với laptop.",
-  LOCAL_INVALID_RESPONSE: "Dịch vụ trên laptop trả về dữ liệu không hợp lệ.",
+    "Quản trị viên cần kiểm tra lại quyền kết nối với máy cá nhân.",
+  LOCAL_NOT_CONFIGURED: "Chưa thiết lập kết nối với máy cá nhân.",
+  LOCAL_INVALID_RESPONSE: "Dịch vụ AI trả về dữ liệu không hợp lệ.",
   LOCAL_MODEL_MISSING:
-    "Laptop còn thiếu mô hình hoặc phiên bản BGE-M3 chưa đúng. Hãy kiểm tra các mô hình đã cài trong Ollama.",
-  LOCAL_BUSY: "Laptop đang bận. Vui lòng kiểm tra lại sau.",
+    "Một hoặc nhiều mô hình chưa sẵn sàng. Hãy kiểm tra bản cài đặt trên máy cá nhân.",
+  LOCAL_BUSY: "Máy cá nhân đang bận. Hãy thử lại sau.",
   LOCAL_INFERENCE_ERROR:
-    "Ollama không xử lý được yêu cầu. Kiểm tra dịch vụ trên laptop.",
+    "Dịch vụ AI trên máy cá nhân không xử lý được yêu cầu.",
 };
 
 function LocalModels({ status }: { status: AIStatus }) {
-  const { errorCode, models, latencyMs } = status;
+  const { errorCode, models, latencyMs, provider, allowCloud, timeoutMs } =
+    status;
   const verified = !errorCode || errorCode === "LOCAL_MODEL_MISSING";
   return (
-    <section className="card">
-      <h2>Ollama trên laptop</h2>
+    <section className={`card ${styles.status}`}>
+      <div className="row wrap between">
+        <h2>AI trên máy cá nhân</h2>
+        <Link className="text-action" href="/knowledge/documents#embeddings">
+          Xem nguồn tri thức <ArrowRight size={16} aria-hidden />
+        </Link>
+      </div>
       {errorCode && (
-        <Notice error={errors[errorCode] || "Không kiểm tra được Ollama."} />
+        <Notice
+          error={errors[errorCode] || "Không kiểm tra được dịch vụ AI."}
+        />
       )}
-      {models.map(({ name, ready }) => (
-        <div className="workflow-item row wrap between" key={name}>
-          <div>
-            <strong>{name}</strong>
-            <div className="muted">
-              {name === "bge-m3"
-                ? "Tìm kiếm theo ngữ nghĩa"
-                : "Phân loại và soạn phản hồi"}
-            </div>
+      <div className={styles.functions} aria-live="polite">
+        {models.map(({ name, ready }) => (
+          <div key={name}>
+            <strong>{modelPurpose(name)}</strong>
+            {!verified ? (
+              <span className="badge warn">Chưa xác minh</span>
+            ) : ready ? (
+              <span className="badge good">Sẵn sàng</span>
+            ) : (
+              <span className="badge danger">Chưa sẵn sàng</span>
+            )}
           </div>
-          {!verified ? (
-            <span className="badge warn">Chưa xác minh</span>
-          ) : ready ? (
-            <span className="badge good">Sẵn sàng</span>
-          ) : (
-            <span className="badge danger">Chưa sẵn sàng</span>
-          )}
-        </div>
-      ))}
-      {verified && (
-        <p className="hint">
-          Thời gian kiểm tra · {latencyMs.toLocaleString("vi-VN")} ms
-        </p>
+        ))}
+      </div>
+      {provider === "gemini" && !allowCloud && (
+        <Notice error="Gemini đang được ưu tiên nhưng chưa được cấp quyền hoặc chưa thiết lập kết nối. Câu hỏi cần người xử lý." />
       )}
+      <p className="hint">Nếu AI gặp lỗi, phản hồi cần người duyệt.</p>
+      <details>
+        <summary>Thiết lập hỏi đáp và kết nối</summary>
+        <dl className={styles.config}>
+          <div>
+            <dt>Ưu tiên trả lời bằng</dt>
+            <dd>{provider === "ollama" ? "Máy cá nhân" : "Gemini"}</dd>
+          </div>
+          <div>
+            <dt>Thời gian chờ máy cá nhân</dt>
+            <dd>{(timeoutMs / 1000).toLocaleString("vi-VN")} giây</dd>
+          </div>
+          {verified && (
+            <div>
+              <dt>Thời gian kiểm tra kết nối</dt>
+              <dd>{latencyMs.toLocaleString("vi-VN")} ms</dd>
+            </div>
+          )}
+          <div>
+            <dt>Gemini trên đám mây</dt>
+            <dd>{allowCloud ? "Có điều kiện" : "Đã tắt"}</dd>
+          </div>
+        </dl>
+        <p className="hint">
+          {allowCloud
+            ? "Chỉ câu hỏi được phép mới dùng Gemini. Trang này chỉ kiểm tra kết nối với máy cá nhân."
+            : "Câu hỏi trong mục hỏi đáp không được chuyển đến Gemini."}
+        </p>
+      </details>
     </section>
   );
 }
 
 export default function AIStatusPage() {
-  const { data, error, loading, refresh } = useResource<AIStatus>(
+  const { data, error, loading, refreshing, refresh } = useResource<AIStatus>(
     "/ai/status",
     15000,
   );
@@ -83,7 +114,8 @@ export default function AIStatusPage() {
           <button
             type="button"
             className="btn secondary"
-            disabled={loading}
+            disabled={loading || refreshing}
+            aria-busy={refreshing}
             onClick={refresh}
           >
             <RefreshCw size={16} aria-hidden /> Kiểm tra lại
@@ -91,51 +123,13 @@ export default function AIStatusPage() {
         </div>
       </PageTitle>
       {loading ? (
-        <p role="status">Đang kiểm tra kết nối với laptop…</p>
+        <p role="status">Đang kiểm tra kết nối với máy cá nhân…</p>
       ) : error || !data ? (
         <Notice
           error={error || "Không đọc được trạng thái AI. Hãy kiểm tra lại."}
         />
       ) : (
-        <div className="grid two" aria-live="polite">
-          <LocalModels status={data} />
-          <section className="card">
-            <h2>Cấu hình máy chủ</h2>
-            <div className="row wrap between">
-              <span>Mô hình ưu tiên cho hỏi đáp</span>
-              <strong>
-                {data.provider === "ollama" ? "Qwen3 4B Instruct" : "Gemini"}
-              </strong>
-            </div>
-            <div className="row wrap between workflow-item">
-              <span>Thời gian chờ trên laptop</span>
-              <strong>
-                {(data.timeoutMs / 1000).toLocaleString("vi-VN")} giây
-              </strong>
-            </div>
-            <div className="row wrap between workflow-item">
-              <span>Gemini trên đám mây</span>
-              <span className="badge">
-                {data.allowCloud ? "Có điều kiện" : "Đã tắt"}
-              </span>
-            </div>
-            {data.provider === "gemini" && !data.allowCloud && (
-              <Notice error="Máy chủ chọn Gemini nhưng chưa cho phép dùng đám mây hoặc thiếu khóa API. Yêu cầu hỏi đáp cần người xử lý." />
-            )}
-            <p className="hint">
-              {data.allowCloud
-                ? "Chỉ yêu cầu hỏi đáp được cấp phép mới có thể dùng Gemini. Trang này không kiểm tra kết nối với Gemini."
-                : "Hybrid AI không chuyển nội dung sang Gemini. Các quy trình n8n khác có cấu hình riêng."}
-            </p>
-            <p className="mt">Nếu AI gặp lỗi, phản hồi cần người duyệt.</p>
-            <Link
-              className="btn secondary"
-              href="/knowledge/documents#embeddings"
-            >
-              Xem nguồn tri thức <ArrowRight size={16} aria-hidden />
-            </Link>
-          </section>
-        </div>
+        <LocalModels status={data} />
       )}
       <UsageDashboard />
     </>

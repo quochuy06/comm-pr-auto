@@ -10,7 +10,13 @@ export function displayFileName(value: string): string {
     .replace(/(?:\.\d{6,}|(?<=\p{L})\d{6,})$/u, "")
     .replace(/(?: (?:\d+|\(\d+\)))+$/, "")
     .trim();
-  return title || "Tài liệu";
+  return title
+    ? title
+        .replace(/^\p{Ll}/u, (letter) => letter.toLocaleUpperCase("vi-VN"))
+        .replace(/(?<!\p{L})(?:faq|pr)(?!\p{L})/giu, (word) =>
+          word.toUpperCase(),
+        )
+    : "Tài liệu";
 }
 
 // Also match the original filename if the user pastes it or searches by its date.

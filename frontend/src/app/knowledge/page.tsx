@@ -1,7 +1,9 @@
 "use client";
+import { SourceText } from "@/components/source-text";
 import Link from "next/link";
 import {
   Archive,
+  ArrowLeft,
   BookOpen,
   ChevronRight,
   Files,
@@ -9,7 +11,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import styles from "./knowledge.module.css";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { displayFileName, fileSearchKey, searchKey } from "@/lib/presentation";
 import { api, send, errorMessage, useResource } from "@/lib/api";
 import { useAuth } from "@/components/shell";
@@ -53,10 +55,84 @@ const labels: Record<string, string> = {
   APPROVED: "Đã duyệt",
   REJECTED: "Từ chối",
 };
+
+function SourceList({
+  sources,
+  selectedId,
+  busy,
+  onOpen,
+}: {
+  sources: Document[];
+  selectedId?: string;
+  busy: boolean;
+  onOpen: (id: string, trigger: HTMLButtonElement) => Promise<void>;
+}) {
+  return (
+    <ul className={styles.list}>
+      {sources.map((doc) => {
+        const version = doc.versions[0];
+        const active = !!doc.activeVersionId && !doc.archivedAt;
+        const status = labels[version?.status] || "Chưa có phiên bản";
+        return (
+          <li key={doc.id}>
+            <button
+              type="button"
+              className={styles.entry}
+              aria-current={selectedId === doc.id}
+              disabled={busy}
+              onClick={(event) => void onOpen(doc.id, event.currentTarget)}
+            >
+              <span className={styles.icon}>
+                {doc.kind === "FAQ" ? (
+                  <BookOpen size={18} aria-hidden />
+                ) : (
+                  <Files size={18} aria-hidden />
+                )}
+              </span>
+              <span>
+                <strong>{sourceName(doc)}</strong>
+                <span className={styles.meta}>
+                  {version && <span>Phiên bản {version.version}</span>}
+                  {doc.archivedAt ? (
+                    <span>Đã lưu trữ</span>
+                  ) : (
+                    <>
+                      <span
+                        className={`badge ${version?.status === "APPROVED" ? "good" : version?.status === "PENDING_APPROVAL" ? "warn" : version?.status === "REJECTED" ? "danger" : ""}`}
+                      >
+                        {status}
+                      </span>
+                      {active ? (
+                        <span className={styles.active}>
+                          {version?.id === doc.activeVersionId
+                            ? "Đang dùng"
+                            : "Đang dùng bản trước"}
+                        </span>
+                      ) : (
+                        <span>Chưa dùng</span>
+                      )}
+                    </>
+                  )}
+                </span>
+              </span>
+              <ChevronRight size={18} aria-hidden />
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export default function KnowledgePage() {
   const [kind, setKind] = useState<Kind>("FAQ");
   const [query, setQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
+  const [reading, setReading] = useState(false);
+  const sourceList = useRef<HTMLDivElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const listOffset = useRef(0);
   const isFaq = kind === "FAQ";
   const user = useAuth(),
     writable = user?.role === "ADMIN" || user?.role === "EDITOR",
@@ -83,13 +159,39 @@ export default function KnowledgePage() {
     ) ?? [];
   const current = items.filter((doc) => !doc.archivedAt);
   const archived = items.filter((doc) => doc.archivedAt);
+  // Only the narrow layout switches panes. Keep the desktop panes independent.
+  useLayoutEffect(() => {
+    if (!opener.current || !window.matchMedia("(max-width: 880px)").matches)
+      return;
+    if (reading) {
+      back.current?.focus({ preventScroll: true });
+      back.current?.scrollIntoView({ block: "nearest" });
+    } else {
+      if (sourceList.current) sourceList.current.scrollTop = listOffset.current;
+      const trigger = opener.current.isConnected
+        ? opener.current
+        : sourceList.current;
+      trigger?.focus({ preventScroll: true });
+      trigger?.scrollIntoView({ block: "nearest" });
+      opener.current = null;
+    }
+  }, [reading]);
+  function showDetails(trigger: HTMLButtonElement) {
+    opener.current = trigger;
+    listOffset.current = sourceList.current?.scrollTop ?? 0;
+    setReading(true);
+  }
   function resetSelection() {
     setSelected(null);
     setBody(blank);
     setError("");
     setNotice("");
   }
-  async function open(id: string) {
+  async function open(id: string, trigger?: HTMLButtonElement) {
+    if (trigger && selected?.id === id && !reading) {
+      showDetails(trigger);
+      return;
+    }
     setBusy(true);
     resetSelection();
     try {
@@ -98,6 +200,7 @@ export default function KnowledgePage() {
         throw new Error("Nguồn đã thay đổi. Hãy tải lại danh sách.");
       setSelected(doc);
       setBody(faqFields(doc));
+      if (trigger) showDetails(trigger);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -127,69 +230,10 @@ export default function KnowledgePage() {
       setBusy(false);
     }
   }
-  function renderSources(sources: Document[]) {
-    return (
-      <ul className={styles.list}>
-        {sources.map((doc) => {
-          const version = doc.versions[0];
-          const active = !!doc.activeVersionId && !doc.archivedAt;
-          const status = labels[version?.status] || "Chưa có phiên bản";
-          return (
-            <li key={doc.id}>
-              <button
-                type="button"
-                className={styles.entry}
-                aria-current={selected?.id === doc.id}
-                disabled={busy}
-                onClick={() => void open(doc.id)}
-              >
-                <span className={styles.icon}>
-                  {isFaq ? (
-                    <BookOpen size={18} aria-hidden />
-                  ) : (
-                    <Files size={18} aria-hidden />
-                  )}
-                </span>
-                <span>
-                  <strong>{sourceName(doc)}</strong>
-                  <span className={styles.meta}>
-                    {version && <span>Phiên bản {version.version}</span>}
-                    {doc.archivedAt ? (
-                      <span>Đã lưu trữ</span>
-                    ) : (
-                      <>
-                        <span
-                          className={`badge ${version?.status === "APPROVED" ? "good" : version?.status === "PENDING_APPROVAL" ? "warn" : version?.status === "REJECTED" ? "danger" : ""}`}
-                        >
-                          {status}
-                        </span>
-                        {active ? (
-                          <span className={styles.active}>
-                            {version?.id === doc.activeVersionId
-                              ? "Đang dùng"
-                              : "Đang dùng bản trước"}
-                          </span>
-                        ) : (
-                          <span>Chưa dùng</span>
-                        )}
-                      </>
-                    )}
-                  </span>
-                </span>
-                <ChevronRight size={18} aria-hidden />
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    );
-  }
+
   return (
     <>
-      <PageTitle
-        title="Tri thức thương hiệu"
-        description="Quản lý nguồn thông tin dùng để soạn phản hồi."
-      >
+      <PageTitle title="Tri thức thương hiệu">
         <div className="row wrap">
           <Link
             className="btn secondary"
@@ -205,7 +249,9 @@ export default function KnowledgePage() {
         </div>
       </PageTitle>
       <Notice error={error || loadError} message={notice} />
-      <div className={styles.columns}>
+      <div
+        className={`${styles.columns} ${reading ? styles.reading : styles.browsing}`}
+      >
         <section className={`card ${styles.panel}`} aria-busy={loading}>
           <div className="row between wrap">
             <h2>Nguồn tri thức</h2>
@@ -236,6 +282,7 @@ export default function KnowledgePage() {
                 onClick={() => {
                   if (kind === type) return;
                   resetSelection();
+                  setReading(false);
                   setShowArchived(false);
                   setQuery("");
                   setKind(type);
@@ -259,6 +306,7 @@ export default function KnowledgePage() {
             onChange={(e) => setQuery(e.target.value)}
           />
           <div
+            ref={sourceList}
             key={kind + query}
             className={styles.scrollArea}
             role="region"
@@ -278,7 +326,12 @@ export default function KnowledgePage() {
             ) : (
               <>
                 {current.length ? (
-                  renderSources(current)
+                  <SourceList
+                    sources={current}
+                    selectedId={selected?.id}
+                    busy={busy}
+                    onOpen={open}
+                  />
                 ) : (
                   <p className="muted">
                     Tất cả nguồn trong danh sách đã được lưu trữ.
@@ -296,7 +349,14 @@ export default function KnowledgePage() {
                       Đã lưu trữ ({archived.length})
                       <ChevronRight size={16} aria-hidden />
                     </button>
-                    {showArchived && renderSources(archived)}
+                    {showArchived && (
+                      <SourceList
+                        sources={archived}
+                        selectedId={selected?.id}
+                        busy={busy}
+                        onOpen={open}
+                      />
+                    )}
                   </>
                 )}
               </>
@@ -311,7 +371,10 @@ export default function KnowledgePage() {
             <button
               className={styles.reload}
               disabled={busy}
-              onClick={resetSelection}
+              onClick={(event) => {
+                if (selected || reading) resetSelection();
+                showDetails(event.currentTarget);
+              }}
             >
               <Plus size={18} aria-hidden />
               Thêm FAQ
@@ -319,6 +382,16 @@ export default function KnowledgePage() {
           )}
         </section>
         <section className={`card ${styles.panel}`} aria-busy={busy}>
+          <button
+            ref={back}
+            className={`${styles.reload} ${styles.back}`}
+            type="button"
+            disabled={busy}
+            onClick={() => setReading(false)}
+          >
+            <ArrowLeft size={17} aria-hidden />
+            Danh sách nguồn
+          </button>
           <div className="row between wrap">
             <h2>
               {isFaq
@@ -357,9 +430,6 @@ export default function KnowledgePage() {
                 Chỉ biên tập viên và quản trị viên được sửa FAQ.
               </p>
             )}
-            {!isFaq && latest && (
-              <p className="hint">Để sửa nội dung, hãy tải lên tệp mới.</p>
-            )}
             {!isFaq && selected && !latest && (
               <p className="notice info">
                 Chưa có nội dung trích xuất. Kiểm tra tệp trong mục Tài liệu
@@ -371,7 +441,7 @@ export default function KnowledgePage() {
                 Tài liệu đã lưu trữ và không được dùng làm nguồn.
               </p>
             )}
-            {isFaq && (
+            {isFaq && (selected || writable) && (
               <form
                 key={selected?.id || "new"}
                 onSubmit={async (event) => {
@@ -429,18 +499,20 @@ export default function KnowledgePage() {
                       />
                     </div>
                   ))}
-                  <p className="notice info">
-                    Chỉ phiên bản đã duyệt và đang hoạt động mới được dùng làm
-                    nguồn trả lời.
-                  </p>
                   {writable && (
-                    <button className="btn" type="submit">
-                      {busy
-                        ? "Đang xử lý…"
-                        : selected
-                          ? "Lưu thành phiên bản nháp mới"
-                          : "Lưu FAQ nháp"}
-                    </button>
+                    <>
+                      <p className="hint mb">
+                        Chỉ bản đã duyệt và còn hiệu lực mới được dùng để trả
+                        lời.
+                      </p>
+                      <button className="btn" type="submit">
+                        {busy
+                          ? "Đang xử lý…"
+                          : selected
+                            ? "Lưu bản nháp mới"
+                            : "Lưu FAQ nháp"}
+                      </button>
+                    </>
                   )}
                 </fieldset>
               </form>
@@ -483,13 +555,13 @@ export default function KnowledgePage() {
                     onClick={() => {
                       if (
                         window.confirm(
-                          "Lưu trữ nguồn = loại tài liệu khỏi nguồn tri thức (không dùng để trả lời). Tiếp tục?",
+                          "Sau khi lưu trữ, tài liệu sẽ ngừng được dùng để trả lời. Tiếp tục?",
                         )
                       )
                         void act("archive");
                     }}
                   >
-                    Lưu trữ nguồn (không dùng làm nguồn)
+                    Lưu trữ nguồn
                   </button>
                 )}
               </div>
@@ -510,26 +582,28 @@ export default function KnowledgePage() {
             {selected && latest && (
               <>
                 <hr className="divider" />
-                <h3>Lịch sử và nguồn đã lưu</h3>
-                <p className="muted">
-                  {isFaq
-                    ? "Thao tác duyệt áp dụng cho nội dung đã lưu. Hãy lưu thay đổi thành phiên bản mới trước khi gửi duyệt."
-                    : "Kiểm tra các đoạn đã trích xuất trước khi duyệt tệp. Chỉ phiên bản đang hoạt động được dùng để trả lời."}
-                </p>
+                <h3>{isFaq ? "Lịch sử phiên bản" : "Nội dung tệp"}</h3>
+                {latest.status === "PENDING_APPROVAL" && reviewer && (
+                  <p className="hint">
+                    {isFaq
+                      ? "Thao tác duyệt chỉ áp dụng cho nội dung đã lưu."
+                      : "Kiểm tra các đoạn trích trước khi duyệt tệp."}
+                  </p>
+                )}
                 {selected.versions.map((v) => (
                   <article key={v.id} className={styles.record}>
                     <strong>
                       Phiên bản {v.version} ·{" "}
                       {labels[v.status] || "Chưa xác định"}
-                      {selected.activeVersionId === v.id
-                        ? " · Nguồn đang hoạt động"
-                        : ""}
+                      {selected.activeVersionId === v.id ? " · Đang dùng" : ""}
                     </strong>
                     {isFaq ? (
                       <>
                         <h4>{v.body.title}</h4>
                         <p className="prose-content">{v.body.question}</p>
-                        <p className="prose-content">{v.body.answer}</p>
+                        <p className="prose-content">
+                          <SourceText text={v.body.answer} />
+                        </p>
                       </>
                     ) : (
                       <details
@@ -542,7 +616,9 @@ export default function KnowledgePage() {
                         {v.chunks.map((chunk, index) => (
                           <div key={chunk.id}>
                             <small className="muted">Đoạn {index + 1}</small>
-                            <p className="prose-content">{chunk.text}</p>
+                            <p className="prose-content">
+                              <SourceText text={chunk.text} />
+                            </p>
                           </div>
                         ))}
                       </details>

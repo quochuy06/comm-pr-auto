@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowRight, RefreshCw } from "lucide-react";
+import { ArrowRight, ExternalLink, RefreshCw } from "lucide-react";
+import styles from "./facebook.module.css";
 import { displayError } from "@/lib/presentation";
 import { useAuth } from "@/components/shell";
 import { useResource, send, errorMessage } from "@/lib/api";
@@ -21,6 +22,12 @@ export function FacebookPostControls({
   const s = post.schedule;
   if (s?.target !== "FACEBOOK") return null;
   const snapshot = s.metricSnapshots?.[0];
+  const metrics = [
+    ["Cảm xúc", snapshot?.metrics.reactions],
+    ["Bình luận", snapshot?.metrics.comments],
+    ["Chia sẻ", snapshot?.metrics.shares],
+    ["Lượt xem", snapshot?.metrics.views],
+  ] as const;
   async function sync(kind: string) {
     setBusy(true);
     setError("");
@@ -34,44 +41,43 @@ export function FacebookPostControls({
     }
   }
   return (
-    <section className="notice info mt">
-      <strong>Facebook</strong>
-      {s.permalink && (
-        <>
-          {" "}
-          ·{" "}
-          <a href={s.permalink} target="_blank" rel="noreferrer">
-            Xem bài trên Facebook
-          </a>
-        </>
+    <section className={styles.insights} aria-label="Thống kê Facebook">
+      {s.permalink ? (
+        <a href={s.permalink} target="_blank" rel="noreferrer">
+          Xem bài trên Facebook <ExternalLink size={15} aria-hidden />
+        </a>
+      ) : (
+        <strong>Thống kê Facebook</strong>
       )}
-      <p className="hint">
-        Đồng bộ bình luận gần nhất ·{" "}
-        {s.commentsSyncedAt ? dateTime(s.commentsSyncedAt) : "Chưa đồng bộ"}.
-      </p>
-      <Notice error={error || s.commentSyncError || ""} />
       {snapshot && (
-        <div className="mt">
-          <p>
-            Cảm xúc:{" "}
-            <strong>{snapshot.metrics.reactions ?? "Chưa có dữ liệu"}</strong> ·
-            Bình luận:{" "}
-            <strong>{snapshot.metrics.comments ?? "Chưa có dữ liệu"}</strong> ·
-            Chia sẻ:{" "}
-            <strong>{snapshot.metrics.shares ?? "Chưa có dữ liệu"}</strong> ·
-            Lượt xem:{" "}
-            <strong>{snapshot.metrics.views ?? "Chưa có dữ liệu"}</strong>
-          </p>
+        <>
+          <dl className={styles.metrics}>
+            {metrics.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value?.toLocaleString("vi-VN") ?? "—"}</dd>
+              </div>
+            ))}
+          </dl>
           <p className="hint">
-            Thu thập: {dateTime(snapshot.capturedAt)}. {snapshot.metrics.note}
+            Số liệu tích lũy đến {dateTime(snapshot.capturedAt)}
+            {metrics.some(([, value]) => value == null) && (
+              <span className="block">— Chưa có số liệu từ Facebook</span>
+            )}
           </p>
           {snapshot.metrics.insightsError && (
             <p className="hint">
               Thống kê · {displayError(snapshot.metrics.insightsError)}
             </p>
           )}
-        </div>
+        </>
       )}
+      <p className="hint">
+        {s.commentsSyncedAt
+          ? `Đồng bộ bình luận lúc ${dateTime(s.commentsSyncedAt)}`
+          : "Chưa đồng bộ bình luận"}
+      </p>
+      <Notice error={error || s.commentSyncError || ""} />
       {(user?.role === "ADMIN" || user?.role === "REVIEWER") && (
         <div className="row wrap mt">
           <button
@@ -255,7 +261,7 @@ const greetings: Record<string, string> = {
   SENT: "Đã gửi",
   FAILED: "Gửi thất bại",
   UNCERTAIN: "Cần kiểm tra hộp thư trước khi gửi lại",
-  SKIPPED: "Bỏ qua lời chào lặp",
+  SKIPPED: "Đã bỏ qua lời chào",
   HUMAN: "Cần người phụ trách",
   CANCELLED: "Đã hủy",
 };
@@ -319,18 +325,29 @@ function MessengerHistory() {
         <p className="hint">Chưa có tin nhắn mới thuộc luồng tự động.</p>
       )}
       {history.data?.slice(0, limit).map((message) => (
-        <div className="comment" key={message.id}>
-          <strong>
-            {message.senderName} ·{" "}
-            {greetings[message.status] || "Chưa rõ trạng thái gửi"}
-          </strong>
-          <p className="hint">{dateTime(message.incomingAt)}</p>
+        <details className={styles.greeting} key={message.id}>
+          <summary>
+            {message.senderName && !/^[\d_]+$/.test(message.senderName)
+              ? message.senderName
+              : "Người nhắn"}
+            <small>
+              {greetings[message.status] || "Chưa rõ trạng thái gửi"} ·{" "}
+              {dateTime(message.incomingAt)}
+            </small>
+          </summary>
           <p className="prose-content">
             {message.incomingText || "Tin nhắn không có văn bản"}
           </p>
-          {message.replyText && <p className="reply">{message.replyText}</p>}
-          <Notice error={message.error ?? ""} />
-        </div>
+          {message.replyText && message.status !== "SKIPPED" && (
+            <p className="reply">{message.replyText}</p>
+          )}
+          {message.error &&
+            (["SKIPPED", "HUMAN", "CANCELLED"].includes(message.status) ? (
+              <p className="hint">{displayError(message.error)}</p>
+            ) : (
+              <Notice error={message.error} />
+            ))}
+        </details>
       ))}
       {(history.data?.length ?? 0) > limit && (
         <button
