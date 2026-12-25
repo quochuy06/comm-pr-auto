@@ -8,15 +8,17 @@ function fixture(t) {
   process.env = { ...old, REPLY_ADVICE_ENABLED: "true", BACKGROUND_JOBS_ENABLED: "true",
     FACEBOOK_PAGE_ID: "123", FACEBOOK_PAGE_ACCESS_TOKEN: "test-only", FACEBOOK_GRAPH_API_VERSION: "v23.0" };
   t.after(() => { process.env = old; });
-  const state = { rows: [], pending: null, jobs: [], analysis: "PENDING", calls: [] };
+  const state = { rows: [], pending: null, jobs: [], analysis: "PENDING", calls: [], scans: 0 };
   const db = {
     automationChannel: { findMany: async ({ where }) => {
       state.scope = where;
-      return [{ channel: "MESSENGER", version: 1, updatedAt: new Date() }];
+      state.scans++;
+      return ["MESSENGER", "COMMENT"].map(channel => ({ channel, version: 1, updatedAt: new Date() }));
     } },
     replyDecision: { findFirst: async ({ where }) => {
       state.sendScope = where;
-      return state.pending;
+      if (state.pending && where.channel.in.includes(state.pending.channel)) return state.pending;
+      return null;
     } },
     adviceInbound: { findMany: async () => state.rows.slice(), findFirst: async () => state.other },
     workflowJob: { findMany: async () => state.jobs },
@@ -61,7 +63,7 @@ test("a Messenger webhook wakes the worker after commit and ready steps need no 
   await f.start({
     classifyAdvice: async () => { calls.push(committed ? "classify" : "too early"); row.stage = "ROUTE"; },
     routeAdvice: async () => { calls.push("route"); row.stage = "REVIEW"; },
-    gateAdvice: async () => { calls.push("gate"); f.rows = []; f.pending = { id: "approved" }; },
+    gateAdvice: async () => { calls.push("gate"); f.rows = []; f.pending = { id: "approved", channel: "MESSENGER" }; },
     sendAdvice: async () => { calls.push("send"); f.pending = null; },
   });
   await processFacebookEvents(f.db, { client: {
@@ -73,7 +75,7 @@ test("a Messenger webhook wakes the worker after commit and ready steps need no 
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(calls, ["classify", "route", "gate", "send"]);
   await f.stop();
-  f.pending = { id: "after-stop" };
+  f.pending = { id: "after-stop", channel: "MESSENGER" };
   wakeAdviceWorker(f.db);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.length, 4);
@@ -109,7 +111,7 @@ test("AUTO worker serializes a tick, scopes by Page and version, and only sends 
   await f.tick();
   f.jobs = [];
   await f.tick();
-  f.pending = { id: "decision" };
+  f.pending = { id: "decision", channel: "MESSENGER" };
   await f.tick();
   await f.stop();
   await f.tick();
@@ -141,4 +143,79 @@ test("a full batch of unprocessed comments does not stall Messenger", async t =>
   f.other = { id: "inbox", stage: "CLASSIFY", channel: "MESSENGER" };
   await f.start();
   assert.deepEqual(f.calls, [["classifyAdvice", "inbox", "MESSENGER"]]);
+});
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test("a slow Meta comment does not block Messenger, double-send, spin or outlive stop", async t => {
+  const f = fixture(t);
+  const comment = Promise.withResolvers(), message = Promise.withResolvers();
+  const row = { id: "new", channel: "MESSENGER", stage: "CLASSIFY" };
+  f.pending = { id: "slow-comment", channel: "COMMENT" };
+  const first = f.start({
+    classifyAdvice: async (_, id) => { f.calls.push(id); row.stage = "ROUTE"; },
+    routeAdvice: async () => { f.calls.push("route"); row.stage = "REVIEW"; },
+    gateAdvice: async () => {
+      f.calls.push("gate");
+      f.rows = [];
+      f.pending = { id: "new-message", channel: "MESSENGER" };
+    },
+    sendAdvice: async (_, id) => {
+      f.calls.push(id);
+      if (id === "slow-comment") {
+        f.pending = { id: "second-comment", channel: "COMMENT" };
+        await comment.promise;
+      } else {
+        f.pending = { id: "second-message", channel: "MESSENGER" };
+        await message.promise;
+      }
+    },
+  });
+  try {
+    await settle();
+    assert.deepEqual(f.calls, ["slow-comment"]);
+    f.rows = [{ id: "next-comment", channel: "COMMENT", stage: "COMMENT_TRIAGE", commentId: "c" }, row];
+    f.analysis = "DONE";
+    wakeAdviceWorker(f.db);
+    await settle();
+    assert.deepEqual(f.calls, ["slow-comment", "new", "route", "gate", "new-message"]);
+    const scans = f.scans;
+    wakeAdviceWorker(f.db);
+    void f.tick();
+    await settle();
+    assert.equal(f.scans, scans);
+    let stopped = false;
+    const stop = f.stop().then(() => { stopped = true; });
+    message.resolve();
+    await settle();
+    assert.equal(stopped, false);
+    comment.resolve();
+    await Promise.all([first, stop]);
+    assert.equal(stopped, true);
+    wakeAdviceWorker(f.db);
+    await f.tick();
+    assert.equal(f.calls.length, 5);
+  } finally {
+    comment.resolve();
+    message.resolve();
+  }
+});
+
+test("Messenger goes first, but neither channel can bypass the serial local model guard", async t => {
+  const f = fixture(t);
+  f.analysis = "DONE";
+  const comment = { id: "comment", channel: "COMMENT", stage: "COMMENT_TRIAGE", commentId: "c" };
+  const message = { id: "message", channel: "MESSENGER", stage: "CLASSIFY" };
+  f.rows = [comment, message, { id: "busy", channel: "COMMENT", stage: "REVIEW", answerJobId: "ai" }];
+  f.jobs = [{ id: "ai", createdAt: new Date() }];
+  await f.start();
+  assert.deepEqual(f.calls, []);
+  f.rows.pop();
+  comment.route = { classificationPending: true };
+  comment.updatedAt = new Date();
+  await f.tick();
+  assert.deepEqual(f.calls, []);
+  comment.route = null;
+  await f.tick();
+  assert.deepEqual(f.calls, [["classifyAdvice", "message", "MESSENGER"]]);
 });

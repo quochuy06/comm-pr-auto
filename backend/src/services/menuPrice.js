@@ -94,3 +94,12 @@ export function menuQuote(product, answer) {
       /^, đã gồm \d{1,3}\.\d{3}đ đổi sữa\.(?: anh\/chị [^\d]+)?$/.test(rest)) return price;
   return null;
 }
+
+// Categories only select approved lines. No sale price comes from this table.
+export function menuCategory(product) {
+  if (pastry.has(product)) return "cake";
+  if (product.startsWith("Trà ")) return "tea";
+  if (/^Cà phê |^(?:Bạc xỉu|Espresso|Americano|Latte|Cappuccino|Mocha|Caramel macchiato)\b/.test(product))
+    return "coffee";
+  return "drink";
+}
