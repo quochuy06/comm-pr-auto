@@ -79,7 +79,12 @@ export async function draftKnowledgeAnswer(db, { pageId, question, documentId, r
   if (/\b(?:con hang|het hang|ton kho|hang co san|co san hang|con san pham|con trong kho)\b/.test(normalized))
     return stop("Cần người kiểm tra tồn kho hiện tại.");
 
-  const context = await retrieve(db, { pageId, question: input, documentId, requestId });
+  // Hiên lists the black coffee as "cà phê đen đá". Expand only a standalone
+  // price query. Never drop a qualifier (hot, quantity, discount, order, etc.).
+  const blackCoffee = /^(?:gia )?(?:ca phe|cafe) den(?: da)? (?:gia )?(?:bao nhieu(?: tien)?|nhieu|bn|gia sao)(?: voi a| voi| a| vay| nhe)?$/
+    .test(normalizeKeyword(input).replace(/[?!.]+$/, "").trim());
+  const lookup = blackCoffee ? "Cà phê đen đá bao nhiêu tiền?" : input;
+  const context = await retrieve(db, { pageId, question: lookup, documentId, requestId });
   retrieval = context.retrieval;
   if (["EMBEDDING_UNAVAILABLE", "INDEX_FAILED"].includes(retrieval?.reason))
     return stop("Không thể kiểm tra chỉ mục tri thức.", retrieval.reason);
@@ -98,12 +103,14 @@ export async function draftKnowledgeAnswer(db, { pageId, question, documentId, r
   // Conflict detection has already run. The model still has to accept it.
   const priceKey = value => normalizeKeyword(value).replace(/[?!.]+$/, "").trim()
     .match(/^([a-z ]+?) (?:gia )?(?:bao nhieu(?: tien)?|nhieu|bn|gia sao)$/)?.[1];
-  const key = priceKey(input);
-  if (key && candidates.length > 1) {
+  const key = priceKey(lookup);
+  if (key && (blackCoffee || candidates.length > 1)) {
     const matching = candidates.filter(source => {
       const question = source?.excerpt?.split(/\r?\n/, 1)[0];
       return question?.endsWith("?") && question.split("?").some(part => priceKey(part) === key);
     });
+    if (blackCoffee && !matching.length) return stop(missing);
+    if (blackCoffee && matching.length > 1) return stop(conflict, null, "CONFLICT");
     if (matching.length === 1) candidates = matching;
   }
   // Only a request for the menu itself should return the image. A question
@@ -114,6 +121,12 @@ export async function draftKnowledgeAnswer(db, { pageId, question, documentId, r
     const answers = await approvedReplies(db, pageId, source, documentId);
     if (!answers) return stop(stale, "SOURCE_CHANGED");
     for (const answer of answers) {
+      if (blackCoffee) {
+        // Require a single listed price for the named item, never a range or estimate.
+        const line = normalizeKeyword(answer);
+        if (!/\b(?:ca phe|cafe) den da (?:ben em )?(?:(?:co )?gia )?(?:la )?\d{1,3}\.\d{3} ?d\b/.test(line) ||
+            line.match(/\d[\d.]*/g)?.length !== 1) continue;
+      }
       if (hasMenu && Boolean(menuImageUrl(answer)) !== menuRequest) continue;
       if (seen.has(answer)) continue;
       seen.add(answer);
@@ -125,6 +138,7 @@ export async function draftKnowledgeAnswer(db, { pageId, question, documentId, r
     }
   }
   if (!choices.size) return stop(missing);
+  if (blackCoffee && choices.size > 1) return stop(conflict, null, "CONFLICT");
 
   // An image ID is chosen by the approved source, never by the model.
   // Two different images cannot be disambiguated from their captions.

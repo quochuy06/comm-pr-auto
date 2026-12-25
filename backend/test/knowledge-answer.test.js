@@ -315,3 +315,45 @@ test("a menu photo requires an explicit model choice, fresh evidence and one una
   refused(await ask(never), "SOURCE_CHANGED");
   assert.equal(never.mock.callCount(), 0);
 });
+
+test("standalone black coffee prices cannot select a nearby milk coffee or invent an answer", async t => {
+  const black = { ...source, chunkId: "black", excerpt: "Cà phê đen đá bao nhiêu tiền?\nCà phê đen đá giá 25.000đ." };
+  const milk = { ...source, chunkId: "milk", excerpt: "Cà phê sữa đá bao nhiêu tiền?\nCà phê sữa đá giá 29.000đ." };
+  const ask = (question, sources, generate) => draftKnowledgeAnswer({
+    $queryRaw: async (_, ...args) => [{ ...current, kind: "UPLOAD",
+      text: sources.find(s => args.includes(s.chunkId)).excerpt }],
+  }, { ...scope, question }, {
+    retrieve: async (_db, query) => {
+      assert.equal(query.question, "Cà phê đen đá bao nhiêu tiền?");
+      return { ...evidence, sources };
+    }, generate,
+  });
+  for (const text of ["cà phê đen giá bao nhiêu", "ca phe den gia bao nhieu", "cafe đen bao nhiêu",
+    "giá cà phê đen bao nhiêu", "cà phê đen bao nhiêu tiền ạ?"]) {
+    const result = await ask(text, [milk, black], async ({ prompt }) => {
+      assert.equal(JSON.parse(prompt.split("\n").at(-1)).question, text);
+      assert.doesNotMatch(prompt, /29\.000/);
+      return ok;
+    });
+    assert.equal(result.reply, "Cà phê đen đá giá 25.000đ.");
+    assert.equal(result.sources[0].chunkId, "black");
+  }
+  const never = t.mock.fn(async () => ok);
+  refused(await ask("cà phê đen giá bao nhiêu", [milk], never));
+  for (const quote of ["khoảng 25.000đ", "25.000đ đến 29.000đ", "25.000đ.\nCà phê đen đá giá 30.000đ"]) {
+    const ambiguous = { ...black, excerpt: black.excerpt.replace("25.000đ", quote) };
+    refused(await ask("cà phê đen giá bao nhiêu", [ambiguous], never), null,
+      quote.includes("\n") ? "CONFLICT" : "INSUFFICIENT");
+  }
+  refused(await ask("cà phê đen giá bao nhiêu", [{ ...black, excerpt: black.excerpt.replace("Cà phê đen đá giá", "Cà phê sữa đá giá") }], never));
+  refused(await ask("cà phê đen giá bao nhiêu", [black, { ...black, chunkId: "other" }], never), null, "CONFLICT");
+  assert.equal(never.mock.callCount(), 0);
+  for (const question of ["Cà phê đen nóng giá bao nhiêu?", "Cà phê đen giá bao nhiêu, có giảm không?", "Đặt 2 ly cà phê đen"]) {
+    let lookup;
+    refused(await draftKnowledgeAnswer({}, { ...scope, question }, {
+      retrieve: async (_db, query) => { lookup = query.question; return { status: "INSUFFICIENT" }; },
+      generate: never,
+    }));
+    assert.equal(lookup, question);
+  }
+});
