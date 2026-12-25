@@ -17,10 +17,7 @@ export default function SettingsPage() {
   const [message, setMessage] = useState("");
   return (
     <>
-      <PageTitle
-        title="Cài đặt xử lý"
-        description="Quản lý quy trình kiểm duyệt và kết nối của không gian làm việc."
-      >
+      <PageTitle title="Cài đặt xử lý">
         <Link href="/settings/automation" className="btn secondary">
           <Workflow size={18} aria-hidden />
           Tự động hóa
@@ -39,6 +36,7 @@ export default function SettingsPage() {
                   const f = new FormData(e.currentTarget);
                   setBusy(true);
                   setError("");
+                  setMessage("");
                   try {
                     await send("/settings", "PATCH", {
                       mode: f.get("mode"),
@@ -90,13 +88,11 @@ export default function SettingsPage() {
                       />
                     </div>
                   </div>
-                  <p className="notice info">
-                    Ngưỡng hiện tại là {data.negativeThreshold} bình luận tiêu
-                    cực trong {data.windowMinutes} phút.
-                  </p>
-                  <button className="btn">
-                    {busy ? "Đang lưu…" : "Lưu cài đặt"}
-                  </button>
+                  {user?.role === "ADMIN" && (
+                    <button className="btn">
+                      {busy ? "Đang lưu…" : "Lưu cài đặt"}
+                    </button>
+                  )}
                 </fieldset>
                 {user?.role !== "ADMIN" && (
                   <p className="hint mt">
@@ -106,23 +102,18 @@ export default function SettingsPage() {
               </form>
             )}
           </section>
-          <section className="card">
-            <h2 className="row">
+          <details className="card">
+            <summary>
               <span className={styles.icon}>
                 <ShieldCheck size={18} aria-hidden />
               </span>{" "}
               Quy tắc đang áp dụng
-            </h2>
+            </summary>
             <div className={styles.rules}>
               <p>
                 <strong>Bài PR</strong> chỉ được tự duyệt khi đủ nội dung, qua
                 kiểm tra AI và có rủi ro thấp. Ảnh phải tải được và được AI kiểm
                 tra trực tiếp, xác nhận phù hợp.
-              </p>
-              <p>
-                <strong>Bình luận mô phỏng</strong> chỉ được tự trả lời nếu tích
-                cực hoặc trung tính và không nhạy cảm. Các trường hợp khác
-                chuyển người duyệt.
               </p>
               <p>
                 <strong>Khủng hoảng</strong> có thể phát cảnh báo ngay từ một
@@ -137,7 +128,7 @@ export default function SettingsPage() {
               Dù ảnh đã tải được, người duyệt vẫn cần kiểm tra thủ công nếu nghi
               ngờ ảnh không phù hợp.
             </p>
-          </section>
+          </details>
         </div>
         <div className="stack">
           <FacebookSettings />
