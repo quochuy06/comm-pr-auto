@@ -203,7 +203,8 @@ export async function adviceStillCurrent(tx, record) {
   const { advice } = record;
   try { await currentAdviceConfig(tx, advice); }
   catch (error) { if (error.status === 409) return false; throw error; }
-  if (record.sourceSnapshot?.acknowledgement) return reviewedAcknowledgement(record);
+  if (record.sourceSnapshot?.acknowledgement || record.sourceSnapshot?.reviewDraft)
+    return reviewedAcknowledgement(record) && await ruleCurrent(tx, advice);
   if (!advice.route?.safe || advice.route.reason || !await ruleCurrent(tx, advice)) return false;
   if (await adviceBlocker(tx, advice)) return false;
   return snapshotCurrent(tx, record);
@@ -278,6 +279,11 @@ export async function sendAdvice(db, id, { clientFactory = createFacebookClient,
         throw new FacebookError("Tin nhắn không còn được xác minh trong cửa sổ 24 giờ.");
     }
     if (!await adviceStillCurrent(db, row)) throw new FacebookError("Cấu hình hoặc nguồn đã đổi trước khi gửi.");
+    const checkMessengerWindow = () => {
+      const finalTime = now();
+      if (finalTime - receivedAt >= day || finalTime - advice.incomingAt >= day)
+        throw new FacebookError("Tin nhắn không còn được xác minh trong cửa sổ 24 giờ.");
+    };
     const imageUrl = advice.channel === "MESSENGER" && menuImageUrl(row.replyText);
     if (imageUrl) {
       // The approved text is the audit record. Split it only at delivery.
@@ -285,17 +291,18 @@ export async function sendAdvice(db, id, { clientFactory = createFacebookClient,
         throw new FacebookError("Không xác minh được yêu cầu xem thực đơn.");
       const caption = row.replyText.slice(0, -imageUrl.length).trimEnd();
       const beforeSend = async () => {
-        if (!adviceRuntimeEnabled() || now() - receivedAt >= day || now() - advice.incomingAt >= day ||
-            !await adviceStillCurrent(db, row))
+        if (!adviceRuntimeEnabled() || !await adviceStillCurrent(db, row))
           throw new FacebookError("Đã hết thời hạn hoặc nguồn và cấu hình đã thay đổi.");
         // A reviewer may edit drafts. Never turn an edited URL into an attachment.
         if (row.decision !== "READY_TO_SEND" && !await currentAnswerSources(db, row.pageId,
           row.sourceSnapshot.sources, { documentId: advice.route.documentId, reply: row.replyText }))
           throw new FacebookError("Nội dung thực đơn không khớp nguồn đã duyệt.");
+        checkMessengerWindow();
         attempting = true;
       };
       externalReplyId = await client.sendMenu(advice.senderId, { imageUrl, caption }, beforeSend);
     } else {
+      if (advice.channel === "MESSENGER") checkMessengerWindow();
       attempting = true;
       externalReplyId = advice.channel === "COMMENT"
         ? await client.reply(advice.remoteId, row.replyText)
