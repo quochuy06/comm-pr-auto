@@ -12,8 +12,10 @@ export function menuImageUrl(reply) {
 export function isMenuRequest(text) {
   const request = normalizeKeyword(text).replace(/[?!.]+$/, "").trim()
     .replace(/^(?:quan oi|ban oi|hien oi|shop oi|chao (?:ban|quan)|hi|hello),? /, "")
+    .replace(/^(?:cho )?(?:minh|em|anh|chi|toi) (?:muon (?:xem|biet)|hoi|xin hoi) /, "")
     .replace(/^(?:gui cho |gui |cho )?(?:(?:minh|em|anh|chi|toi) )?(?:xin )?(?:xem )?(?:anh |hinh )?/, "")
-    .replace(/ (?:voi a|voi nhe|voi nha|voi|a|nhe|nha|di|duoc khong|duoc ko)$/, "");
-  return /^(?:menu|thuc don|bang gia)(?: (?:cua )?(?:quan|hien|do uong|nuoc|banh))?$/.test(request) ||
-    /^(?:quan )?co (?:menu|thuc don|bang gia) (?:khong|ko)$/.test(request);
+    .replace(/ (?:voi a|voi nhe|voi nha|voi|a|nhe|nha|di|duoc khong|duoc ko|vay a|vay|the)$/, "");
+  return /^(?:menu|thuc don|bang gia)(?: (?:cua )?(?:quan(?: minh| ban| em)?|ben minh|ben em|hien|do uong|nuoc|banh|o day))?(?: (?:nhu the nao|the nao|ra sao|co gi|gom nhung gi|co nhung (?:mon )?gi|co nhung mon nao))?$/.test(request) ||
+    /^(?:quan(?: minh| ban| em)? |ben minh |ben em )?co (?:menu|thuc don|bang gia) (?:khong|ko)$/.test(request) ||
+    /^(?:quan(?: minh)?|ben minh|o day) co (?:nhung )?(?:mon|do uong) (?:gi|nao)$/.test(request);
 }
