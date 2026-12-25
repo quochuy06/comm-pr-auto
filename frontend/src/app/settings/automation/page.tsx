@@ -424,7 +424,7 @@ function KeywordRulesSection() {
                     <input
                       type="search"
                       aria-label="Tìm từ khóa hoặc tên nguồn"
-                      placeholder="Tìm từ khóa hoặc tên nguồn"
+                      placeholder="Từ khóa hoặc nguồn"
                       value={query}
                       onChange={(event) => {
                         setQuery(event.target.value);

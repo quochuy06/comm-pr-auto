@@ -213,6 +213,11 @@ async function check(browser, width) {
   const entries = main.getByRole("button", { name: /Chiến dịch \d/ });
   await entries.first().waitFor();
   assert.equal(await entries.count(), 6);
+  if (width <= 640) {
+    const arrow = await entries.first().locator("svg").boundingBox();
+    const status = await entries.first().locator(".badge").boundingBox();
+    assert.ok(arrow.y + arrow.height <= status.y);
+  }
   assert.equal(await main.getByText(/Nhận xét số/).count(), 0);
   await main.getByRole("button", { name: "Trang sau" }).click();
   await entries.first().click();
