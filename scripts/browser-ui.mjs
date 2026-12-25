@@ -23,7 +23,47 @@ const data = {
   "facebook/connection/status": { status: "OK", checkedAt: createdAt },
   "pr/config": { mode: "OFF" },
   posts,
-  "posts/1": posts[1],
+  "posts/1": {
+    ...posts[1],
+    status: "PUBLISHED",
+    schedule: {
+      target: "FACEBOOK",
+      metricSnapshots: [
+        {
+          capturedAt: createdAt,
+          metrics: {
+            reactions: 0,
+            comments: 3,
+            shares: null,
+            views: 21,
+            note: "post_media_view",
+          },
+        },
+      ],
+    },
+  },
+  "keyword-rules": Array.from({ length: 13 }, (_, index) => ({
+    id: String(index),
+    keywordRaw: "Đồ uống " + index,
+    channel: index % 2 ? "COMMENT" : "MESSENGER",
+    matchType: "WORD",
+    priority: 1,
+    active: true,
+  })),
+  "knowledge/documents": { items: [] },
+  "reply-decisions": [
+    {
+      id: "sample",
+      status: "PENDING",
+      channel: "COMMENT",
+      decision: "PENDING_APPROVAL",
+      mode: "SEMI_AUTO",
+      inboundText: "Quán mở lúc nào?",
+      replyText: "Buổi sáng",
+      createdAt,
+      updatedAt: createdAt,
+    },
+  ],
   dashboard: {
     posts: 2,
     comments: 0,
@@ -82,9 +122,15 @@ async function check(browser, width) {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route("**/*", (route) => {
     const request = route.request();
-    const { origin, pathname } = new URL(request.url());
+    const { origin, pathname, searchParams } = new URL(request.url());
     if (origin !== base || request.method() !== "GET") return route.abort();
     if (!pathname.startsWith("/api/")) return route.continue();
+    if (
+      pathname === "/api/reply-decisions" &&
+      searchParams.get("status") === "APPROVED"
+    ) {
+      return route.fulfill({ json: { data: [] } });
+    }
     return route.fulfill({ json: { data: data[pathname.slice(5)] ?? [] } });
   });
 
@@ -92,7 +138,7 @@ async function check(browser, width) {
   const verify = async () => {
     assert.doesNotMatch(
       await main.innerText(),
-      /FACEBOOK_REPLY_SENT|SYSTEM|1447851201736754|20261224|Hiên-Cà|text\/plain|\.txt/i,
+      /post_media_view|FACEBOOK_REPLY_SENT|SYSTEM|1447851201736754|20261224|Hiên-Cà|text\/plain|\.txt/i,
     );
     assert.equal(
       await page.evaluate(
@@ -125,6 +171,38 @@ async function check(browser, width) {
   );
   await picker.press("Enter");
   await main.getByRole("heading", { name: "Cà phê mùa đông" }).waitFor();
+  await verify();
+
+  const stats = main.getByRole("region", { name: "Thống kê Facebook" });
+  assert.deepEqual(await stats.locator("dd").allTextContents(), [
+    "0",
+    "3",
+    "—",
+    "21",
+  ]);
+  await main.getByRole("button", { name: "Xem toàn bộ nội dung" }).click();
+  await main.getByRole("button", { name: "Thu gọn nội dung" }).click();
+  await page.goto(base + "/settings/automation#rules");
+  const search = main.getByLabel("Tìm từ khóa hoặc tên nguồn");
+  await search.waitFor();
+  assert.equal(await main.locator("article").count(), 10);
+  await main.getByRole("button", { name: "Trang sau" }).click();
+  assert.equal(await main.locator("article").count(), 3);
+  await search.fill("do uong");
+  await main.getByLabel("Lọc luật theo kênh").selectOption("COMMENT");
+  assert.equal(await main.locator("article").count(), 6);
+  await verify();
+  await page.goto(base + "/replies");
+  const filter = main.locator("#filter-status");
+  await main.getByRole("button", { name: "Sửa phản hồi" }).click();
+  assert.equal(await filter.inputValue(), "PENDING");
+  const draft = main.locator('textarea[name="replyText"]');
+  await draft.fill("Bản nháp chưa gửi");
+  await filter.selectOption("APPROVED");
+  await draft.waitFor({ state: "detached" });
+  await filter.selectOption("PENDING");
+  await draft.waitFor();
+  assert.equal(await draft.inputValue(), "Bản nháp chưa gửi");
   await verify();
 
   await page.goto(base + "/planning");
