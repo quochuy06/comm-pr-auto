@@ -10,6 +10,7 @@
 
 .selector { position: sticky; top: 20px; }
 .detail { scroll-margin-top: 18px; }
+.returnLink { display: none; }
 .search { margin-bottom: 12px; min-height: 44px; }
 .list {
   max-height: min(62dvh, 680px, max(180px, 100dvh - 235px));
@@ -37,6 +38,7 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   font-weight: 650;
+  overflow-wrap: anywhere;
 }
 .option small { display: block; color: var(--muted); margin-top: 3px; }
 .thumbnail {
@@ -71,6 +73,7 @@
   border-radius: 10px;
   border: 1px solid var(--border);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   line-height: 1.65;
 }
 .menuPreview {
@@ -128,8 +131,8 @@
 .tools, .filters { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .tools { justify-content: space-between; margin-bottom: 20px; }
 .tools :global(.tabs) { margin: 0; }
-.filters { flex: 1 1 325px; max-width: 420px; }
-.filters label { margin: 0; flex: 1 1 150px; color: var(--muted); font-size: 13px; }
+.filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); flex: 1 1 325px; max-width: 420px; }
+.filters label { margin: 0; color: var(--muted); font-size: 13px; }
 .filters select { display: block; min-height: 44px; margin-top: 4px; font-weight: 500; font-size: 14px; }
 .record { border-top: 1px solid var(--border); }
 .history > .record:first-of-type { margin-top: 12px; }
@@ -152,7 +155,7 @@
 }
 .record[open] { padding-bottom: 14px; }
 .record[open] > summary > svg { transform: rotate(90deg); }
-.record[open] > summary strong { white-space: pre-wrap; }
+.record[open] > summary strong { white-space: pre-wrap; overflow-wrap: anywhere; }
 .record :global(.hint) { margin-bottom: 10px; }
 @media (max-width: 1080px) {
   .selector { top: 72px; }
@@ -161,9 +164,20 @@
 @media (max-width: 850px) {
   .queue, .alertGrid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .selector { position: static; }
+  .returnLink {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    min-height: 44px;
+    font-size: 14px;
+    color: var(--accent);
+    font-weight: 600;
+  }
   .list { max-height: min(31dvh, 220px); }
   .option { padding: 10px 8px; gap: 9px; }
-  .filters { width: 100%; }
+  .filters { width: 100%; max-width: none; }
+  .tools :global(.tabs) { width: 100%; }
+  .tools :global(.tabs) button { flex: 1 1 0; min-height: 44px; }
   .record > summary { grid-template-columns: minmax(0, 1fr) 18px; }
   .record > summary > svg { grid-column: 2; grid-row: 1 / 3; }
 }
