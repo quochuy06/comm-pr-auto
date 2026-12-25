@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
-import { Check, Mail, MessageCircle, Workflow } from "lucide-react";
+import { Check, ExternalLink, Mail, MessageCircle, Workflow } from "lucide-react";
 import { ReviewQueue } from "../approval/review-queue";
 import styles from "../approval/review.module.css";
 import { useResource, send, errorMessage } from "@/lib/api";
@@ -15,7 +16,7 @@ import {
   label,
 } from "@/components/ui";
 import { useAuth } from "@/components/shell";
-import { explainReview, snapshotMismatch } from "./review";
+import { explainReview, messengerTiming, replyMenu, sendIssue, snapshotMismatch } from "./review";
 
 const intents = {
   INFORMATION: "Hỏi thông tin",
@@ -102,9 +103,71 @@ function ReviewContext({ decision: d }: { decision: ReplyDecision }) {
   );
 }
 
+function ReplyPreview({ decision, compact = false }: { decision: ReplyDecision; compact?: boolean }) {
+  const menu = replyMenu(decision);
+  if (!menu) return compact ? null : <p className={styles.answer}>{decision.replyText || "—"}</p>;
+  const preview = (
+    <a
+      className={styles.menuPreview}
+      href={menu.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label="Xem trước ảnh thực đơn trong thẻ mới"
+    >
+      <Image
+        unoptimized
+        src={menu.url}
+        referrerPolicy="no-referrer"
+        width={2048}
+        height={2897}
+        alt=""
+      />
+      <span>Xem trước ảnh <ExternalLink size={14} aria-hidden="true" /></span>
+    </a>
+  );
+  return compact ? preview : (
+    <div className={styles.answer}>
+      {menu.caption && <p>{menu.caption}</p>}
+      {preview}
+      {decision.status === "PENDING" && menu.caption && (
+        <p className="hint">Sau khi duyệt, hệ thống gửi lời nhắn trước rồi gửi ảnh riêng.</p>
+      )}
+    </div>
+  );
+}
+
+const seconds = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 });
+
+function MessengerTiming({ decision }: { decision: ReplyDecision }) {
+  const time = messengerTiming(decision);
+  if (!time) return null;
+  const entries = [
+    [decision.sendStatus === "FAILED" ? "Tới khi báo lỗi" : "Tới khi Meta xác nhận", time.totalMs],
+    ["Chờ nhận tin", time.waitMs],
+    ["AI phân loại và soạn", time.aiMs],
+    ["Xử lý gửi", time.sendMs],
+  ] as const;
+  return (
+    <div className={styles.timing}>
+      <dl aria-label="Thời gian phản hồi Messenger">
+        {entries.map(([label, ms]) => ms !== null && (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{seconds.format(ms / 1000)} giây</dd>
+          </div>
+        ))}
+      </dl>
+      {time.totalMs !== null && decision.reviewedAt && (
+        <p className="hint">Tổng thời gian gồm cả lúc chờ duyệt.</p>
+      )}
+    </div>
+  );
+}
+
 function SendResult({ decision }: { decision: ReplyDecision }) {
   if (!decision.sendStatus)
     return <span className="muted">Chưa có lượt gửi</span>;
+  const issue = sendIssue(decision);
   return (
     <div>
       <Badge
@@ -112,11 +175,10 @@ function SendResult({ decision }: { decision: ReplyDecision }) {
           decision.sendStatus === "PENDING" ? "QUEUED" : decision.sendStatus
         }
       />
+      {issue && <p className={decision.channel === "MESSENGER" ? styles.sendIssue : "prose-content"}>{issue}</p>}
+      <MessengerTiming decision={decision} />
       {decision.externalReplyId && (
         <p className="hint">Mã phản hồi Facebook {decision.externalReplyId}</p>
-      )}
-      {decision.sendError && (
-        <p className="prose-content">{decision.sendError}</p>
       )}
       {decision.sendStatus === "UNCERTAIN" && (
         <p className="hint">
@@ -141,6 +203,7 @@ function DecisionCard({
   canReview: boolean;
 }) {
   const [busy, setBusy] = useState(false);
+  const delivery = d.channel === "MESSENGER" && d.sendStatus;
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [draft, setDraft] = useState<{
@@ -189,7 +252,7 @@ function DecisionCard({
         <div className="row wrap">
           <Badge value={d.channel} />
           <Badge value={d.mode} />
-          <Badge value={d.decision} />
+          <Badge value={delivery ? (delivery === "PENDING" ? "QUEUED" : delivery) : d.decision} />
           <Badge value={d.status} />
         </div>
         <small className="muted">{dateTime(d.createdAt)}</small>
@@ -240,7 +303,7 @@ function DecisionCard({
             </div>
           </form>
         ) : (
-          <p className={styles.answer}>{d.replyText || "—"}</p>
+          <ReplyPreview decision={d} />
         )}
       </div>
       <ReviewContext decision={d} />
@@ -449,7 +512,7 @@ function ReplyDecisionResults({
               items={decisions.map((d) => ({
                 id: d.id,
                 title: d.inboundText || label(d.channel),
-                subtitle: `${label(d.channel)} · ${label(d.status)} · ${dateTime(d.createdAt)}`,
+                subtitle: `${label(d.channel)} · ${label(d.channel === "MESSENGER" && d.sendStatus ? d.sendStatus : d.status)} · ${dateTime(d.createdAt)}`,
                 icon:
                   d.channel === "COMMENT" ? (
                     <MessageCircle size={19} />
@@ -519,6 +582,7 @@ function ReplyDecisionResults({
                       <td>{d.inboundId || "—"}</td>
                       <td>
                         <SendResult decision={d} />
+                        <ReplyPreview decision={d} compact />
                       </td>
                     </tr>
                   ))}

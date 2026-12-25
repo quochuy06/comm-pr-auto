@@ -1,11 +1,95 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { explainReview, snapshotMismatch } from "../src/app/replies/review.ts";
+import { explainReview, messengerTiming, replyMenu, sendIssue, snapshotMismatch } from "../src/app/replies/review.ts";
 
 const draft = {
   pageId: "p", adviceKey: "a", channel: "COMMENT", decision: "PENDING_APPROVAL",
   replyText: "Mở từ 7h", status: "PENDING", reason: "MODE_REQUIRES_REVIEW",
 };
+const menuUrl = "https://top2lowcode.io.vn/media/hien-menu-cc3c827dc8.png";
+const menuDraft = {
+  ...draft, channel: "MESSENGER", inboundText: "Cho em xin thực đơn", replyText: "Mời bạn xem nhé. " + menuUrl,
+  sourceSnapshot: {
+    pageId: "p", requestId: "a",
+    sources: [{ pageId: "p", excerpt: "Menu?\nMời bạn xem nhé. " + menuUrl }],
+  },
+};
+
+const failedSend = {
+  ...menuDraft, channel: "MESSENGER", status: "APPROVED", sendStatus: "FAILED",
+  advice: { incomingAt: "2026-12-25T01:02:08+07:00", createdAt: "2026-12-25T01:02:20.361+07:00" },
+  attemptedAt: "2026-12-25T01:02:25.133+07:00", updatedAt: "2026-12-25T01:02:37.834+07:00",
+  sourceSnapshot: {
+    ...menuDraft.sourceSnapshot,
+    classificationTelemetry: { requestId: "a", task: "community.classify", latencyMs: 932 },
+    answerTelemetry: { requestId: "a", task: "knowledge.answer", latencyMs: 2904 },
+  },
+};
+
+test("Messenger separates model calls, intake, send and the elapsed time to a terminal result", () => {
+  const timings = { waitMs: 12361, aiMs: 3836, sendMs: 12701, totalMs: 29834 };
+  assert.deepEqual(messengerTiming(failedSend), timings);
+  assert.deepEqual(messengerTiming({ ...failedSend, sendStatus: "SENT" }), timings);
+  for (const sendStatus of ["PENDING", "SENDING", "UNCERTAIN", "SKIPPED"]) {
+    assert.deepEqual(messengerTiming({ ...failedSend, sendStatus }), { ...timings, sendMs: null, totalMs: null });
+  }
+  for (const patch of [{ adviceKey: "wrong" }, { pageId: "wrong" }, { channel: "COMMENT" },
+    { advice: null }, { advice: { ...failedSend.advice, incomingAt: "invalid" } }]) {
+    assert.equal(messengerTiming({ ...failedSend, ...patch }), null);
+  }
+  for (const patch of [{ requestId: "wrong" }, { task: "wrong" }, { latencyMs: -1 }, { latencyMs: null }]) {
+    const snapshot = failedSend.sourceSnapshot;
+    const answerTelemetry = { ...snapshot.answerTelemetry, ...patch };
+    assert.equal(messengerTiming({ ...failedSend, sourceSnapshot: { ...snapshot, answerTelemetry } }).aiMs, null);
+  }
+  assert.equal(messengerTiming({ ...failedSend, updatedAt: failedSend.advice.incomingAt }).totalMs, null);
+});
+
+test("Meta errors retain numeric codes without exposing response text or credentials", () => {
+  const error = (sendError) => sendIssue({ ...failedSend, sendError });
+  const issue = error("raw-secret (HTTP 400, mã 100, mã phụ 1234)");
+  assert.match(issue, /tham số.*HTTP 400.*Mã 100.*Mã phụ 1234/);
+  assert.doesNotMatch(issue, /raw-secret/);
+  assert.doesNotMatch(error("https://example.org/?access_token=raw-secret"), /raw-secret/);
+  assert.match(error("Ảnh thực đơn không hợp lệ."), /thực đơn/);
+  assert.equal(sendIssue({ ...failedSend, sendStatus: "SENT", sendError: "old error" }), null);
+});
+
+test("preview approved Messenger caption and photo separately without inferring what was delivered", () => {
+  const expected = { url: menuUrl, caption: "Mời bạn xem nhé." };
+  for (const inboundText of ["Xin MENU?", "Thực   đơn", "bảng giá", "thuc don quan"]) {
+    assert.deepEqual(replyMenu({ ...menuDraft, inboundText }), expected);
+    assert.deepEqual(replyMenu({ ...menuDraft, inboundText, channel: "MESSENGER",
+      status: "APPROVED", decision: "READY_TO_SEND", sendStatus: "SENT" }), expected);
+  }
+  assert.deepEqual(replyMenu(failedSend), expected);
+  assert.deepEqual(replyMenu({ ...menuDraft, sendStatus: "UNCERTAIN" }), expected);
+  assert.equal(replyMenu({ ...menuDraft, channel: "COMMENT" }), null);
+  assert.equal(replyMenu({ ...menuDraft, replyText: "Lời dẫn khác " + menuUrl }), null);
+  assert.equal(replyMenu({ ...menuDraft, replyText: menuUrl }), null);
+  assert.equal(menuDraft.replyText, expected.caption + " " + menuUrl);
+});
+
+test("do not load attachments from customer input, unrelated responses or unverified URLs", () => {
+  for (const patch of [
+    { inboundText: "Quán có bánh ngọt không?" }, { inboundText: "submenu" },
+    { inboundText: "Menu " + menuUrl, replyText: "Dạ có." }, { adviceKey: null },
+    { status: "REJECTED" }, { decision: "NEEDS_HUMAN" }, { sourceSnapshot: null },
+    { pageId: "other" }, { adviceKey: "other" },
+    { sourceSnapshot: { ...menuDraft.sourceSnapshot, sources: [] } },
+    { replyText: menuUrl.replace("cc3c827dc8", "ffffffffff") },
+  ]) assert.equal(replyMenu({ ...menuDraft, ...patch }), null);
+
+  for (const replyText of [
+    "https://invalid.example/ " + menuUrl,
+    menuUrl.replace("https:", "http:"), menuUrl.replace(".vn/", ".vn.example.org/"),
+    menuUrl.replace("cc3c827dc8", "CC3C827DC8"), menuUrl.replace("cc3c827dc8", "123"),
+    menuUrl + "?q=1", menuUrl + "#x", menuUrl + " nhé", "prefix" + menuUrl,
+  ]) {
+    const sources = [{ pageId: "p", excerpt: replyText }];
+    assert.equal(replyMenu({ ...menuDraft, replyText, sourceSnapshot: { ...menuDraft.sourceSnapshot, sources } }), null);
+  }
+});
 test("review before public or private delivery", () => {
   const review = explainReview(draft);
   assert.equal(review.blocked, false);

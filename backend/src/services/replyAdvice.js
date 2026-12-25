@@ -4,6 +4,8 @@ import { adviceRuntimeEnabled, currentAdviceConfig } from "./automationMode.js";
 import { createFacebookClient, FacebookError } from "./facebook.js";
 import { dryRunRules } from "./keywordRules.js";
 import { adviceBlocker } from "./adviceRisk.js";
+import { currentAnswerSources } from "./knowledgeAnswer.js";
+import { isMenuRequest, menuImageUrl } from "./menu.js";
 import { answerBlocker, snapshotCurrent } from "./adviceEvidence.js";
 import { createContractJob, dispatchContractJob } from "./workflowRuntime.js";
 
@@ -251,6 +253,7 @@ export async function sendAdvice(db, id, { clientFactory = createFacebookClient,
   let externalReplyId;
   try {
     const client = clientFactory();
+    let receivedAt;
     if (client.pageId !== advice.pageId) throw new FacebookError("Page đã đổi.");
     if (advice.channel === "COMMENT") {
       await client.identity();
@@ -266,16 +269,36 @@ export async function sendAdvice(db, id, { clientFactory = createFacebookClient,
         client.identity(), client.incomingMessage(advice.remoteId),
       ]);
       const received = Date.parse(remote.created_time);
+      receivedAt = received;
       const age = now() - received;
       if (remote.id !== advice.remoteId || remote.from?.id !== advice.senderId || !remote.to?.data?.some(p => p.id === advice.pageId) ||
           remote.message?.trim() !== advice.text || !Number.isFinite(age) || age >= day || age < -60000)
         throw new FacebookError("Tin nhắn không còn được xác minh trong cửa sổ 24 giờ.");
     }
     if (!await adviceStillCurrent(db, row)) throw new FacebookError("Cấu hình hoặc nguồn đã đổi trước khi gửi.");
-    attempting = true;
-    externalReplyId = advice.channel === "COMMENT"
-      ? await client.reply(advice.remoteId, row.replyText)
-      : await client.sendMessage(advice.senderId, row.replyText);
+    const imageUrl = advice.channel === "MESSENGER" && menuImageUrl(row.replyText);
+    if (imageUrl) {
+      // The approved text is the audit record. Split it only at delivery.
+      if (!advice.route.ai || !advice.answerJobId || !isMenuRequest(advice.text))
+        throw new FacebookError("Không xác minh được yêu cầu xem thực đơn.");
+      const caption = row.replyText.slice(0, -imageUrl.length).trimEnd();
+      const beforeSend = async () => {
+        if (!adviceRuntimeEnabled() || now() - receivedAt >= day || now() - advice.incomingAt >= day ||
+            !await adviceStillCurrent(db, row))
+          throw new FacebookError("Đã hết thời hạn hoặc nguồn và cấu hình đã thay đổi.");
+        // A reviewer may edit drafts. Never turn an edited URL into an attachment.
+        if (row.decision !== "READY_TO_SEND" && !await currentAnswerSources(db, row.pageId,
+          row.sourceSnapshot.sources, { documentId: advice.route.documentId, reply: row.replyText }))
+          throw new FacebookError("Nội dung thực đơn không khớp nguồn đã duyệt.");
+        attempting = true;
+      };
+      externalReplyId = await client.sendMenu(advice.senderId, { imageUrl, caption }, beforeSend);
+    } else {
+      attempting = true;
+      externalReplyId = advice.channel === "COMMENT"
+        ? await client.reply(advice.remoteId, row.replyText)
+        : await client.sendMessage(advice.senderId, row.replyText);
+    }
     sendStatus = "SENT";
   } catch (error) {
     sendStatus = attempting && (!(error instanceof FacebookError) || error.uncertain) ? "UNCERTAIN" : "FAILED";

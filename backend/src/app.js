@@ -4,6 +4,7 @@ import cors from "cors";
 import prisma from "./prisma.js";
 import workflowContractRoutes from "./routes/workflowContractRoutes.js";
 import { finalizeContractJob } from "./services/workflowRuntime.js";
+import { wakeAdviceWorker } from "./services/adviceWorker.js";
 import authRoutes from "./routes/authRoutes.js";
 import coreRoutes from "./routes/coreRoutes.js";
 import automationModeRoutes from "./routes/automationModeRoutes.js";
@@ -75,7 +76,9 @@ app.use("/api/workflow-internal/pr-delivery", internalOnly, prInternal);
 app.use("/api/workflow-internal/video-publishing", internalOnly, videoPublishInternal);
 app.use("/api/workflow-internal/advice", internalOnly, adviceInternal);
 app.post("/api/webhooks/contract-v1", internalOnly, async (req,res) => {
-  res.json({success:true,data:await finalizeContractJob(prisma,req.body)});
+  const data = await finalizeContractJob(prisma, req.body);
+  if (req.body.kind === "knowledge.answer") wakeAdviceWorker(prisma);
+  res.json({ success: true, data });
 });
 app.post("/api/webhooks/:kind", internalOnly, handleN8nCallback);
 app.use("/api", authenticate);
