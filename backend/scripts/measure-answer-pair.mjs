@@ -1,4 +1,3 @@
-import { QWEN } from "../src/services/localAI.js";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -41,7 +40,7 @@ export async function measurePair(call, pollMs = 250) {
       citation.excerpt?.includes(answer.reply), "Sai nguồn " + id);
     return { id, jobId, requestId, offsetMs: Math.round(offset), elapsedMs: Math.round(performance.now() - start - offset),
       embeddingMs: model(answer.retrieval.telemetry, requestId, "bge-m3"),
-      generationMs: model(answer.telemetry, requestId, QWEN) };
+      generationMs: model(answer.telemetry, requestId, "qwen3:4b-instruct") };
   }
   const rows = await Promise.allSettled(cases.map(measure));
   const failed = rows.find(r => r.status === "rejected");

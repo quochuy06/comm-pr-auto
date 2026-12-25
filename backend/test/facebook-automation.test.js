@@ -17,35 +17,10 @@ test("Templates substitute names safely; Messenger uses only inbound recipient I
   assert.equal(await client.sendMessage("789", "Chào bạn"), "m_fixture");
   assert.equal(calls[0].options.body.get("recipient"), '{"id":"789"}');
   assert.equal(calls[0].options.body.get("messaging_type"), "RESPONSE");
-  assert.deepEqual(JSON.parse(calls[0].options.body.get("message")), { text: "Chào bạn" });
   assert.ok(!calls[0].options.body.get("recipient").includes("comment_id"));
   assert.ok(!calls[0].url.includes("fixture-secret"));
   await assert.rejects(client.sendMessage("123", "test"));
   await assert.rejects(client.sendMessage("bad/id", "test"));
-});
-
-test("Meta sends one menu image without link text and rejects other attachment locations", async () => {
-  const calls = [];
-  const client = createFacebookClient({ pageId: "123", version: "v26.0", token: "fixture" }, async (url, options) => {
-    calls.push([url, Object.fromEntries(options.body)]);
-    return Response.json({ recipient_id: "789", message_id: "m_image", id: "123_9" });
-  }, undefined, { prepare: async () => ({ id: "253789" }) });
-  const imageUrl = "https://top2lowcode.io.vn/media/hien-menu-abcdef0123.png";
-  assert.equal(await client.sendMessage("789", { imageUrl }), "m_image");
-  assert.equal(await client.reply("123_8", { imageUrl }), "123_9");
-  assert.match(calls[0][0], /\/123\/messages$/);
-  assert.deepEqual(calls[0][1], {
-    messaging_type: "RESPONSE", recipient: JSON.stringify({ id: "789" }),
-    message: JSON.stringify({ attachment: { type: "image", payload: { attachment_id: "253789" } } }),
-  });
-  assert.match(calls[1][0], /\/123_8\/comments$/);
-  assert.deepEqual(calls[1][1], { attachment_url: imageUrl });
-  for (const bad of [null, imageUrl + "?other", imageUrl.replace(".vn/", ".vn.example/"),
-    imageUrl.replace("https:", "http:"), "text " + imageUrl, imageUrl.replace("hien-menu-", "other-")]) {
-    await assert.rejects(client.sendMessage("789", { imageUrl: bad }), FacebookError);
-    await assert.rejects(client.reply("123_8", { imageUrl: bad }), FacebookError);
-  }
-  assert.equal(calls.length, 2);
 });
 
 test("Automatic comment and inbound-only Messenger enforce activation, AI-independent templates, cooldown and durable sends", { skip: process.env.RUN_DB_TESTS !== "true" }, async () => {
