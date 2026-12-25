@@ -93,6 +93,25 @@
 .menuPreview span { white-space: nowrap; }
 .menuPreview:hover span, .menuPreview:focus-visible span { text-decoration: underline; }
 .menuPreview svg { display: inline-block; vertical-align: middle; }
+.sendIssue { margin-top: 6px; color: #962f2d; font-size: 14px; }
+.timing {
+  margin-block: 8px;
+  max-width: 360px;
+  color: var(--muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.timing dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 4px;
+}
+.timing dd { white-space: nowrap; color: var(--text); }
+.timing dl > div:first-child { font-weight: 600; color: var(--text); }
+.history td:has(.timing) { min-width: 245px; max-width: 268px; }
+.history td :global(.badge) { white-space: nowrap; }
 .detail :global(.hint), .alertGrid :global(.hint) { font-size: 14px; }
 .summary {
   background: #eff5ff;

@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { loadLocalImage } from "./images.js";
 import { menuImageUrl } from "./menu.js";
+import { messengerMenus } from "./messengerMenu.js";
 
 // Credentials never enter responses, workflow payloads, query strings or logs.
 export function facebookConfig() {
@@ -39,25 +40,42 @@ export function createFacebookRequest(config, fetchImpl = fetch) {
     } catch { throw new FacebookError("Không nhận được phản hồi đầy đủ từ Facebook.", !!body, { httpStatus: response?.status }); }
     if (!response.ok || data?.error) {
       const code = Number(data?.error?.code);
+      const subcode = data?.error?.error_subcode;
+      const extra = Number.isSafeInteger(subcode) ? `, mã phụ ${subcode}` : "";
       const detail = code === 190 ? "Token hết hạn hoặc không hợp lệ; cần kết nối lại." : [10, 200].includes(code) ? "Ứng dụng thiếu quyền với Page." : "Facebook từ chối yêu cầu.";
       // Never echo Meta's message: it can contain credentials or submitted content.
-      throw new FacebookError(`${detail} (HTTP ${response.status}${Number.isFinite(code) ? `, mã ${code}` : ""})`, !!body && (response.status >= 500 || response.status === 408 || response.ok || data?.error?.is_transient === true || [1, 2].includes(code)),
+      throw new FacebookError(`${detail} (HTTP ${response.status}${Number.isFinite(code) ? `, mã ${code}` : ""}${extra})`, !!body && (response.status >= 500 || response.status === 408 || response.ok || data?.error?.is_transient === true || [1, 2].includes(code)),
         { httpStatus: response.status, graphCode: Number.isFinite(code) ? code : undefined });
     }
     return data;
   };
 }
 
-function replyPayload(message, messenger) {
-  if (typeof message === "string") return messenger ? { text: message } : { message };
+function checkedMenuUrl(message) {
   const url = message?.imageUrl;
   if (!url || menuImageUrl(url) !== url) throw new FacebookError("Ảnh thực đơn không hợp lệ.");
-  return messenger
-    ? { attachment: { type: "image", payload: { url } } }
-    : { attachment_url: url };
+  return url;
 }
 
-export function createFacebookClient(config = facebookConfig(), fetchImpl = fetch, imageLoader = loadLocalImage) {
+// Only expose the highest aggregate usage. The Business header can contain
+// account identifiers and nested entries for multiple API categories.
+function usagePercent(headers) {
+  const values = [];
+  for (const key of ["x-business-use-case-usage", "x-page-usage", "x-app-usage"]) {
+    const raw = headers?.get?.(key);
+    if (!raw) continue;
+    try {
+      JSON.parse(raw, (name, value) => {
+        if (["call_count", "total_cputime", "total_time"].includes(name) &&
+            Number.isFinite(value) && value >= 0) values.push(value);
+        return value;
+      });
+    } catch { /* A missing or invalid usage header is not a zero reading. */ }
+  }
+  return values.length ? Math.min(100, Math.max(...values)) : null;
+}
+
+export function createFacebookClient(config = facebookConfig(), fetchImpl = fetch, imageLoader = loadLocalImage, menus = messengerMenus) {
   const request = createFacebookRequest(config, fetchImpl);
   async function identity() {
     const page = await request("me?fields=id,name");
@@ -77,6 +95,17 @@ export function createFacebookClient(config = facebookConfig(), fetchImpl = fetc
       const result = await request(`${config.pageId}/published_posts?fields=id&limit=1`);
       if (!Array.isArray(result?.data)) throw new FacebookError("Facebook chưa trả danh sách bài hợp lệ.");
     },
+    async recentInbox() {
+      let usage = null;
+      const recent = createFacebookRequest(config, async (...args) => {
+        const response = await fetchImpl(...args);
+        usage = usagePercent(response.headers);
+        return response;
+      });
+      const data = await recent(`${config.pageId}/conversations?platform=messenger&fields=id,updated_time,messages.limit(3){id,message,from,to,created_time}&limit=5`);
+      if (!Array.isArray(data?.data)) throw new FacebookError("Chưa đọc được hộp thư Messenger.");
+      return { messages: data.data.flatMap(c => c.messages?.data ?? []), usagePercent: usage };
+    },
     async inbox() {
       const messages = []; let after;
       for (let i = 0; i < 5; i++) {
@@ -94,10 +123,28 @@ export function createFacebookClient(config = facebookConfig(), fetchImpl = fetc
     },
     async sendMessage(senderId, message) {
       if (!/^\d+$/.test(senderId) || senderId === config.pageId) throw new FacebookError("Người nhận Messenger không hợp lệ.");
-      const data = await request(`${config.pageId}/messages`, new URLSearchParams({
-        messaging_type: "RESPONSE", recipient: JSON.stringify({ id: senderId }),
-        message: JSON.stringify(replyPayload(message, true)),
-      }));
+      let menu;
+      if (typeof message !== "string") {
+        const url = checkedMenuUrl(message);
+        try { menu = await menus.prepare(config.pageId, url, request); }
+        catch (error) {
+          // An attachment upload alone cannot deliver a message.
+          throw new FacebookError("Chưa chuẩn bị được ảnh thực đơn." +
+            (error instanceof FacebookError ? " " + error.message : ""), false, error.metadata);
+        }
+      }
+      const payload = menu ? { attachment: { type: "image", payload: { attachment_id: menu.id } } } : { text: message };
+      let data;
+      try {
+        data = await request(`${config.pageId}/messages`, new URLSearchParams({
+          messaging_type: "RESPONSE", recipient: JSON.stringify({ id: senderId }),
+          message: JSON.stringify(payload),
+        }));
+      } catch (error) {
+        if (menu && !error.uncertain && error.metadata?.graphCode === 100)
+          await menu.invalidate().catch(() => {});
+        throw error;
+      }
       if (typeof data.message_id !== "string" || !data.message_id || data.recipient_id !== senderId) throw new FacebookError("Chưa xác định kết quả gửi Messenger.", true);
       return data.message_id;
     },
@@ -138,7 +185,8 @@ export function createFacebookClient(config = facebookConfig(), fetchImpl = fetc
     },
     async reply(id, message) {
       if (!/^\d+_\d+$/.test(id)) throw new FacebookError("ID bình luận không hợp lệ.");
-      const data = await request(`${id}/comments`, new URLSearchParams(replyPayload(message, false)));
+      const body = typeof message === "string" ? { message } : { attachment_url: checkedMenuUrl(message) };
+      const data = await request(`${id}/comments`, new URLSearchParams(body));
       if (!/^\d+_\d+$/.test(data.id)) throw new FacebookError("Chưa xác định ID phản hồi Facebook.", true);
       return data.id;
     },

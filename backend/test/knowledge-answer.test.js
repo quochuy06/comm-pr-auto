@@ -6,6 +6,7 @@ import db from "../src/prisma.js";
 import { draftKnowledgeAnswer, currentAnswerSources } from "../src/services/knowledgeAnswer.js";
 import { createFaq, transitionKnowledge } from "../src/services/knowledge.js";
 import { startEmbedding, embeddingStatus } from "../src/services/knowledgeIndex.js";
+import { QWEN } from "../src/services/localAI.js";
 
 const faq = JSON.parse(await readFile(new URL("./fixtures/hybrid-ai/HOANG-AI03.json", import.meta.url)));
 const scope = { requestId: "coffee-test", pageId: "demo", question: faq.queries[0].text };
@@ -17,8 +18,8 @@ const current = { title: source.title, locator: source.locator, text: source.exc
 const mockDb = { $queryRaw: async () => [current] };
 const ok = {
   result: { reply: "A1" }, needsHuman: false,
-  telemetry: { requestId: scope.requestId, task: "knowledge.answer", provider: "ollama", model: "qwen3:4b-instruct",
-    attemptedModel: "qwen3:4b-instruct", latencyMs: 1200, errorCode: null },
+  telemetry: { requestId: scope.requestId, task: "knowledge.answer", provider: "ollama", model: QWEN,
+    attemptedModel: QWEN, latencyMs: 1200, errorCode: null },
 };
 const draft = (generate, context = evidence, data = scope) =>
   draftKnowledgeAnswer(mockDb, data, { retrieve: async () => context, generate });
@@ -111,6 +112,7 @@ test("HOANG-AI04 ungrounded, malformed, unavailable and fallback results require
     { needsHuman: true }, { result: { reply: approved, review: true } },
     { telemetry: { ...ok.telemetry, requestId: "another" } },
     { telemetry: { ...ok.telemetry, provider: "gemini" } },
+    { telemetry: { ...ok.telemetry, model: QWEN === "qwen3:0.6b" ? "qwen3:4b-instruct" : "qwen3:0.6b" } },
     { telemetry: { ...ok.telemetry, fallbackReason: "LOCAL_TIMEOUT" } },
   ]) refused(await draft(async () => ({ ...ok, ...change })), "LOCAL_INVALID_RESPONSE");
   for (const reply of ["CONFLICT", "INSUFFICIENT"])
@@ -213,7 +215,7 @@ test("HOANG-AI04 live BGE-M3 and Qwen3 cite approved FAQs or refuse missing, con
     assert.equal(answer.sources[0].pageId, pageId);
     assert.equal(answer.sources[0].documentId, docs[key].documentId);
     assert.deepEqual(answer.sourceVersions, [{ id: docs[key].versionId, version: 1 }]);
-    assert.equal(answer.telemetry.model, "qwen3:4b-instruct");
+    assert.equal(answer.telemetry.model, QWEN);
     assert.equal(answer.telemetry.requestId, id);
   }
   await add({ ...faq.hours, answer: "Hiên chỉ mở cửa từ 10h đến 18h." });
@@ -265,8 +267,8 @@ test("menu requests select a reviewed photo while questions about prices use the
     .map((excerpt, i) => ({ ...source, chunkId: "menu-" + i, excerpt }));
   const db = { $queryRaw: async (_, ...args) => [{ ...current, kind: "UPLOAD",
     text: sources.find(s => args.includes(s.chunkId)).excerpt }] };
-  for (const question of ["Menu", "gui cho minh anh menu nhe", "Cho em xem thực đơn với", "Bảng giá?",
-    "Giá trên menu là giá cuối cùng chưa?"]) {
+  for (const question of ["menu", "gui cho minh anh menu nhe", "Cho em xem thực đơn với", "Bảng giá?",
+    "Cho mình xin menu", "xin thực đơn", "Giá trên menu là giá cuối cùng chưa?"]) {
     const expected = question.startsWith("Giá") ? price : photo;
     const result = await draftKnowledgeAnswer(db, { ...scope, question }, {
       retrieve: async () => ({ ...evidence, sources }),
@@ -274,6 +276,14 @@ test("menu requests select a reviewed photo while questions about prices use the
         const { options } = JSON.parse(prompt.split("\n").at(-1));
         assert.equal(options.length, 1);
         assert.equal(options[0].answer.includes("[Ảnh thực đơn]"), expected === photo);
+        if (question === "menu") {
+          assert.match(prompt, /menu image fully answers/);
+          assert.equal(options[0].unaccented, undefined);
+        } else if (expected === photo) {
+          assert.doesNotMatch(prompt, /menu image fully answers/);
+          if (question === "gui cho minh anh menu nhe")
+            assert.match(options[0].unaccented, /anh thuc don/);
+        }
         assert.ok(!prompt.includes(url));
         return ok;
       },
@@ -281,4 +291,27 @@ test("menu requests select a reviewed photo while questions about prices use the
     assert.equal(result.reply, expected);
     assert.equal(result.sources[0].chunkId, expected === photo ? "menu-1" : "menu-0");
   }
+});
+
+test("a menu photo requires an explicit model choice, fresh evidence and one unambiguous image", async t => {
+  const images = ["0123456789", "9876543210"].map((hash, i) => ({
+    ...source, chunkId: "photo-" + i, excerpt: "Menu?\nXem menu. https://top2lowcode.io.vn/media/hien-menu-" + hash + ".png",
+  }));
+  let active = true;
+  const db = { $queryRaw: async (_, ...params) => active
+    ? [{ ...current, kind: "UPLOAD", text: images.find(s => params.includes(s.chunkId)).excerpt }] : [] };
+  const ask = (generate, sources = images.slice(0, 1), question = "menu") =>
+    draftKnowledgeAnswer(db, { ...scope, question, mode: "AUTO" }, {
+      retrieve: async () => ({ ...evidence, sources }), generate,
+    });
+  const never = t.mock.fn(async () => ok);
+  refused(await ask(never, images), null, "CONFLICT");
+  for (const mixed of ["Giá cà phê trên menu?", "xin menu va dat 2 ly", "Menu và giờ mở cửa?"])
+    refused(await ask(never, images, mixed));
+  assert.equal(never.mock.callCount(), 0);
+  for (const reply of ["INSUFFICIENT", "CONFLICT"])
+    refused(await ask(async () => ({ ...ok, result: { reply } })), null, reply);
+  refused(await ask(async () => { active = false; return ok; }), "SOURCE_CHANGED");
+  refused(await ask(never), "SOURCE_CHANGED");
+  assert.equal(never.mock.callCount(), 0);
 });

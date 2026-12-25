@@ -16,7 +16,7 @@ import {
   label,
 } from "@/components/ui";
 import { useAuth } from "@/components/shell";
-import { explainReview, replyMenu, snapshotMismatch } from "./review";
+import { explainReview, messengerTiming, replyMenu, sendIssue, snapshotMismatch } from "./review";
 
 const intents = {
   INFORMATION: "Hỏi thông tin",
@@ -106,6 +106,8 @@ function ReviewContext({ decision: d }: { decision: ReplyDecision }) {
 function ReplyPreview({ decision, compact = false }: { decision: ReplyDecision; compact?: boolean }) {
   const menu = replyMenu(decision);
   if (!menu) return compact ? null : <p className={styles.answer}>{decision.replyText || "—"}</p>;
+  const failed = decision.sendStatus === "FAILED";
+  const previewOnly = failed || decision.sendStatus === "UNCERTAIN" || decision.sendStatus === "SKIPPED";
 
   const preview = (
     <a
@@ -113,7 +115,7 @@ function ReplyPreview({ decision, compact = false }: { decision: ReplyDecision; 
       href={menu.url}
       target="_blank"
       rel="noopener noreferrer"
-      aria-label="Xem ảnh thực đơn Hiên Cà Phê trong thẻ mới"
+      aria-label={previewOnly ? "Xem trước ảnh thực đơn trong thẻ mới" : "Xem ảnh thực đơn Hiên Cà Phê trong thẻ mới"}
     >
       <Image
         unoptimized
@@ -123,15 +125,45 @@ function ReplyPreview({ decision, compact = false }: { decision: ReplyDecision; 
         height={2897}
         alt=""
       />
-      <span>Xem thực đơn <ExternalLink size={14} aria-hidden="true" /></span>
+      <span>{previewOnly ? "Xem trước ảnh" : "Xem thực đơn"} <ExternalLink size={14} aria-hidden="true" /></span>
     </a>
   );
   return compact ? preview : (
     <div className={styles.answer}>
-      {decision.status === "PENDING" ? (
+      {failed ? (
+        <p>Gửi ảnh thực đơn thất bại.</p>
+      ) : decision.status === "PENDING" ? (
         <p>Sau khi duyệt, hệ thống chỉ gửi ảnh thực đơn.</p>
-      ) : menu.caption && <p>{menu.caption}</p>}
+      ) : null}
       {preview}
+    </div>
+  );
+}
+
+const seconds = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 });
+
+function MessengerTiming({ decision }: { decision: ReplyDecision }) {
+  const time = messengerTiming(decision);
+  if (!time) return null;
+  const entries = [
+    [decision.sendStatus === "FAILED" ? "Tới khi báo lỗi" : "Tới khi Meta xác nhận", time.totalMs],
+    ["Chờ nhận tin", time.waitMs],
+    ["AI phân loại và soạn", time.aiMs],
+    ["Xử lý gửi", time.sendMs],
+  ] as const;
+  return (
+    <div className={styles.timing}>
+      <dl aria-label="Thời gian phản hồi Messenger">
+        {entries.map(([label, ms]) => ms !== null && (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{seconds.format(ms / 1000)} giây</dd>
+          </div>
+        ))}
+      </dl>
+      {time.totalMs !== null && decision.reviewedAt && (
+        <p className="hint">Tổng thời gian gồm cả lúc chờ duyệt.</p>
+      )}
     </div>
   );
 }
@@ -139,6 +171,7 @@ function ReplyPreview({ decision, compact = false }: { decision: ReplyDecision; 
 function SendResult({ decision }: { decision: ReplyDecision }) {
   if (!decision.sendStatus)
     return <span className="muted">Chưa có lượt gửi</span>;
+  const issue = sendIssue(decision);
   return (
     <div>
       <Badge
@@ -146,11 +179,10 @@ function SendResult({ decision }: { decision: ReplyDecision }) {
           decision.sendStatus === "PENDING" ? "QUEUED" : decision.sendStatus
         }
       />
+      {issue && <p className={styles.sendIssue}>{issue}</p>}
+      <MessengerTiming decision={decision} />
       {decision.externalReplyId && (
         <p className="hint">Mã phản hồi Facebook {decision.externalReplyId}</p>
-      )}
-      {decision.sendError && (
-        <p className="prose-content">{decision.sendError}</p>
       )}
       {decision.sendStatus === "UNCERTAIN" && (
         <p className="hint">
@@ -223,8 +255,9 @@ function DecisionCard({
         <div className="row wrap">
           <Badge value={d.channel} />
           <Badge value={d.mode} />
-          <Badge value={d.decision} />
+          {!d.sendStatus && <Badge value={d.decision} />}
           <Badge value={d.status} />
+          {d.sendStatus && <Badge value={d.sendStatus === "PENDING" ? "QUEUED" : d.sendStatus} />}
         </div>
         <small className="muted">{dateTime(d.createdAt)}</small>
       </div>
@@ -283,7 +316,7 @@ function DecisionCard({
       )}
       {d.sendStatus && (
         <div className="mt">
-          <strong>Trạng thái gửi</strong>
+          <strong>Trạng thái gửi</strong>{" "}
           <SendResult decision={d} />
         </div>
       )}
@@ -483,7 +516,7 @@ function ReplyDecisionResults({
               items={decisions.map((d) => ({
                 id: d.id,
                 title: d.inboundText || label(d.channel),
-                subtitle: `${label(d.channel)} · ${label(d.status)} · ${dateTime(d.createdAt)}`,
+                subtitle: `${label(d.channel)} · ${label(d.sendStatus ?? d.status)} · ${dateTime(d.createdAt)}`,
                 icon:
                   d.channel === "COMMENT" ? (
                     <MessageCircle size={19} />
