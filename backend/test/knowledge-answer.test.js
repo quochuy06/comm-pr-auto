@@ -233,3 +233,110 @@ test("A short model choice resolves to the exact second approved answer and its 
   assert.equal(result.reply, reply);
   assert.deepEqual(result.sources, [other]);
 });
+
+test("a matching item price still needs model approval and cannot cite another product", async () => {
+  const menu = ["Cà phê đen đá", "Cà phê sữa đá"].map((item, i) => ({
+    ...source, chunkId: "price-" + i,
+    excerpt: item + " bao nhiêu tiền?\n" + item + (i ? " 29.000đ." : " 25.000đ."),
+  }));
+  const db = { $queryRaw: async (_, ...params) => {
+    const item = menu.find(s => params.includes(s.chunkId));
+    return [{ ...current, kind: "UPLOAD", text: item.excerpt }];
+  } };
+  for (const verdict of ["A1", "INSUFFICIENT"]) {
+    const answer = await draftKnowledgeAnswer(db, { ...scope, question: "cà phê sữa đá giá bao nhiêu?" }, {
+      retrieve: async () => ({ ...evidence, sources: menu }),
+      generate: async ({ prompt }) => {
+        assert.doesNotMatch(prompt, /25\.000/);
+        assert.match(prompt, /29\.000/);
+        return { ...ok, result: { reply: verdict } };
+      },
+    });
+    if (verdict === "A1") assert.equal(answer.reply, "Cà phê sữa đá 29.000đ.");
+    else refused(answer);
+  }
+});
+
+test("menu requests select a reviewed photo while questions about prices use the text source", async () => {
+  const url = "https://top2lowcode.io.vn/media/hien-menu-0123456789.png";
+  const photo = "Mời bạn xem thực đơn. " + url;
+  const price = "Giá trên menu là giá cuối cùng.";
+  const sources = ["Giá trên menu là giá cuối cùng chưa?\n" + price, "Xin menu?\n" + photo]
+    .map((excerpt, i) => ({ ...source, chunkId: "menu-" + i, excerpt }));
+  const db = { $queryRaw: async (_, ...args) => [{ ...current, kind: "UPLOAD",
+    text: sources.find(s => args.includes(s.chunkId)).excerpt }] };
+  for (const question of ["menu", "gui cho minh anh menu nhe", "Cho em xem thực đơn với", "Bảng giá?",
+    "Cho mình xin menu", "xin thực đơn", "Giá trên menu là giá cuối cùng chưa?"]) {
+    const expected = question.startsWith("Giá") ? price : photo;
+    const result = await draftKnowledgeAnswer(db, { ...scope, question }, {
+      retrieve: async () => ({ ...evidence, sources }),
+      generate: async ({ prompt }) => {
+        const { options } = JSON.parse(prompt.split("\n").at(-1));
+        assert.equal(options.length, 1);
+        assert.equal(options[0].answer.includes("[Ảnh thực đơn]"), expected === photo);
+        if (expected === photo) {
+          assert.match(prompt, /menu image fully answers/);
+          assert.equal(JSON.parse(prompt.split("\n").at(-1)).question, "menu");
+          assert.equal(options[0].unaccented, undefined);
+        }
+        assert.ok(!prompt.includes(url));
+        return ok;
+      },
+    });
+    assert.equal(result.reply, expected);
+    assert.equal(result.sources[0].chunkId, expected === photo ? "menu-1" : "menu-0");
+  }
+});
+
+test("a menu photo requires an explicit model choice, fresh evidence and one unambiguous image", async t => {
+  const images = ["0123456789", "9876543210"].map((hash, i) => ({
+    ...source, chunkId: "photo-" + i, excerpt: "Menu?\nXem menu. https://top2lowcode.io.vn/media/hien-menu-" + hash + ".png",
+  }));
+  let active = true;
+  const db = { $queryRaw: async (_, ...params) => active
+    ? [{ ...current, kind: "UPLOAD", text: images.find(s => params.includes(s.chunkId)).excerpt }] : [] };
+  const ask = (generate, sources = images.slice(0, 1), question = "menu") =>
+    draftKnowledgeAnswer(db, { ...scope, question, mode: "AUTO" }, {
+      retrieve: async () => ({ ...evidence, sources }), generate,
+    });
+  const never = t.mock.fn(async () => ok);
+  refused(await ask(never, images), null, "CONFLICT");
+  for (const mixed of ["Giá cà phê trên menu?", "xin menu va dat 2 ly", "Menu và giờ mở cửa?"])
+    refused(await ask(never, images, mixed));
+  assert.equal(never.mock.callCount(), 0);
+  for (const reply of ["INSUFFICIENT", "CONFLICT"])
+    refused(await ask(async () => ({ ...ok, result: { reply } })), null, reply);
+  refused(await ask(async () => { active = false; return ok; }), "SOURCE_CHANGED");
+  refused(await ask(never), "SOURCE_CHANGED");
+  assert.equal(never.mock.callCount(), 0);
+});
+
+test("coffee aliases only offer the matching verified price, even without a matching keyword rule", async t => {
+  const black = { ...source, chunkId: "black", excerpt: "Cà phê đen đá bao nhiêu tiền? Đen đá nhiêu?\nDạ, cà phê đen đá bên em 25.000đ một ly ạ." };
+  const milk = { ...source, chunkId: "milk", excerpt: "Cà phê sữa đá bao nhiêu tiền?\nCà phê sữa đá giá 29.000đ." };
+  const ask = (question, sources, generate) => draftKnowledgeAnswer({
+    $queryRaw: async (_, ...args) => [{ ...current, kind: "UPLOAD",
+      text: sources.find(s => args.includes(s.chunkId)).excerpt }],
+  }, { ...scope, question }, {
+    retrieve: async (_db, query) => {
+      assert.equal(query.question, "Cà phê đen đá bao nhiêu tiền?");
+      return { ...evidence, sources };
+    }, generate,
+  });
+  for (const text of ["cà phê đen giá bao nhiêu", "ca phe den gia bao nhieu", "cf đen bn?", "giá cà phê đen bao nhiêu"]) {
+    const result = await ask(text, [milk, black], async ({ prompt }) => {
+      assert.doesNotMatch(prompt, /29\.000/);
+      assert.match(prompt, /25\.000/);
+      return ok;
+    });
+    assert.equal(result.reply, "Dạ, cà phê đen đá bên em 25.000đ một ly ạ.");
+    assert.equal(result.sources[0].chunkId, "black");
+  }
+  const never = t.mock.fn(async () => ok);
+  refused(await ask("cà phê đen giá bao nhiêu", [milk], never));
+  for (const other of ["khoảng 25.000đ", "25.000đ đến 29.000đ"])
+    refused(await ask("cf đen bn", [{ ...black, excerpt: black.excerpt.replace("25.000đ", other) }], never));
+  refused(await ask("cf đen bn", [{ ...black, excerpt: black.excerpt + "\nCà phê đen đá giá 30.000đ." }], never), null, "CONFLICT");
+  refused(await ask("cf đen bn", [black, { ...black, chunkId: "second" }], never), null, "CONFLICT");
+  assert.equal(never.mock.callCount(), 0);
+});
