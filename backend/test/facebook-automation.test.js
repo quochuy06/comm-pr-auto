@@ -29,14 +29,14 @@ test("Meta sends one menu image without link text and rejects other attachment l
   const client = createFacebookClient({ pageId: "123", version: "v26.0", token: "fixture" }, async (url, options) => {
     calls.push([url, Object.fromEntries(options.body)]);
     return Response.json({ recipient_id: "789", message_id: "m_image", id: "123_9" });
-  });
+  }, undefined, { prepare: async () => ({ id: "253789" }) });
   const imageUrl = "https://top2lowcode.io.vn/media/hien-menu-abcdef0123.png";
   assert.equal(await client.sendMessage("789", { imageUrl }), "m_image");
   assert.equal(await client.reply("123_8", { imageUrl }), "123_9");
   assert.match(calls[0][0], /\/123\/messages$/);
   assert.deepEqual(calls[0][1], {
     messaging_type: "RESPONSE", recipient: JSON.stringify({ id: "789" }),
-    message: JSON.stringify({ attachment: { type: "image", payload: { url: imageUrl } } }),
+    message: JSON.stringify({ attachment: { type: "image", payload: { attachment_id: "253789" } } }),
   });
   assert.match(calls[1][0], /\/123_8\/comments$/);
   assert.deepEqual(calls[1][1], { attachment_url: imageUrl });
