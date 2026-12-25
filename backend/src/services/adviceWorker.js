@@ -22,7 +22,7 @@ async function nextStep(db, pageId, now, sending) {
     select: { channel: true, version: true, updatedAt: true },
   });
   const available = channels.map(c => c.channel).filter(channel => !sending.has(channel));
-  if (!available.length) return;
+  if (!available.length && !channels.some(c => c.channel === "MESSENGER")) return;
   const scope = {
     pageId, mode: "AUTO",
     OR: channels.map(({ channel, version, updatedAt }) => ({
@@ -30,7 +30,7 @@ async function nextStep(db, pageId, now, sending) {
       incomingAt: { gte: new Date(Math.max(+updatedAt, now - freshMs)), lte: new Date(now) },
     })),
   };
-  const pending = await db.replyDecision.findFirst({
+  const pending = available.length && await db.replyDecision.findFirst({
     where: {
       pageId, mode: "AUTO", channel: { in: available }, decision: "READY_TO_SEND", sendStatus: "PENDING",
       status: "APPROVED", advice: { is: { ...scope, stage: "COMPLETE" } },
@@ -62,9 +62,12 @@ async function nextStep(db, pageId, now, sending) {
     where: { id: { in: ids }, status: { in: ["QUEUED", "RUNNING"] } },
     select: { id: true, createdAt: true },
   }) : [];
-  // Keep both channels visible to the shared model guard, even during a
-  // slow send. Only an idle channel may advance another request.
-  const eligible = rows.filter(row => available.includes(row.channel))
+  // When two messages arrive in a burst, prepare one more answer while
+  // waiting for Meta. Keep the gate and actual delivery in order, and
+  // still wait for any pending model work across both channels.
+  const preparing = sending.has("MESSENGER") && !reviews.some(row => row.channel === "MESSENGER");
+  const eligible = rows.filter(row => available.includes(row.channel) ||
+    (preparing && row.channel === "MESSENGER" && ["CLASSIFY", "ROUTE"].includes(row.stage)))
     .sort((a, b) => Number(b.channel === "MESSENGER") - Number(a.channel === "MESSENGER"));
   const ready = eligible.find(row => row.stage === "REVIEW" && !running.some(job => job.id === row.answerJobId));
   if (ready) return { action: "gateAdvice", id: ready.id };
