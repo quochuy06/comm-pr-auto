@@ -16,14 +16,14 @@ type AIStatus = {
 };
 
 const errors: Record<string, string> = {
-  LOCAL_UNAVAILABLE: "Không kết nối được với Ollama. Kiểm tra dịch vụ mô hình và kết nối nội bộ.",
-  LOCAL_TIMEOUT: "Ollama không phản hồi kịp. Kiểm tra tải trên máy rồi thử lại.",
-  LOCAL_UNAUTHORIZED: "Xác thực thất bại. Quản trị viên cần kiểm tra khóa kết nối với Ollama.",
-  LOCAL_NOT_CONFIGURED: "Máy chủ chưa cấu hình kết nối với Ollama.",
-  LOCAL_INVALID_RESPONSE: "Ollama trả về dữ liệu không hợp lệ.",
-  LOCAL_MODEL_MISSING: "Ollama còn thiếu mô hình hoặc phiên bản BGE-M3 chưa đúng. Hãy kiểm tra các mô hình đã cài trong Ollama.",
-  LOCAL_BUSY: "Ollama đang bận. Vui lòng kiểm tra lại sau.",
-  LOCAL_INFERENCE_ERROR: "Ollama không xử lý được yêu cầu. Kiểm tra dịch vụ Ollama.",
+  LOCAL_UNAVAILABLE: "Không kết nối được với laptop. Kiểm tra Ollama và đường truyền riêng.",
+  LOCAL_TIMEOUT: "Laptop không phản hồi kịp. Kiểm tra tải trên máy rồi thử lại.",
+  LOCAL_UNAUTHORIZED: "Xác thực thất bại. Quản trị viên cần kiểm tra khóa kết nối với laptop.",
+  LOCAL_NOT_CONFIGURED: "Máy chủ chưa cấu hình kết nối với laptop.",
+  LOCAL_INVALID_RESPONSE: "Dịch vụ trên laptop trả về dữ liệu không hợp lệ.",
+  LOCAL_MODEL_MISSING: "Laptop còn thiếu mô hình hoặc phiên bản BGE-M3 chưa đúng. Hãy kiểm tra các mô hình đã cài trong Ollama.",
+  LOCAL_BUSY: "Laptop đang bận. Vui lòng kiểm tra lại sau.",
+  LOCAL_INFERENCE_ERROR: "Ollama không xử lý được yêu cầu. Kiểm tra dịch vụ trên laptop.",
 };
 
 function LocalModels({ status }: { status: AIStatus }) {
@@ -31,7 +31,7 @@ function LocalModels({ status }: { status: AIStatus }) {
   const verified = !errorCode || errorCode === "LOCAL_MODEL_MISSING";
   return (
     <section className="card">
-      <h2>Dịch vụ Ollama</h2>
+      <h2>Ollama trên laptop</h2>
       {errorCode && (
         <Notice error={`${errors[errorCode] || "Không kiểm tra được Ollama."} (${errorCode})`} />
       )}
@@ -80,7 +80,7 @@ export default function AIStatusPage() {
         </div>
       </PageTitle>
       {loading ? (
-        <p role="status">Đang kiểm tra kết nối với Ollama…</p>
+        <p role="status">Đang kiểm tra kết nối với laptop…</p>
       ) : error || !data ? (
         <Notice error={error || "Không đọc được trạng thái AI. Hãy kiểm tra lại."} />
       ) : (
@@ -90,10 +90,10 @@ export default function AIStatusPage() {
             <h2>Cấu hình máy chủ</h2>
             <div className="row wrap between">
               <span>Mô hình ưu tiên cho hỏi đáp</span>
-              <strong>{data.provider === "ollama" ? (data.models.find(({ name }) => name !== "bge-m3")?.name ?? "Ollama") : "Gemini"}</strong>
+              <strong>{data.provider === "ollama" ? "Qwen3 4B Instruct" : "Gemini"}</strong>
             </div>
             <div className="row wrap between workflow-item">
-              <span>Thời gian chờ của Ollama</span>
+              <span>Thời gian chờ trên laptop</span>
               <strong>{(data.timeoutMs / 1000).toLocaleString("vi-VN")} giây</strong>
             </div>
             <div className="row wrap between workflow-item">
