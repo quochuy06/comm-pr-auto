@@ -1,8 +1,16 @@
 "use client";
 import Link from "next/link";
-import { Archive, BookOpen, ChevronRight, Files, Plus, RefreshCw } from "lucide-react";
+import {
+  Archive,
+  BookOpen,
+  ChevronRight,
+  Files,
+  Plus,
+  RefreshCw,
+} from "lucide-react";
 import styles from "./knowledge.module.css";
 import { useState } from "react";
+import { displayFileName, fileSearchKey, searchKey } from "@/lib/presentation";
 import { api, send, errorMessage, useResource } from "@/lib/api";
 import { useAuth } from "@/components/shell";
 import { PageTitle, Notice, Empty } from "@/components/ui";
@@ -26,6 +34,8 @@ type Document = {
   archivedAt: string | null;
   versions: Version[];
 };
+const sourceName = (doc: Document) =>
+  doc.kind === "UPLOAD" ? displayFileName(doc.title) : doc.title;
 const blank: Body = { title: "", question: "", answer: "" };
 
 function faqFields(doc: Document): Body {
@@ -45,6 +55,7 @@ const labels: Record<string, string> = {
 };
 export default function KnowledgePage() {
   const [kind, setKind] = useState<Kind>("FAQ");
+  const [query, setQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const isFaq = kind === "FAQ";
   const user = useAuth(),
@@ -64,7 +75,12 @@ export default function KnowledgePage() {
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
   const latest = selected?.versions[0];
-  const items = data?.items.filter((doc) => doc.kind === kind) ?? [];
+  const normalize = isFaq ? searchKey : fileSearchKey;
+  const needle = normalize(query);
+  const items =
+    data?.items.filter(
+      (doc) => doc.kind === kind && normalize(doc.title).includes(needle),
+    ) ?? [];
   const current = items.filter((doc) => !doc.archivedAt);
   const archived = items.filter((doc) => doc.archivedAt);
   function resetSelection() {
@@ -135,14 +151,16 @@ export default function KnowledgePage() {
                   )}
                 </span>
                 <span>
-                  <strong>{doc.title}</strong>
+                  <strong>{sourceName(doc)}</strong>
                   <span className={styles.meta}>
                     {version && <span>Phiên bản {version.version}</span>}
                     {doc.archivedAt ? (
                       <span>Đã lưu trữ</span>
                     ) : (
                       <>
-                        <span className={`badge ${version?.status === "APPROVED" ? "good" : version?.status === "PENDING_APPROVAL" ? "warn" : version?.status === "REJECTED" ? "danger" : ""}`}>
+                        <span
+                          className={`badge ${version?.status === "APPROVED" ? "good" : version?.status === "PENDING_APPROVAL" ? "warn" : version?.status === "REJECTED" ? "danger" : ""}`}
+                        >
                           {status}
                         </span>
                         {active ? (
@@ -219,6 +237,7 @@ export default function KnowledgePage() {
                   if (kind === type) return;
                   resetSelection();
                   setShowArchived(false);
+                  setQuery("");
                   setKind(type);
                 }}
               >
@@ -231,8 +250,16 @@ export default function KnowledgePage() {
               </button>
             ))}
           </div>
+          <input
+            className="mb"
+            type="search"
+            value={query}
+            aria-label="Tìm nguồn tri thức"
+            placeholder="Tìm nguồn…"
+            onChange={(e) => setQuery(e.target.value)}
+          />
           <div
-            key={kind}
+            key={kind + query}
             className={styles.scrollArea}
             role="region"
             aria-label="Danh sách nguồn tri thức"
@@ -241,11 +268,21 @@ export default function KnowledgePage() {
             {loading ? (
               <p>Đang tải…</p>
             ) : !items.length ? (
-              <Empty>{isFaq ? "Chưa có FAQ." : "Chưa có tệp tải lên."}</Empty>
+              <Empty>
+                {query
+                  ? "Không tìm thấy nguồn phù hợp."
+                  : isFaq
+                    ? "Chưa có FAQ."
+                    : "Chưa có tệp tải lên."}
+              </Empty>
             ) : (
               <>
-                {current.length ? renderSources(current) : (
-                  <p className="muted">Tất cả nguồn trong danh sách đã được lưu trữ.</p>
+                {current.length ? (
+                  renderSources(current)
+                ) : (
+                  <p className="muted">
+                    Tất cả nguồn trong danh sách đã được lưu trữ.
+                  </p>
                 )}
                 {archived.length > 0 && (
                   <>
@@ -290,13 +327,15 @@ export default function KnowledgePage() {
                   : writable
                     ? "Tạo FAQ"
                     : "Nội dung FAQ"
-                : selected?.title || "Nội dung tệp"}
+                : selected
+                  ? sourceName(selected)
+                  : "Nội dung tệp"}
             </h2>
             {latest && (
               <span
                 className={`badge ${latest.status === "APPROVED" ? "good" : latest.status === "REJECTED" ? "danger" : latest.status === "PENDING_APPROVAL" ? "warn" : ""}`}
               >
-                {labels[latest.status] || latest.status}
+                {labels[latest.status] || "Chưa xác định"}
               </span>
             )}
           </div>
@@ -309,7 +348,8 @@ export default function KnowledgePage() {
           >
             {!selected && (!writable || !isFaq) && (
               <p className="notice info">
-                Chọn một {isFaq ? "FAQ" : "tệp"} để xem nội dung và lịch sử duyệt.
+                Chọn một {isFaq ? "FAQ" : "tệp"} để xem nội dung và lịch sử
+                duyệt.
               </p>
             )}
             {selected && isFaq && !writable && !selected.archivedAt && (
@@ -318,15 +358,12 @@ export default function KnowledgePage() {
               </p>
             )}
             {!isFaq && latest && (
-              <p className="notice info">
-                Nội dung trích xuất chỉ để xem. Để thay đổi nội dung, hãy tải tệp
-                mới trong mục Tài liệu &amp; hỏi đáp.
-              </p>
+              <p className="hint">Để sửa nội dung, hãy tải lên tệp mới.</p>
             )}
             {!isFaq && selected && !latest && (
               <p className="notice info">
-                Chưa có nội dung trích xuất. Kiểm tra tệp trong mục Tài liệu &amp;
-                hỏi đáp.
+                Chưa có nội dung trích xuất. Kiểm tra tệp trong mục Tài liệu
+                &amp; hỏi đáp.
               </p>
             )}
             {selected?.archivedAt && (
@@ -424,7 +461,9 @@ export default function KnowledgePage() {
                     <button
                       className="btn"
                       disabled={busy}
-                      onClick={() => void act("review", { decision: "APPROVE" })}
+                      onClick={() =>
+                        void act("review", { decision: "APPROVE" })
+                      }
                     >
                       Duyệt phiên bản đã lưu
                     </button>
@@ -480,7 +519,8 @@ export default function KnowledgePage() {
                 {selected.versions.map((v) => (
                   <article key={v.id} className={styles.record}>
                     <strong>
-                      v{v.version} · {labels[v.status]}
+                      Phiên bản {v.version} ·{" "}
+                      {labels[v.status] || "Chưa xác định"}
                       {selected.activeVersionId === v.id
                         ? " · Nguồn đang hoạt động"
                         : ""}
@@ -507,12 +547,12 @@ export default function KnowledgePage() {
                         ))}
                       </details>
                     )}
-                    <small className="muted">
-                      Soạn: {v.createdBy}
-                      {v.reviewedBy
-                        ? ` · Duyệt: ${v.reviewedBy} · ${new Date(v.reviewedAt!).toLocaleString("vi-VN")}`
-                        : ""}
-                    </small>
+                    {v.reviewedAt && (
+                      <small className="muted">
+                        Đã xem xét lúc{" "}
+                        {new Date(v.reviewedAt).toLocaleString("vi-VN")}
+                      </small>
+                    )}
                   </article>
                 ))}
               </>

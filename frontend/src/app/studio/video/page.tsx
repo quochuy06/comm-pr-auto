@@ -1,7 +1,13 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Clapperboard, Download, RefreshCw, Video } from "lucide-react";
-import { CoffeeIllustration } from "@/components/brand";
+import {
+  ChevronDown,
+  Clapperboard,
+  Download,
+  RefreshCw,
+  Video,
+} from "lucide-react";
+import { displayError } from "@/lib/presentation";
 import { api, send, errorMessage, useResource } from "@/lib/api";
 import type { VideoJob } from "@/lib/types";
 import { PageTitle, Notice, Empty, dateTime } from "@/components/ui";
@@ -16,20 +22,22 @@ import styles from "../studio.module.css";
 
 const statusLabel: Record<string, string> = {
   QUEUED: "Đang chờ trong hàng đợi",
-  PENDING: "Đang sinh",
+  PENDING: "Đang tạo",
   SUCCEEDED: "Hoàn tất",
   FAILED: "Thất bại",
 };
-const verificationLabel: Record<string, string> = {
-  FFPROBE: "Đã kiểm tra bằng ffprobe",
-  CONTAINER_ONLY: "Chỉ kiểm tra container",
+const providerLabel: Record<VideoJob["provider"], string> = {
+  kie: "Grok Imagine",
+  fal: "Wan 3",
+  agnes: "Agnes",
+  mock: "Mô phỏng",
 };
 function VideoStatusBadge({ status }: { status: string }) {
   return (
     <span
       className={`badge ${status === "SUCCEEDED" ? "good" : status === "FAILED" ? "danger" : ""}`}
     >
-      {statusLabel[status] || status}
+      {statusLabel[status] || "Chưa rõ trạng thái"}
     </span>
   );
 }
@@ -95,13 +103,12 @@ function JobDetail({
             ? "Studio đang chờ gửi yêu cầu."
             : job.params.phase === "QUEUED"
               ? "Nhà cung cấp đã nhận yêu cầu và đang xếp hàng."
-              : "Video đang được sinh."}{" "}
-          Trang tự cập nhật trạng thái mỗi 10 giây cho đến khi hoàn tất.
+              : "Đang tạo video."}
         </p>
       )}
       {job.status === "FAILED" && (
         <div role="alert" className="notice error">
-          Sinh video thất bại: {job.error || "Không rõ nguyên nhân."}
+          Không tạo được video. {job.error && displayError(job.error)}
         </div>
       )}
       {job.result && (
@@ -112,23 +119,13 @@ function JobDetail({
               <Download size={17} aria-hidden /> Tải video xuống
             </a>
           </div>
-          <p className="muted">
-            Độ phân giải: {job.result.width}×{job.result.height} · Codec:{" "}
-            {job.result.codec} · Thời lượng: {job.result.duration} giây · Kiểm
-            tra:{" "}
-            {verificationLabel[job.result.verification] ||
-              job.result.verification}
-          </p>
-          <p className="hint">
-            SHA-256: {job.result.sha256?.slice(0, 16) || "—"} · MIME:{" "}
-            {job.result.mimeType}
-          </p>
+          {job.result.verification === "CONTAINER_ONLY" && (
+            <p className="hint">
+              Mới kiểm tra định dạng tệp. Hãy xem toàn bộ video trước khi duyệt.
+            </p>
+          )}
         </>
       )}
-      <p className="muted">
-        Mã yêu cầu: {job.jobId} · Mã tài nguyên: {job.assetId || "chưa có"} ·
-        Cập nhật lần cuối: {dateTime(job.updatedAt)}
-      </p>
       {job.result && (
         <>
           <div className="row wrap">
@@ -156,7 +153,8 @@ function JobDetail({
                 <span
                   className={`badge ${schedule.status === "PUBLISHED" ? "good" : schedule.status === "FAILED" ? "danger" : ""}`}
                 >
-                  {publicationStatusLabel[schedule.status] || schedule.status}
+                  {publicationStatusLabel[schedule.status] ||
+                    "Chưa rõ trạng thái đăng"}
                 </span>
                 <span className="muted">
                   Giờ hẹn {dateTime(schedule.scheduledAt)}
@@ -171,7 +169,7 @@ function JobDetail({
                 )}
               {schedule.error && (
                 <p role="status" className="notice error">
-                  {schedule.error}
+                  {displayError(schedule.error)}
                 </p>
               )}
               {schedule.status === "PUBLISHED" && (
@@ -251,7 +249,7 @@ function JobDetail({
                 </div>
                 <div>
                   <label htmlFor={`video-caption-${job.jobId}`}>
-                    Caption trên Facebook (tùy chọn)
+                    Chú thích trên Facebook (tùy chọn)
                   </label>
                   <textarea
                     id={`video-caption-${job.jobId}`}
@@ -296,6 +294,9 @@ export default function VideoStudioPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [expanded, setExpanded] = useState("");
+  const [manual, setManual] = useState(false);
+  const [limit, setLimit] = useState(5);
+  const results = useRef<HTMLElement>(null);
   const {
     data: schedules,
     error: scheduleError,
@@ -305,7 +306,8 @@ export default function VideoStudioPage() {
   const { data: options, error: optionsError } =
     useResource<VideoOptions>("/video/options");
   const [selectedDuration, setSelectedDuration] = useState<string>();
-  const duration = selectedDuration ?? (options?.provider === "kie" ? "15" : "5");
+  const duration =
+    selectedDuration ?? (options?.provider === "kie" ? "15" : "5");
   const seconds = Number(duration);
   const canGenerate = writable && !!options?.enabled && !busy;
   const canCreate = canGenerate && validDuration(options, seconds);
@@ -421,6 +423,7 @@ export default function VideoStudioPage() {
         prev ? [job, ...prev.filter((j) => j.jobId !== job.jobId)] : [job],
       );
       setExpanded(job.jobId);
+      results.current?.scrollIntoView({ block: "start" });
       if (job.status === "FAILED")
         setError(job.error || "Tác vụ video thất bại.");
       else setNotice("Đã ghi nhận yêu cầu tạo video.");
@@ -453,7 +456,7 @@ export default function VideoStudioPage() {
           {notice}
         </p>
       )}
-      {options?.provider === "fal" && (
+      {writable && options?.provider === "fal" && (
         <p className="notice info">
           Wan 3 · 720p.{" "}
           {options.enabled
@@ -469,7 +472,7 @@ export default function VideoStudioPage() {
           để kiểm tra lượt miễn phí.
         </p>
       )}
-      {options?.provider === "kie" && (
+      {writable && options?.provider === "kie" && (
         <p className="notice info">
           <strong>Grok Imagine · Kie.ai · 720p</strong>{" "}
           {options.enabled
@@ -478,84 +481,95 @@ export default function VideoStudioPage() {
         </p>
       )}
       <div className={`grid two ${styles.columns}`}>
-        <div className="stack">
-          <VideoScriptPanel
-            options={options}
-            canGenerate={canGenerate}
-            onGenerate={(scriptJobId, scriptVersion) =>
-              void submitVideo({ scriptJobId, scriptVersion })
-            }
-          />
-          <section className="card">
-            <h2>Tạo video mới</h2>
-            {!writable && (
-              <p className="notice">
-                Tạo video cần tài khoản biên tập viên hoặc quản trị viên.
-              </p>
-            )}
-            <form onSubmit={create}>
-              <fieldset
-                disabled={!canGenerate}
-                style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
+        <div>
+          {writable && (
+            <div className="tabs" role="group" aria-label="Cách tạo video">
+              <button
+                type="button"
+                aria-pressed={!manual}
+                className={!manual ? "active" : ""}
+                onClick={() => setManual(false)}
               >
-                <div className="field">
-                  <label htmlFor="video-prompt">Mô tả video (prompt)</label>
-                  <textarea
-                    id="video-prompt"
-                    name="prompt"
-                    rows={4}
-                    required
-                    maxLength={2000}
-                    placeholder="Ví dụ: Quay ly cà phê tái sử dụng trên bàn gỗ, ánh sáng ban ngày, camera di chuyển chậm, không có chữ trong khung hình."
-                  />
-                  <p className="hint">
-                    Mô tả rõ chủ thể, bối cảnh và chuyển động mong muốn (tối đa
-                    2000 ký tự).
-                  </p>
-                </div>
-                <div className="grid two">
+                Từ bài viết
+              </button>
+              <button
+                type="button"
+                aria-pressed={manual}
+                className={manual ? "active" : ""}
+                onClick={() => setManual(true)}
+              >
+                Từ mô tả
+              </button>
+            </div>
+          )}
+          <div hidden={manual && writable}>
+            <VideoScriptPanel
+              options={options}
+              canGenerate={canGenerate}
+              onGenerate={(scriptJobId, scriptVersion) =>
+                void submitVideo({ scriptJobId, scriptVersion })
+              }
+            />
+          </div>
+          {writable && (
+            <section className="card" hidden={!manual}>
+              <h2>Tạo video mới</h2>
+              <form onSubmit={create}>
+                <fieldset
+                  disabled={!canGenerate}
+                  style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
+                >
                   <div className="field">
-                    <label htmlFor="video-duration">Thời lượng</label>
-                    <input
-                      type="number"
+                    <label htmlFor="video-prompt">Mô tả video</label>
+                    <textarea
+                      id="video-prompt"
+                      name="prompt"
+                      rows={4}
                       required
-                      min={options?.minDuration ?? 3}
-                      max={options?.maxDuration ?? 30}
-                      id="video-duration"
-                      name="duration"
-                      value={duration}
-                      onChange={(event) =>
-                        setSelectedDuration(event.target.value)
-                      }
+                      maxLength={2000}
+                      placeholder="Ví dụ: Quay ly cà phê tái sử dụng trên bàn gỗ, ánh sáng ban ngày, camera di chuyển chậm, không có chữ trong khung hình."
                     />
                   </div>
-                  <div className="field">
-                    <label htmlFor="video-aspect">Tỷ lệ khung hình</label>
-                    <select
-                      id="video-aspect"
-                      name="aspectRatio"
-                      defaultValue="9:16"
-                    >
-                      <option value="16:9">16:9 — ngang</option>
-                      <option value="9:16">9:16 — dọc</option>
-                      <option value="1:1">1:1 — vuông</option>
-                    </select>
+                  <div className="grid two">
+                    <div className="field">
+                      <label htmlFor="video-duration">Thời lượng (giây)</label>
+                      <input
+                        type="number"
+                        required
+                        min={options?.minDuration ?? 3}
+                        max={options?.maxDuration ?? 30}
+                        id="video-duration"
+                        name="duration"
+                        value={duration}
+                        onChange={(event) =>
+                          setSelectedDuration(event.target.value)
+                        }
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="video-aspect">Tỷ lệ khung hình</label>
+                      <select
+                        id="video-aspect"
+                        name="aspectRatio"
+                        defaultValue="9:16"
+                      >
+                        <option value="16:9">16:9 — ngang</option>
+                        <option value="9:16">9:16 — dọc</option>
+                        <option value="1:1">1:1 — vuông</option>
+                      </select>
+                    </div>
                   </div>
-                </div>
-                <VideoEstimate options={options} seconds={seconds} />
-                <button disabled={!canCreate} className="btn full">
-                  <Video size={18} aria-hidden />{" "}
-                  {busy ? "Đang gửi yêu cầu…" : "Tạo video"}
-                </button>
-              </fieldset>
-              <p className="hint mt">
-                Mỗi yêu cầu tạo một video mới. Quá trình sinh có thể mất vài
-                phút. Bạn có thể rời trang và quay lại sau.
-              </p>
-            </form>
-          </section>
+                  <VideoEstimate options={options} seconds={seconds} />
+                  <button disabled={!canCreate} className="btn full">
+                    <Video size={18} aria-hidden />{" "}
+                    {busy ? "Đang gửi yêu cầu…" : "Tạo video"}
+                  </button>
+                </fieldset>
+              </form>
+            </section>
+          )}
         </div>
-        <section className="card">
+        <section className={`card ${styles.videoList}`} ref={results}>
           <div className="row between wrap mb">
             <h2>Danh sách video</h2>
             <button
@@ -573,17 +587,10 @@ export default function VideoStudioPage() {
               <p>Đang tải danh sách video…</p>
             )
           ) : jobs.length === 0 ? (
-            <div className={styles.placeholder}>
-              <CoffeeIllustration />
-              <h3>Chưa có video nào</h3>
-              <p>
-                Video và tiến độ xử lý sẽ xuất hiện ở đây sau khi bạn gửi yêu
-                cầu.
-              </p>
-            </div>
+            <Empty>Chưa có video.</Empty>
           ) : (
             <>
-              {jobs.map((job) => {
+              {jobs.slice(0, limit).map((job) => {
                 const schedule = schedules?.find(
                   (item) =>
                     item.videoJobId === job.jobId &&
@@ -591,43 +598,47 @@ export default function VideoStudioPage() {
                 );
                 return (
                   <article className={styles.job} key={job.jobId}>
-                    <div className="row between wrap">
-                      <div className="row wrap">
-                        <VideoStatusBadge
-                          status={
-                            job.status === "PENDING" &&
-                            (job.params.phase === "QUEUED" ||
-                              job.params.phase === "STUDIO_QUEUED")
-                              ? "QUEUED"
-                              : job.status
-                          }
-                        />
-                        <span className="muted">
-                          {job.provider === "kie"
-                            ? "Grok Imagine · Kie.ai"
-                            : `Nhà cung cấp: ${job.provider}`}
+                    <button
+                      type="button"
+                      className={styles.videoRow}
+                      aria-expanded={expanded === job.jobId}
+                      onClick={() =>
+                        setExpanded(expanded === job.jobId ? "" : job.jobId)
+                      }
+                    >
+                      <span className="row between wrap">
+                        <span className="row wrap">
+                          <VideoStatusBadge
+                            status={
+                              job.status === "PENDING" &&
+                              (job.params.phase === "QUEUED" ||
+                                job.params.phase === "STUDIO_QUEUED")
+                                ? "QUEUED"
+                                : job.status
+                            }
+                          />
+                          {schedule ? (
+                            <small>
+                              {publicationStatusLabel[schedule.status] ||
+                                "Chưa rõ trạng thái đăng"}
+                            </small>
+                          ) : (
+                            job.result && (
+                              <small>
+                                {job.approval ? "Đã duyệt" : "Chờ duyệt"}
+                              </small>
+                            )
+                          )}
                         </span>
-                      </div>
-                      <span className="muted">{dateTime(job.createdAt)}</span>
-                    </div>
-                    <p className="prose-content mt">{job.prompt}</p>
-                    <p className="muted">
-                      {job.params.duration} giây · tỷ lệ{" "}
-                      {job.params.aspectRatio} · {job.params.width}×
-                      {job.params.height}
-                    </p>
-                    <div className="actions">
-                      <button
-                        className="btn secondary"
-                        type="button"
-                        aria-expanded={expanded === job.jobId}
-                        onClick={() =>
-                          setExpanded(expanded === job.jobId ? "" : job.jobId)
-                        }
-                      >
-                        {expanded === job.jobId ? "Ẩn chi tiết" : "Chi tiết"}
-                      </button>
-                    </div>
+                        <ChevronDown size={18} aria-hidden />
+                      </span>
+                      <strong>{job.prompt}</strong>
+                      <small className="muted">
+                        {providerLabel[job.provider]} ·{" "}
+                        {job.result?.duration ?? job.params.duration} giây ·{" "}
+                        {job.params.aspectRatio} · {dateTime(job.createdAt)}
+                      </small>
+                    </button>
                     {expanded === job.jobId && (
                       <JobDetail
                         job={job}
@@ -675,13 +686,17 @@ export default function VideoStudioPage() {
                   </article>
                 );
               })}
-              <p className="hint">Hiển thị tối đa 50 video mới nhất.</p>
+              {jobs.length > limit && (
+                <button
+                  type="button"
+                  className="btn secondary full"
+                  onClick={() => setLimit(limit + 5)}
+                >
+                  Xem thêm video
+                </button>
+              )}
             </>
           )}
-          <p className="notice mt">
-            Lịch đã lưu sẽ được xử lý khi kết nối với quy trình đăng video lên
-            Facebook.
-          </p>
         </section>
       </div>
     </>

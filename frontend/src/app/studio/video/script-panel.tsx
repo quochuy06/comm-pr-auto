@@ -4,6 +4,7 @@ import styles from "../studio.module.css";
 import { errorMessage, send, useResource } from "@/lib/api";
 import { dateTime, Notice } from "@/components/ui";
 import { useAuth } from "@/components/shell";
+import { PostPicker } from "@/components/post-picker";
 import {
   validDuration,
   VideoEstimate,
@@ -138,7 +139,7 @@ function ScriptDraft({
           />
         </label>
         <label className="field">
-          Mô tả video (prompt)
+          Mô tả video
           <textarea
             value={draft.prompt}
             maxLength={2000}
@@ -188,15 +189,18 @@ function ScriptDraft({
                 }
               />
             </label>
-            <p className="hint">
-              {scene.sourceIds
-                .map((sourceId) =>
-                  sourceId === job.postId
-                    ? "Bài viết đã duyệt"
-                    : `Tri thức ${sourceId}`,
-                )
-                .join(" · ")}
-            </p>
+            {scene.sourceIds.length > 0 && (
+              <p className="hint">
+                Nguồn từ{" "}
+                {[
+                  scene.sourceIds.includes(job.postId) && "bài viết đã duyệt",
+                  scene.sourceIds.some((id) => id !== job.postId) &&
+                    "tri thức thương hiệu",
+                ]
+                  .filter(Boolean)
+                  .join(" và ")}
+              </p>
+            )}
           </div>
         ))}
         {editable && (
@@ -239,6 +243,8 @@ export default function VideoScriptPanel({
     writable ? "/video/scripts/posts" : null,
   );
   const scripts = useResource<ScriptJob[]>("/video/scripts", 5000);
+  const [postId, setPostId] = useState("");
+  const [limit, setLimit] = useState(5);
   const [selectedDuration, setSelectedDuration] = useState<string>();
   const scriptOptions = options?.provider === "kie" ? options : null;
   const duration = selectedDuration ?? (scriptOptions ? "15" : "8");
@@ -247,7 +253,10 @@ export default function VideoScriptPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const canDraft =
-    writable && !busy && !!posts.data?.length && validDuration(scriptOptions, seconds);
+    writable &&
+    !busy &&
+    posts.data?.some((post) => post.id === postId) &&
+    validDuration(scriptOptions, seconds);
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -257,7 +266,7 @@ export default function VideoScriptPanel({
     setError("");
     try {
       const job = await send<ScriptJob>("/video/scripts", "POST", {
-        postId: data.get("postId"),
+        postId,
         duration: seconds,
         aspectRatio: data.get("aspectRatio"),
       });
@@ -276,22 +285,15 @@ export default function VideoScriptPanel({
       <Notice error={error || scripts.error || posts.error} />
       {writable && (
         <form onSubmit={create} className={styles.scriptForm}>
-          <label className="field">
-            Bài viết đã duyệt
-            <select
-              name="postId"
-              required
-              defaultValue=""
-              disabled={busy || !posts.data?.length}
-            >
-              <option value="">Chọn bài viết</option>
-              {posts.data?.map((post) => (
-                <option key={post.id} value={post.id}>
-                  {post.headline || post.topic}
-                </option>
-              ))}
-            </select>
-          </label>
+          <PostPicker
+            posts={posts.data ?? []}
+            value={postId}
+            onChange={setPostId}
+            label="Bài viết đã duyệt"
+            placeholder={posts.loading ? "Đang tải…" : "Chọn bài viết"}
+            disabled={busy || !posts.data?.length}
+            required
+          />
           {posts.data?.length === 0 && (
             <p className="hint mb">Chưa có bài đã duyệt có nội dung.</p>
           )}
@@ -329,7 +331,7 @@ export default function VideoScriptPanel({
       {scripts.data?.length === 0 && (
         <p className="muted">Chưa có kịch bản video.</p>
       )}
-      {scripts.data?.map((job) => (
+      {scripts.data?.slice(0, limit).map((job) => (
         <article className={styles.job} key={job.jobId}>
           <div className="row between wrap">
             <button
@@ -351,7 +353,7 @@ export default function VideoScriptPanel({
                 ? job.script.acceptedAt
                   ? "Đã chấp nhận"
                   : "Bản nháp"
-                : statusLabel[job.status] || job.status}
+                : statusLabel[job.status] || "Chưa rõ trạng thái"}
             </span>
           </div>
           {expanded === job.jobId && (
@@ -394,6 +396,15 @@ export default function VideoScriptPanel({
           )}
         </article>
       ))}
+      {(scripts.data?.length ?? 0) > limit && (
+        <button
+          type="button"
+          className="btn secondary"
+          onClick={() => setLimit(limit + 5)}
+        >
+          Xem thêm kịch bản
+        </button>
+      )}
     </section>
   );
 }
