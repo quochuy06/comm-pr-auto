@@ -23,7 +23,7 @@ function priceQuestion(question) {
   const item = /^(?:gia )?([a-z ]+?) (?:gia )?(?:bao nhieu(?: tien)?|nhieu|bn|gia sao)$/.exec(question)?.[1];
   if (!item) return false;
   return cafeItems.has(item) || (item.startsWith("banh ") && cafeItems.has(item.slice(5))) ||
-    /^(?:ca phe|cafe) (?:den da|sua da|phin(?: nong)?|muoi|trung|dua)$/.test(item) ||
+    /^(?:ca phe|cafe) (?:den(?: da)?|sua da|phin(?: nong)?|muoi|trung|dua)$/.test(item) ||
     /^tra (?:vai|tac sa|oi hong|dao(?: cam sa)?|dau tay|trai cay(?: theo mua)?)$/.test(item) ||
     /^nuoc ep(?: cam| dua| thom| dua hau)?$/.test(item) ||
     /^banh (?:ngot|quy so co la chip|sung bo hanh nhan|cuon que|chuoi nuong)$/.test(item);
