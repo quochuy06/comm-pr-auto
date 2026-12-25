@@ -1,5 +1,6 @@
 "use client";
-import { useState } from "react";
+import { SourceText } from "@/components/source-text";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -17,7 +18,7 @@ import {
   displayFileName,
   sourceLocation,
 } from "@/lib/presentation";
-import { ReviewQueue } from "../approval/review-queue";
+import { queueDate, ReviewQueue } from "../approval/review-queue";
 import styles from "../approval/review.module.css";
 import { useResource, send, errorMessage } from "@/lib/api";
 import type { ReplyDecision, ReplyReviewStatus } from "@/lib/types";
@@ -106,7 +107,11 @@ function ReviewContext({ decision: d }: { decision: ReplyDecision }) {
                 {linked && sourceLocation(source.locator) && (
                   <> · {sourceLocation(source.locator)}</>
                 )}
-                {linked && source.excerpt && <p>{source.excerpt}</p>}
+                {linked && source.excerpt && (
+                  <p>
+                    <SourceText text={source.excerpt} />
+                  </p>
+                )}
               </li>
             ))}
           </ol>
@@ -199,17 +204,25 @@ function MessengerTiming({ decision }: { decision: ReplyDecision }) {
   );
 }
 
-function SendResult({ decision }: { decision: ReplyDecision }) {
+function SendResult({
+  decision,
+  showBadge = true,
+}: {
+  decision: ReplyDecision;
+  showBadge?: boolean;
+}) {
   if (!decision.sendStatus)
     return <span className="muted">Chưa có lượt gửi</span>;
   const issue = sendIssue(decision);
   return (
     <div>
-      <Badge
-        value={
-          decision.sendStatus === "PENDING" ? "QUEUED" : decision.sendStatus
-        }
-      />
+      {showBadge && (
+        <Badge
+          value={
+            decision.sendStatus === "PENDING" ? "QUEUED" : decision.sendStatus
+          }
+        />
+      )}
       {issue && <p className={styles.sendIssue}>{displayError(issue)}</p>}
       <MessengerTiming decision={decision} />
       {decision.sendStatus === "UNCERTAIN" && (
@@ -225,22 +238,26 @@ function SendResult({ decision }: { decision: ReplyDecision }) {
   );
 }
 
+type ReplyDraft = { kind: "edit" | "reject"; version: string; text: string };
+
 function DecisionCard({
   decision: d,
   refresh,
+  onResolved,
   canReview,
+  draft,
+  setDraft,
 }: {
   decision: ReplyDecision;
   refresh: () => void;
+  onResolved: (message: string) => void;
   canReview: boolean;
+  draft?: ReplyDraft;
+  setDraft: (next: ReplyDraft | null) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [draft, setDraft] = useState<{
-    kind: "edit" | "reject";
-    version: string;
-  } | null>(null);
   const actionable = d.status === "PENDING";
   const version = d.updatedAt ?? d.createdAt;
   const activeDraft =
@@ -268,7 +285,8 @@ function DecisionCard({
         setError("Quyết định này đã được xử lý. Danh sách đang được cập nhật.");
         return;
       }
-      setMessage(okMessage);
+      if (updated.status === "PENDING") setMessage(okMessage);
+      else onResolved(okMessage);
       setDraft(null);
     } catch (e) {
       setError(errorMessage(e));
@@ -311,7 +329,10 @@ function DecisionCard({
             <textarea
               id={`reply-edit-${d.id}`}
               name="replyText"
-              defaultValue={d.replyText || ""}
+              value={activeDraft.text}
+              onChange={(e) =>
+                setDraft({ ...activeDraft, text: e.target.value })
+              }
               rows={4}
               maxLength={2000}
               required
@@ -351,7 +372,9 @@ function DecisionCard({
           <button
             className="btn secondary"
             disabled={busy}
-            onClick={() => setDraft({ kind: "edit", version })}
+            onClick={() =>
+              setDraft({ kind: "edit", version, text: d.replyText ?? "" })
+            }
           >
             Sửa phản hồi
           </button>
@@ -388,7 +411,7 @@ function DecisionCard({
           <button
             className="btn danger small"
             disabled={busy}
-            onClick={() => setDraft({ kind: "reject", version })}
+            onClick={() => setDraft({ kind: "reject", version, text: "" })}
           >
             Từ chối
           </button>
@@ -413,6 +436,8 @@ function DecisionCard({
           <textarea
             id={`reject-${d.id}`}
             name="reason"
+            value={activeDraft.text}
+            onChange={(e) => setDraft({ ...activeDraft, text: e.target.value })}
             rows={2}
             maxLength={1000}
             required
@@ -447,52 +472,37 @@ function DecisionCard({
     </article>
   );
 }
-export default function RepliesPage() {
-  const [tab, setTab] = useState<"queue" | "history">("queue");
-  const [channel, setChannel] = useState("");
-  const [status, setStatus] = useState("");
+type ReplyFilter = { channel: string; status: string };
+function decisionQuery({ channel, status }: ReplyFilter) {
   const params = new URLSearchParams();
   if (channel) params.set("channel", channel);
   if (status) params.set("status", status);
-  const query = params.toString();
+  return params.toString();
+}
+
+export default function RepliesPage() {
+  const [tab, setTab] = useState<"queue" | "history">("queue");
+  const [filters, setFilters] = useState({
+    queue: { channel: "", status: "PENDING" },
+    history: { channel: "", status: "" },
+  });
+  const { channel, status } = filters[tab];
+  function updateFilters(change: Partial<ReplyFilter>) {
+    setFilters((previous) => ({
+      ...previous,
+      [tab]: { ...previous[tab], ...change },
+    }));
+  }
+  const queueQuery = decisionQuery(filters.queue);
+  const historyQuery = decisionQuery(filters.history);
   return (
     <>
-      <PageTitle
-        title="Duyệt phản hồi"
-        description="Xem nguồn và duyệt phản hồi cho bình luận hoặc tin nhắn Messenger."
-      >
+      <PageTitle title="Duyệt phản hồi">
         <Link className="btn secondary" href="/settings/automation">
           <Workflow size={18} aria-hidden="true" /> Tự động hóa
         </Link>
       </PageTitle>
       <div className={styles.tools}>
-        <div className={styles.filters}>
-          <label htmlFor="filter-channel">
-            Kênh
-            <select
-              id="filter-channel"
-              value={channel}
-              onChange={(e) => setChannel(e.target.value)}
-            >
-              <option value="">Tất cả kênh</option>
-              <option value="COMMENT">Bình luận</option>
-              <option value="MESSENGER">Messenger</option>
-            </select>
-          </label>
-          <label htmlFor="filter-status">
-            Trạng thái duyệt
-            <select
-              id="filter-status"
-              value={status}
-              onChange={(e) => setStatus(e.target.value)}
-            >
-              <option value="">Tất cả trạng thái</option>
-              <option value="PENDING">Chờ xử lý</option>
-              <option value="APPROVED">Đã duyệt</option>
-              <option value="REJECTED">Từ chối</option>
-            </select>
-          </label>
-        </div>
         <div className="tabs">
           <button
             className={tab === "queue" ? "active" : ""}
@@ -509,71 +519,172 @@ export default function RepliesPage() {
             Lịch sử & đối soát
           </button>
         </div>
+        <div className={styles.filters}>
+          <label htmlFor="filter-channel">
+            Kênh
+            <select
+              id="filter-channel"
+              value={channel}
+              onChange={(e) => updateFilters({ channel: e.target.value })}
+            >
+              <option value="">Tất cả kênh</option>
+              <option value="COMMENT">Bình luận</option>
+              <option value="MESSENGER">Messenger</option>
+            </select>
+          </label>
+          <label htmlFor="filter-status">
+            Trạng thái duyệt
+            <select
+              id="filter-status"
+              value={status}
+              onChange={(e) => updateFilters({ status: e.target.value })}
+            >
+              <option value="">Tất cả trạng thái</option>
+              <option value="PENDING">Chờ xử lý</option>
+              <option value="APPROVED">Đã duyệt</option>
+              <option value="REJECTED">Từ chối</option>
+            </select>
+          </label>
+        </div>
       </div>
-      <ReplyDecisionResults key={query} query={query} tab={tab} />
+      {/* Keep drafts mounted while history uses its own filters. */}
+      <div hidden={tab !== "queue"}>
+        <ReplyDecisionResults
+          query={queueQuery}
+          active={tab === "queue"}
+          clearFilters={() => updateFilters({ channel: "", status: "" })}
+        />
+      </div>
+      {tab === "history" && (
+        <HistoryResults key={historyQuery} query={historyQuery} />
+      )}
     </>
   );
 }
 
 function ReplyDecisionResults({
   query,
-  tab,
+  active,
+  clearFilters,
 }: {
   query: string;
-  tab: "queue" | "history";
+  active: boolean;
+  clearFilters: () => void;
 }) {
   const user = useAuth();
   const canReview = user?.role === "ADMIN" || user?.role === "REVIEWER";
+  const [message, setMessage] = useState("");
+  // Filtering replaces the result set. Keep unsaved text in this page only,
+  // restoring it for the same decision and version when it appears again.
+  const [drafts, setDrafts] = useState(() => new Map<string, ReplyDraft>());
+  function changeDraft(id: string, draft: ReplyDraft | null) {
+    setDrafts((previous) => {
+      if (!draft && previous.get(id) !== drafts.get(id)) return previous;
+      const next = new Map(previous);
+      if (draft) next.set(id, draft);
+      else next.delete(id);
+      return next;
+    });
+  }
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [message]);
   const { data, error, loading, refresh } = useResource<ReplyDecision[]>(
+    `/reply-decisions${query ? `?${query}` : ""}`,
+    active ? 8000 : 0,
+  );
+  if (!data && error) return <Notice error={error} />;
+  const decisions = (data || [])
+    .slice()
+    .sort((a, b) => priority(a) - priority(b));
+  return (
+    <div className="stack">
+      <Notice error={error} message={message} />
+      {decisions.length ? (
+        <ReviewQueue
+          title="Hội thoại"
+          items={decisions.map((d) => ({
+            id: d.id,
+            title: d.inboundText || label(d.channel),
+            subtitle: `${label(d.channel)} · ${queueStatus(d)} · ${queueDate(d.createdAt)}`,
+            icon:
+              d.channel === "COMMENT" ? (
+                <MessageCircle size={19} />
+              ) : (
+                <Mail size={19} />
+              ),
+            detail: (
+              <DecisionCard
+                decision={d}
+                refresh={refresh}
+                onResolved={setMessage}
+                canReview={canReview}
+                draft={drafts.get(d.id)}
+                setDraft={(draft) => changeDraft(d.id, draft)}
+              />
+            ),
+          }))}
+        />
+      ) : (
+        <Empty>
+          {loading ? (
+            "Đang tải phản hồi…"
+          ) : query ? (
+            <>
+              <p>Không có phản hồi khớp bộ lọc.</p>
+              <button
+                type="button"
+                className="btn secondary mt"
+                onClick={clearFilters}
+              >
+                Xem tất cả phản hồi
+              </button>
+            </>
+          ) : (
+            "Chưa có phản hồi."
+          )}
+        </Empty>
+      )}
+    </div>
+  );
+}
+
+function priority(d: ReplyDecision) {
+  if (d.status === "PENDING") {
+    if (d.decision === "SKIPPED" || d.sendStatus === "SKIPPED") return 2;
+    return d.escalatedAt ? 0 : 1;
+  }
+  return d.sendStatus === "FAILED" || d.sendStatus === "UNCERTAIN" ? 3 : 4;
+}
+
+function queueStatus(d: ReplyDecision) {
+  if (d.sendStatus)
+    return label(d.sendStatus === "PENDING" ? "QUEUED" : d.sendStatus);
+  if (d.status !== "PENDING") return label(d.status);
+  return d.escalatedAt ? "Đã chuyển cấp" : label(d.decision);
+}
+
+function HistoryResults({ query }: { query: string }) {
+  const { data, error, loading } = useResource<ReplyDecision[]>(
     `/reply-decisions${query ? `?${query}` : ""}`,
     8000,
   );
-  if (!data && error) return <Notice error={error} />;
-  const decisions = data || [];
   return (
     <>
       <Notice error={error} />
-      <div hidden={tab !== "queue"} className="stack">
-        {decisions.length ? (
-          <ReviewQueue
-            title="Hội thoại"
-            items={decisions.map((d) => ({
-              id: d.id,
-              title: d.inboundText || label(d.channel),
-              subtitle: `${label(d.channel)} · ${label(d.sendStatus === "PENDING" ? "QUEUED" : d.sendStatus || d.status)} · ${dateTime(d.createdAt)}`,
-              icon:
-                d.channel === "COMMENT" ? (
-                  <MessageCircle size={19} />
-                ) : (
-                  <Mail size={19} />
-                ),
-              detail: (
-                <DecisionCard
-                  decision={d}
-                  refresh={refresh}
-                  canReview={canReview}
-                />
-              ),
-            }))}
-          />
-        ) : (
-          <Empty>
-            {loading
-              ? "Đang tải hàng duyệt trả lời…"
-              : "Không có quyết định phản hồi nào khớp bộ lọc."}
-          </Empty>
-        )}
-      </div>
-      {tab === "history" &&
-        (decisions.length ? (
-          <History decisions={decisions} />
-        ) : (
+      {data?.length ? (
+        <History decisions={data} />
+      ) : (
+        !error && (
           <Empty>
             {loading
               ? "Đang tải lịch sử…"
-              : "Chưa có lịch sử quyết định phản hồi."}
+              : "Chưa có lịch sử phản hồi khớp bộ lọc."}
           </Empty>
-        ))}
+        )
+      )}
     </>
   );
 }
@@ -637,7 +748,6 @@ function History({ decisions }: { decisions: ReplyDecision[] }) {
             </span>
             <ChevronRight size={18} aria-hidden />
           </summary>
-          <blockquote className={styles.quote}>{d.inboundText}</blockquote>
           <ReplyPreview decision={d} />
           {d.reviewedAt && (
             <p className="hint">
@@ -645,7 +755,7 @@ function History({ decisions }: { decisions: ReplyDecision[] }) {
               {dateTime(d.reviewedAt)}.
             </p>
           )}
-          <SendResult decision={d} />
+          <SendResult decision={d} showBadge={false} />
         </details>
       ))}
     </section>
