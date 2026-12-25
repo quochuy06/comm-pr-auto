@@ -7,6 +7,7 @@ import { adviceBlocker } from "./adviceRisk.js";
 import { currentAnswerSources } from "./knowledgeAnswer.js";
 import { isMenuRequest, menuImageUrl } from "./menu.js";
 import { answerBlocker, snapshotCurrent } from "./adviceEvidence.js";
+import { reviewedAcknowledgement } from "./replySuggestions.js";
 import { createContractJob, dispatchContractJob } from "./workflowRuntime.js";
 
 const day = 24 * 60 * 60 * 1000;
@@ -202,6 +203,7 @@ export async function adviceStillCurrent(tx, record) {
   const { advice } = record;
   try { await currentAdviceConfig(tx, advice); }
   catch (error) { if (error.status === 409) return false; throw error; }
+  if (record.sourceSnapshot?.acknowledgement) return reviewedAcknowledgement(record);
   if (!advice.route?.safe || advice.route.reason || !await ruleCurrent(tx, advice)) return false;
   if (await adviceBlocker(tx, advice)) return false;
   return snapshotCurrent(tx, record);

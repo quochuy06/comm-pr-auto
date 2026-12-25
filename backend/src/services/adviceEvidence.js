@@ -1,5 +1,6 @@
 import { currentAnswerSources } from "./knowledgeAnswer.js";
 import { localCallPassed, requiresRiskReview } from "./adviceRisk.js";
+import { sameInbound } from "./replySuggestions.js";
 
 function validVersions(sources, pageId) {
   return Array.isArray(sources) && sources.length > 0 && sources.length <= 5 &&
@@ -81,9 +82,7 @@ export async function answerBlocker(db, row, job) {
 
 export async function snapshotCurrent(db, record) {
   const { advice, pageId, sourceSnapshot: snapshot } = record;
-  if (!advice || advice.pageId !== pageId || advice.channel !== record.channel ||
-      advice.text !== record.inboundText || advice.remoteId !== record.inboundId ||
-      advice.mode !== record.mode || advice.id !== record.adviceKey) return false;
+  if (!sameInbound(record)) return false;
   if (record.decision === "READY_TO_SEND" &&
       (record.mode !== "AUTO" || requiresRiskReview(record.replyText))) return false;
   // A literal keyword response has no document. It requires a current rule

@@ -7,10 +7,12 @@ import {
   reviewReplyDecision,
   editReplyDecision,
   listReplyDecisions,
+  suggestReplyDecision,
+  reviewAndSendReply,
 } from "../services/replyDecisions.js";
 
 // PHUC-API03: hàng duyệt phản hồi hai kênh (quyền: soạn ADMIN/EDITOR,
-// duyệt/sửa ADMIN/REVIEWER; gửi thật thuộc PHUC-WF06, không có ở đây).
+// gợi ý, sửa và duyệt gửi ADMIN/REVIEWER).
 const router = Router();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const idOf = (req) => {
@@ -35,6 +37,24 @@ router.post("/reply-decisions", roles("ADMIN", "EDITOR"), async (req, res) => {
     success: true,
     data: await createReplyDecision(prisma, req.body, { createdBy: req.user.id }),
   });
+});
+
+router.post("/reply-decisions/:id/suggest", roles("ADMIN", "REVIEWER"), async (req, res) => {
+  const data = await suggestReplyDecision(prisma, idOf(req), {
+    reviewer: req.user.id,
+    expectedUpdatedAt: req.body?.expectedUpdatedAt,
+  });
+  res.json({ success: true, data });
+});
+
+router.post("/reply-decisions/:id/send", roles("ADMIN", "REVIEWER"), async (req, res) => {
+  const data = await reviewAndSendReply(prisma, idOf(req), {
+    reviewer: req.user.id,
+    expectedUpdatedAt: req.body?.expectedUpdatedAt,
+    replyText: req.body?.replyText,
+    confirmSend: req.body?.confirmSend,
+  });
+  res.json({ success: true, data });
 });
 
 router.post("/reply-decisions/:id/approve", roles("ADMIN", "REVIEWER"), async (req, res) => {

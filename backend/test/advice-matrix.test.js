@@ -11,7 +11,7 @@ import { QWEN } from "../src/services/localAI.js";
 import { runAnswerStep } from "../src/services/answerWorkflow.js";
 import { draftKnowledgeAnswer } from "../src/services/knowledgeAnswer.js";
 import { gateAdvice, queueAdviceInbound, routeAdvice, sendAdvice } from "../src/services/replyAdvice.js";
-import { editReplyDecision, reviewReplyDecision } from "../src/services/replyDecisions.js";
+import { editReplyDecision, reviewAndSendReply, reviewReplyDecision, suggestReplyDecision } from "../src/services/replyDecisions.js";
 import { finalizeContractJob } from "../src/services/workflowRuntime.js";
 
 const hours = { question: "Quán mở cửa từ mấy giờ?", answer: "Quán mở cửa từ 7h đến 21h." };
@@ -270,6 +270,56 @@ for (const channel of ["COMMENT", "MESSENGER"]) {
     for (const scenario of mode === "OFF" ? ["valid"] : scenarios) {
       test(`PHUC-AI07 ${channel} / ${mode} / ${scenario}`, { skip }, t => check(t, channel, mode, scenario));
     }
+  }
+}
+
+for (const channel of ["COMMENT", "MESSENGER"]) {
+  for (const revoke of [false, true]) {
+    test(`Reviewer knowledge suggestion / ${channel} / ${revoke ? "source withdrawn" : "edit and send"}`, { skip }, async t => {
+      const context = await fixture(t, channel, "SEMI_AUTO", "valid");
+      const { decision, docId } = await prepareDecision(context, channel, "valid");
+      const { clientFactory, sends, to } = context;
+
+      // The reviewer must get the newly approved FAQ, not the original workflow reply.
+      const answer = "Quán mở cửa từ 8h đến 22h.";
+      const version = await db.knowledgeVersion.create({ data: {
+        documentId: docId, version: 2, status: "APPROVED", createdBy: "qa",
+        body: { question: hours.question, answer },
+        chunks: { create: { text: answer, ordinal: 0, locator: "FAQ" } },
+      } });
+      await db.knowledgeDocument.update({ where: { id: docId }, data: { activeVersionId: version.id } });
+      const generate = t.mock.fn(async ({ requestId, task }) => inference(requestId, task, { reply: "A1" }));
+      const draft = await suggestReplyDecision(db, decision.id, {
+        reviewer: "qa", expectedUpdatedAt: decision.updatedAt.toISOString(),
+      }, { generate });
+      assert.equal(generate.mock.callCount(), 1);
+      assert.equal(draft.sourceSnapshot.sources[0].id, version.id);
+      assert.equal(draft.replyText, answer);
+      assert.equal(draft.decision, "PENDING_APPROVAL");
+      assert.equal(draft.status, "PENDING");
+      assert.equal(draft.sendStatus, null);
+      assert.ok(draft.updatedAt > decision.updatedAt);
+      assert.equal((await sendAdvice(db, draft.id, { clientFactory })).status, "IGNORED");
+
+      const edited = "Dạ, quán mở cửa từ 8h đến 22h ạ.";
+      const send = row => reviewAndSendReply(db, row.id, {
+        reviewer: "qa", confirmSend: true, replyText: edited, expectedUpdatedAt: row.updatedAt.toISOString(),
+      }, { clientFactory });
+      await assert.rejects(send(decision), { status: 409 });
+      assert.equal(clientFactory.mock.callCount(), 0);
+      if (revoke) {
+        await db.knowledgeDocument.update({ where: { id: docId }, data: { archivedAt: new Date() } });
+        await assert.rejects(send(draft), { status: 409 });
+      } else {
+        assert.equal((await send(draft)).sendStatus, "SENT");
+      }
+      const stored = await db.replyDecision.findUniqueOrThrow({ where: { id: draft.id } });
+      assert.equal(stored.status, revoke ? "PENDING" : "APPROVED");
+      assert.equal(stored.sendStatus, revoke ? null : "SENT");
+      assert.equal(stored.replyText, revoke ? answer : edited);
+      assert.equal(clientFactory.mock.callCount(), revoke ? 0 : 1);
+      assert.deepEqual(sends, revoke ? [] : [[channel, to, edited]]);
+    });
   }
 }
 
