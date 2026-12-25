@@ -20,6 +20,16 @@ const waitingForProof = ["PUBLISHING", "UNCERTAIN"];
 const result = (id, status) => ({ id, status });
 const current = ({ id, status, updatedAt }) => ({ id, status, updatedAt });
 
+// Meta returns publish_time as Unix seconds or a date with an explicit UTC offset.
+function metaPublishTime(value) {
+  let ms;
+  if (typeof value === "number" || (typeof value === "string" && /^\d+$/.test(value)))
+    ms = Number(value) * 1000;
+  else if (typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)$/.test(value))
+    ms = Date.parse(value);
+  return ms > 0 && Number.isFinite(+new Date(ms)) ? new Date(ms) : null;
+}
+
 export async function videoPublishCandidates(db, now = new Date()) {
   const rows = await db.videoSchedule.findMany({
     where: {
@@ -212,10 +222,7 @@ export async function verifyScheduledVideo(db, id, {
       if (status.video_status === "ready" || complete.includes(phase?.status))
         published = await client.listedReel(schedule.externalVideoId, schedule.publishAttemptedAt);
     }
-    if (published && Number(phase?.publish_time) > 0) {
-      const timestamp = new Date(Number(phase.publish_time) * 1000);
-      if (Number.isFinite(+timestamp)) publishedAt = timestamp;
-    }
+    if (published) publishedAt = metaPublishTime(phase?.publish_time);
   } catch (error) {
     failure = messageOf(error, "Chưa đọc được bằng chứng video trên Meta.");
   }

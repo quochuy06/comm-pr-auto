@@ -7,6 +7,11 @@ import type { VideoJob } from "@/lib/types";
 import { PageTitle, Notice, Empty, dateTime } from "@/components/ui";
 import { useAuth } from "@/components/shell";
 import VideoScriptPanel from "./script-panel";
+import {
+  validDuration,
+  VideoEstimate,
+  type VideoOptions,
+} from "./generation-options";
 import styles from "../studio.module.css";
 
 const statusLabel: Record<string, string> = {
@@ -297,11 +302,13 @@ export default function VideoStudioPage() {
     refresh: refreshSchedules,
   } = useResource<Schedule[]>("/video/schedules", 10000);
 
-  const { data: options, error: optionsError } = useResource<{
-    provider: string;
-    enabled: boolean;
-    maxDuration: number;
-  }>("/video/options");
+  const { data: options, error: optionsError } =
+    useResource<VideoOptions>("/video/options");
+  const [selectedDuration, setSelectedDuration] = useState<string>();
+  const duration = selectedDuration ?? (options?.provider === "kie" ? "15" : "5");
+  const seconds = Number(duration);
+  const canGenerate = writable && !!options?.enabled && !busy;
+  const canCreate = canGenerate && validDuration(options, seconds);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     let active = true;
@@ -365,38 +372,48 @@ export default function VideoStudioPage() {
 
   async function create(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (!canCreate) return;
     const form = e.currentTarget;
     const f = new FormData(form);
+    const prompt = String(f.get("prompt") ?? "").trim();
+    if (!prompt) {
+      setError("Hãy nhập mô tả video.");
+      return;
+    }
     await submitVideo(
       {
-        prompt: f.get("prompt"),
-        duration: Number(f.get("duration")),
+        prompt,
+        duration: seconds,
         aspectRatio: f.get("aspectRatio"),
       },
-      () => form.reset(),
+      () => {
+        form.reset();
+        setSelectedDuration(undefined);
+      },
     );
   }
 
   async function submitVideo(
     input:
       | {
-          prompt: FormDataEntryValue | null;
+          prompt: string;
           duration: number;
           aspectRatio: FormDataEntryValue | null;
         }
       | { scriptJobId: string; scriptVersion: number },
     afterSubmit?: () => void,
   ) {
-    if (busy) return;
+    if (!canGenerate || !options) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const signature = JSON.stringify(input);
+      const request = { ...input, expectedProvider: options.provider };
+      const signature = JSON.stringify(request);
       if (submission.current?.signature !== signature)
         submission.current = { signature, id: crypto.randomUUID() };
       const job = await send<VideoJob>("/video/jobs", "POST", {
-        ...input,
+        ...request,
         requestId: submission.current.id,
       });
       submission.current = null;
@@ -452,10 +469,19 @@ export default function VideoStudioPage() {
           để kiểm tra lượt miễn phí.
         </p>
       )}
+      {options?.provider === "kie" && (
+        <p className="notice info">
+          <strong>Grok Imagine · Kie.ai · 720p</strong>{" "}
+          {options.enabled
+            ? "Mỗi lần tạo video sẽ dùng credit Kie.ai theo thời lượng."
+            : "Tạo video đang tắt. Hãy kiểm tra cấu hình Kie.ai trên máy chủ."}
+        </p>
+      )}
       <div className={`grid two ${styles.columns}`}>
         <div className="stack">
           <VideoScriptPanel
-            canGenerate={writable && !!options?.enabled && !busy}
+            options={options}
+            canGenerate={canGenerate}
             onGenerate={(scriptJobId, scriptVersion) =>
               void submitVideo({ scriptJobId, scriptVersion })
             }
@@ -469,7 +495,7 @@ export default function VideoStudioPage() {
             )}
             <form onSubmit={create}>
               <fieldset
-                disabled={busy || !writable || !options?.enabled}
+                disabled={!canGenerate}
                 style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
               >
                 <div className="field">
@@ -493,11 +519,14 @@ export default function VideoStudioPage() {
                     <input
                       type="number"
                       required
-                      min={3}
+                      min={options?.minDuration ?? 3}
                       max={options?.maxDuration ?? 30}
                       id="video-duration"
                       name="duration"
-                      defaultValue="5"
+                      value={duration}
+                      onChange={(event) =>
+                        setSelectedDuration(event.target.value)
+                      }
                     />
                   </div>
                   <div className="field">
@@ -513,10 +542,8 @@ export default function VideoStudioPage() {
                     </select>
                   </div>
                 </div>
-                <button
-                  disabled={busy || !writable || !options?.enabled}
-                  className="btn full"
-                >
+                <VideoEstimate options={options} seconds={seconds} />
+                <button disabled={!canCreate} className="btn full">
                   <Video size={18} aria-hidden />{" "}
                   {busy ? "Đang gửi yêu cầu…" : "Tạo video"}
                 </button>
@@ -576,7 +603,9 @@ export default function VideoStudioPage() {
                           }
                         />
                         <span className="muted">
-                          Nhà cung cấp: {job.provider}
+                          {job.provider === "kie"
+                            ? "Grok Imagine · Kie.ai"
+                            : `Nhà cung cấp: ${job.provider}`}
                         </span>
                       </div>
                       <span className="muted">{dateTime(job.createdAt)}</span>

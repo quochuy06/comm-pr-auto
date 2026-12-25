@@ -7,6 +7,7 @@ import path from "node:path";
 import { HttpError } from "../lib/errors.js";
 import { mediaDir } from "./images.js";
 import { getVideoProvider } from "./video/provider.js";
+import { fitKieVideo } from "./video/kieMedia.js";
 import { videoApproval } from "./videoApprovals.js";
 import { acceptedVideoInput } from "./videoScripts.js";
 
@@ -29,13 +30,15 @@ export function validateVideoInput(input = {}, providerName = "fal") {
   const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
   if (!prompt || prompt.length > 2000)
     throw new HttpError(400, "Prompt video phải từ 1 đến 2000 ký tự.");
-  const duration = input.duration === undefined ? 5 : Number(input.duration);
+  const isKie = providerName === "kie";
+  const duration = input.duration === undefined ? (isKie ? 15 : 5) : Number(input.duration);
+  const minimum = isKie ? 6 : 3;
   const limit = providerName === "agnes" ? 15 : 30;
-  if (!Number.isInteger(duration) || duration < 3 || duration > limit)
-    throw new HttpError(400, `Thời lượng video phải từ 3 đến ${limit} giây.`);
-  const aspectRatio = input.aspectRatio || "16:9";
+  if (!Number.isInteger(duration) || duration < minimum || duration > limit)
+    throw new HttpError(400, `Thời lượng video phải từ ${minimum} đến ${limit} giây.`);
+  const aspectRatio = input.aspectRatio ?? (isKie ? "9:16" : "16:9");
   const dims = RATIOS[aspectRatio];
-  if (!Object.hasOwn(RATIOS, aspectRatio)) throw new HttpError(400, "Tỷ lệ khung hình phải là 16:9, 9:16 hoặc 1:1.");
+  if (typeof aspectRatio !== "string" || !Object.hasOwn(RATIOS, aspectRatio)) throw new HttpError(400, "Tỷ lệ khung hình phải là 16:9, 9:16 hoặc 1:1.");
   return {
     prompt,
     duration,
@@ -152,7 +155,7 @@ export async function createVideoJob(
     if (err.code !== "P2002" || !input.requestId) throw err;
     const prior = await db.workflowJob.findUnique({ where: { id: jobId } });
     const snapshot = prior?.contractSnapshot;
-    if (prior?.kind !== "video.generate" || snapshot?.requestedBy !== requestedBy ||
+    if (prior?.kind !== "video.generate" || snapshot?.requestedBy !== requestedBy || snapshot.provider !== provider.name ||
         snapshot.pageId !== pageId || snapshot.scriptJobId !== scriptJobId || snapshot.params.prompt !== params.prompt ||
         snapshot.params.duration !== params.duration || snapshot.params.aspectRatio !== params.aspectRatio ||
         snapshot.params.scriptVersion !== params.scriptVersion)
@@ -199,9 +202,10 @@ async function submitToProvider(db, { jobId, attemptId, provider, snapshot, queu
   return getVideoState(db, jobId);
 }
 
-export async function videoGenerationCandidates(db) {
+export async function videoGenerationCandidates(db, jobIds) {
   const due = await db.workflowAttempt.findMany({
     where: {
+      ...(jobIds && { jobId: { in: jobIds } }),
       leaseOwner: { in: [QUEUED, SUBMITTING, POLLING] }, leaseUntil: { lte: new Date() },
       job: { mode: VIDEO_WORKFLOW_MODE, videoAsset: { status: "PENDING" } },
     },
@@ -321,9 +325,19 @@ export async function syncVideoJob(db, jobId, { provider, workflow = false } = {
   }
   let probe;
   try {
-    probe = await verifyVideo(fetched.bytes);
+    probe = await verifyVideo(fetched.bytes, { kieSource: asset.provider === "kie" });
     if (asset.provider === "fal" && probe.verification !== "FFPROBE")
       throw new Error("Cần ffprobe để xác minh MP4 Wan 3.");
+    if (asset.provider === "kie") {
+      const bytes = await fitKieVideo(fetched.bytes, probe, asset.params);
+      if (bytes !== fetched.bytes) {
+        probe = await verifyVideo(bytes);
+        fetched = { ...fetched, bytes };
+      }
+      if (probe.verification !== "FFPROBE" || Math.abs(probe.duration - asset.params.duration) > 0.1 ||
+          probe.width !== asset.params.width || probe.height !== asset.params.height)
+        throw new Error("Video Grok Imagine trả về có thời lượng hoặc kích thước khác yêu cầu.");
+    }
   } catch (e) {
     return finalize(db, asset, "FAILED", {
       error: e.message || "MP4 kết quả không hợp lệ.",
@@ -373,11 +387,28 @@ export async function pollDueVideoJobs(db) {
   }
 }
 
+// For local development without n8n, run just the two HOANG-WF07 steps.
+// The same database leases protect both paths from a second submission.
+export async function processLocalVideoQueue(db, jobIds) {
+  for (const { jobId, action } of await videoGenerationCandidates(db, jobIds)) {
+    try {
+      if (action === "SUBMIT") await submitQueuedVideo(db, jobId);
+      else await pollQueuedVideo(db, jobId);
+    } catch (err) {
+      console.error("Video queue:", jobId, err.status || err.name);
+    }
+  }
+}
+
 export function startVideoWorker(db) {
   let stopped = false;
   let timer;
   async function tick() {
-    try { await pollDueVideoJobs(db); }
+    try {
+      if (process.env.VIDEO_LOCAL_WORKER === "true" && process.env.NODE_ENV !== "production")
+        await processLocalVideoQueue(db);
+      await pollDueVideoJobs(db);
+    }
     catch (err) { console.error("Video worker:", err.code || err.name); }
     if (!stopped) {
       timer = setTimeout(tick, 15_000);
@@ -412,7 +443,7 @@ async function finalize(db, asset, status, fields = {}) {
 
 // ffprobe check of container/codec/duration/dimensions (G4 profile). Falls back
 // to CONTAINER_ONLY when ffprobe is unavailable — recorded in the asset.
-export async function verifyVideo(bytes, { forFacebook = false } = {}) {
+export async function verifyVideo(bytes, { forFacebook = false, kieSource = false } = {}) {
   if (!Buffer.isBuffer(bytes) || bytes.length < 32)
     throw new Error("Video kết quả quá nhỏ hoặc rỗng.");
   if (bytes.length > MAX_BYTES)
@@ -449,7 +480,7 @@ export async function verifyVideo(bytes, { forFacebook = false } = {}) {
     const duration = Number(info.format?.duration ?? stream.duration);
     const width = Number(stream.width);
     const height = Number(stream.height);
-    if (!(duration > 0) || duration > 30)
+    if (!(duration > 0) || duration > (kieSource ? 30.1 : 30))
       throw new Error("Thời lượng video không hợp lệ (phải trong khoảng 0–30 giây).");
     if (!(width > 0 && height > 0) || width > 1920 || height > 1920)
       throw new Error("Kích thước video vượt giới hạn 1920px.");

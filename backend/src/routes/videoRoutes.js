@@ -2,7 +2,7 @@ import { Router } from "express";
 import prisma from "../prisma.js";
 import { HttpError } from "../lib/errors.js";
 import { roles } from "../middleware/auth.js";
-import { videoGenerationOptions } from "../services/video/provider.js";
+import { requireVideoGeneration, videoGenerationOptions } from "../services/video/provider.js";
 import { knowledgeScope } from "../services/knowledge.js";
 import videoScriptRoutes from "./videoScriptRoutes.js";
 import {
@@ -30,11 +30,10 @@ router.get("/jobs", async (req, res) => {
 });
 
 router.post("/jobs", roles("ADMIN", "EDITOR"), async (req, res) => {
-  if (!videoGenerationOptions().enabled)
-    throw new HttpError(503, "API Wan 3 tính phí đang tắt. Hãy kiểm tra lượt miễn phí trong fal Sandbox.");
+  const provider = requireVideoGeneration(req.body?.expectedProvider);
   res.status(201).json({
     success: true,
-    data: await createVideoJob(prisma, req.body ?? {}, { requestedBy: req.user.id, pageId: knowledgeScope(), enqueue: true }),
+    data: await createVideoJob(prisma, req.body ?? {}, { provider, requestedBy: req.user.id, pageId: knowledgeScope(), enqueue: true }),
   });
 });
 

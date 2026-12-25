@@ -133,6 +133,26 @@ test("Approved Reel stages before its schedule, sends once at its due time, and 
   } finally { await f.cleanup(); }
 });
 
+test("Published Reel uses Meta's timestamp with UTC offset, never the verification time", { skip }, async t => {
+  const f = await fixture();
+  t.after(f.cleanup);
+  const { id } = f.schedule;
+  const now = new Date(+f.scheduledAt + 90_000);
+  await db.videoSchedule.update({ where: { id }, data: {
+    status: "PUBLISHING", externalVideoId: videoId, publishAttemptedAt: f.scheduledAt, nextCheckAt: now,
+  } });
+  const timestamp = new Date(+f.scheduledAt + 4000);
+  const publish_time = timestamp.toISOString().replace(/Z$/, "+0000");
+  const clientFactory = () => ({
+    pageId, identity: async () => {},
+    status: async () => ({ publishing_phase: { publish_status: "published", publish_time } }),
+  });
+  assert.equal((await verifyScheduledVideo(db, id, { now, clientFactory })).status, "PUBLISHED");
+  const saved = await f.read();
+  assert.deepEqual(saved.publishedAt, timestamp);
+  assert.deepEqual(saved.verifiedAt, now);
+});
+
 test("Interrupted upload retains its Meta ID, and replacing the reviewed hash blocks the final publish", { skip }, async () => {
   const f = await fixture();
   const { id } = f.schedule;
