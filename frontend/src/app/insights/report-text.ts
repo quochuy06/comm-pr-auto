@@ -58,6 +58,26 @@ export const sections = [
   ],
 ] as const;
 
+export function campaignActivity(metrics: Record<string, number | null>) {
+  const active = [],
+    other = [];
+  for (const section of sections) {
+    const keys = Object.keys(section[1]).filter((key) =>
+      Object.hasOwn(metrics, key),
+    );
+    if (!keys.length) continue;
+    if (keys.some((key) => (metrics[key] ?? 0) > 0)) active.push(section);
+    else other.push(section);
+  }
+  // Missing counts are not zero. A rate may be undefined when its sample is empty.
+  const quiet =
+    Object.keys(mainMetrics).every((key) => metrics[key] === 0) &&
+    Object.entries(metrics).every(
+      ([key, value]) => value === 0 || (value === null && key.endsWith("Rate")),
+    );
+  return { active, other, quiet };
+}
+
 const metricNames = new Map(
   [mainMetrics, ...sections.map(([, labels]) => labels)].flatMap((labels) =>
     Object.entries(labels),

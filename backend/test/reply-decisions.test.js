@@ -172,6 +172,17 @@ test("reply decision API: reviewer chỉ duyệt được phiên bản đã xem"
       body: JSON.stringify(body),
     });
     const expectedUpdatedAt = pending.updatedAt.toISOString();
+    const request = { replyText: "Đề xuất", confirmSend: true, expectedUpdatedAt };
+    // Only server-linked inbounds have an actual destination. The caller
+    // cannot supply one by adding a remote ID or page to the request.
+    for (const path of ["/send", "/suggest"]) {
+      const response = await call(path, "POST", { ...request, adviceKey: randomUUID(), pageId: "other" });
+      assert.equal(response.status, 409);
+    }
+    await db.user.update({ where: { id: user.id }, data: { role: "EDITOR" } });
+    for (const path of ["/send", "/suggest"])
+      assert.equal((await call(path, "POST", request)).status, 403);
+    await db.user.update({ where: { id: user.id }, data: { role: "REVIEWER" } });
     const edit = await call("", "PATCH", { replyText: "Bản phản hồi sau khi sửa", expectedUpdatedAt });
     assert.equal(edit.status, 200);
     const edited = (await edit.json()).data;

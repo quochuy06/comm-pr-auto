@@ -18,6 +18,43 @@ const posts = ["Bàn cạnh cửa sổ", "Cà phê mùa đông"].map((headline, 
   imageReviewStatus: "NOT_REVIEWED",
 }));
 const data = {
+  "ai/status": {
+    provider: "ollama",
+    allowCloud: false,
+    timeoutMs: 15000,
+    latencyMs: 100,
+    models: ["bge-m3", "qwen3:4b-instruct"].map((name) => ({
+      name,
+      ready: true,
+    })),
+  },
+  "ai/usage": {
+    days: 7,
+    from: createdAt,
+    to: createdAt,
+    totals: {
+      calls: 2,
+      succeeded: 1,
+      failed: 1,
+      fallbacks: 0,
+      avgLatencyMs: 100,
+      estimatedCostUsd: null,
+    },
+    models: [
+      {
+        provider: "ollama",
+        model: "qwen3:4b-instruct",
+        calls: 2,
+        succeeded: 1,
+        failed: 1,
+        fallbacks: 0,
+        avgLatencyMs: 100,
+        estimatedCostUsd: null,
+      },
+    ],
+    errors: [{ code: "LOCAL_TIMEOUT", count: 1 }],
+    fallbackReasons: [],
+  },
   "auth/me": { id: "user", name: "Người kiểm thử", role: "ADMIN" },
   "facebook/connection": { connected: true, pageName: "Hiên Cà Phê", pageId },
   "facebook/connection/status": { status: "OK", checkedAt: createdAt },
@@ -118,12 +155,48 @@ async function check(browser, width) {
     serviceWorkers: "block",
   });
   const errors = [];
+  const posted = [];
+  const suggestion = "Dạ, bạn chờ mình kiểm tra yêu cầu nhé.";
+  const updatedAt = "2026-12-25T05:00:01Z";
+  let order = null;
   page.setDefaultTimeout(7000);
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route("**/*", (route) => {
     const request = route.request();
     const { origin, pathname, searchParams } = new URL(request.url());
-    if (origin !== base || request.method() !== "GET") return route.abort();
+    if (origin !== base) return route.abort();
+    if (
+      order &&
+      request.method() === "POST" &&
+      [
+        "/api/reply-decisions/order/suggest",
+        "/api/reply-decisions/order/send",
+      ].includes(pathname)
+    ) {
+      posted.push({ pathname, ...request.postDataJSON() });
+      if (pathname.endsWith("/suggest")) {
+        order = {
+          ...order,
+          replyText: suggestion,
+          updatedAt,
+          decision: "PENDING_APPROVAL",
+          sourceSnapshot: { ...order.sourceSnapshot, acknowledgement: "CHECK" },
+        };
+      } else {
+        order = {
+          ...order,
+          status: "APPROVED",
+          sendStatus: order.channel === "COMMENT" ? "UNCERTAIN" : "SENT",
+          replyText: request.postDataJSON().replyText,
+        };
+      }
+      return route.fulfill({ json: { data: order } });
+    }
+    if (request.method() !== "GET") return route.abort();
+    if (order && pathname === "/api/reply-decisions")
+      return route.fulfill({
+        json: { data: order.status === "PENDING" ? [order] : [] },
+      });
     if (!pathname.startsWith("/api/")) return route.continue();
     if (
       pathname === "/api/reply-decisions" &&
@@ -203,6 +276,108 @@ async function check(browser, width) {
   await filter.selectOption("PENDING");
   await draft.waitFor();
   assert.equal(await draft.inputValue(), "Bản nháp chưa gửi");
+  await verify();
+
+  order = {
+    ...data["reply-decisions"][0],
+    id: "order",
+    channel: "MESSENGER",
+    mode: "AUTO",
+    inboundText: "Mình muốn đặt một ly cà phê sữa, quán giao giúp mình nhé.",
+    reason: "RISK_REQUIRES_REVIEW",
+    replyText: null,
+    decision: "NEEDS_HUMAN",
+    pageId,
+    adviceKey: "inbound",
+    suggestionKind: "ACKNOWLEDGEMENT",
+    sourceSnapshot: {
+      requestId: "inbound",
+      pageId,
+      classification: {
+        intent: "PURCHASE",
+        sentiment: "NEUTRAL",
+        risk: "MEDIUM",
+        sensitive: true,
+      },
+    },
+  };
+  await page.reload();
+  await main.getByRole("button", { name: "Gợi ý bằng AI" }).click();
+  await main.getByText(suggestion, { exact: true }).waitFor();
+  assert.deepEqual(posted, [
+    {
+      pathname: "/api/reply-decisions/order/suggest",
+      expectedUpdatedAt: createdAt,
+    },
+  ]);
+  const sendNow = main.getByRole("button", { name: "Gửi ngay" });
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await sendNow.click();
+  assert.equal(posted.length, 1);
+  let finalText = suggestion;
+  if (width <= 640) {
+    await main.getByRole("button", { name: "Sửa phản hồi" }).click();
+    assert.equal(await draft.inputValue(), suggestion);
+    finalText = "Bạn chờ mình kiểm tra khả năng giao hàng nhé.";
+    await draft.fill(finalText);
+  }
+  await verify();
+  let confirmation;
+  page.once("dialog", (dialog) => {
+    confirmation = dialog.message();
+    return dialog.accept();
+  });
+  await sendNow.click();
+  await main.getByText("Đã gửi tin nhắn qua Messenger.").waitFor();
+  assert.ok(
+    confirmation.includes("Messenger") && confirmation.includes(finalText),
+  );
+  assert.equal(posted.length, 2);
+  assert.deepEqual(posted[1], {
+    pathname: "/api/reply-decisions/order/send",
+    expectedUpdatedAt: updatedAt,
+    replyText: finalText,
+    confirmSend: true,
+  });
+  order = {
+    ...order,
+    status: "PENDING",
+    channel: "COMMENT",
+    sendStatus: null,
+    reason: "MODE_REQUIRES_REVIEW",
+    sourceSnapshot: { pageId, requestId: "inbound" },
+    suggestionKind: "KNOWLEDGE",
+  };
+  await page.reload();
+  page.once("dialog", (dialog) => {
+    confirmation = dialog.message();
+    return dialog.accept();
+  });
+  await sendNow.click();
+  await main.getByText(/Chưa xác nhận được kết quả/).waitFor();
+  assert.match(confirmation, /công khai.*Facebook/);
+  assert.doesNotMatch(await main.innerText(), /Đã gửi phản hồi/);
+  assert.equal(posted.length, 3);
+
+  order = {
+    ...order,
+    channel: "MESSENGER",
+    status: "PENDING",
+    sendStatus: null,
+    suggestionKind: null,
+    deliveryBlock: "Đã hết thời hạn trả lời 24 giờ trên Messenger.",
+  };
+  await page.reload();
+  await main.getByText(order.deliveryBlock).waitFor();
+  assert.equal(await sendNow.count(), 0);
+  assert.equal(await main.getByRole("button", { name: /Gợi ý/ }).count(), 0);
+  await page.goto(base + "/settings/ai");
+  await main.getByText("Quá thời gian chờ phản hồi").waitFor();
+  await main.getByText("Chi tiết theo mô hình").click();
+  assert.doesNotMatch(
+    await main.innerText(),
+    /máy cá nhân|LOCAL_TIMEOUT|ollama|qwen3/i,
+  );
   await verify();
 
   await page.goto(base + "/planning");

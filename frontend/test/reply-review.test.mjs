@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { explainReview, messengerTiming, replyMenu, sendIssue, snapshotMismatch } from "../src/app/replies/review.ts";
+import { deliveryNotice, explainReview, messengerTiming, replyMenu, sendIssue, snapshotMismatch } from "../src/app/replies/review.ts";
 
 const draft = {
   pageId: "p", adviceKey: "a", channel: "COMMENT", decision: "PENDING_APPROVAL",
@@ -48,7 +48,8 @@ test("Messenger separates model calls, intake, send and the elapsed time to a te
 test("Meta errors retain numeric codes without exposing response text or credentials", () => {
   const error = (sendError) => sendIssue({ ...failedSend, sendError });
   const issue = error("raw-secret (HTTP 400, mã 100, mã phụ 1234)");
-  assert.match(issue, /tham số.*HTTP 400.*Mã 100.*Mã phụ 1234/);
+  assert.match(issue, /tham số/);
+  assert.doesNotMatch(issue, /HTTP|Mã|1234/);
   assert.doesNotMatch(issue, /raw-secret/);
   assert.doesNotMatch(error("https://example.org/?access_token=raw-secret"), /raw-secret/);
   assert.match(error("Ảnh thực đơn không hợp lệ."), /thực đơn/);
@@ -121,4 +122,20 @@ test("explain only matching AI telemetry and preserve reviewer comments", () => 
   assert.doesNotMatch(explainReview(mismatch).reason, /Ollama/);
   const wrongCall = { ...sourceSnapshot, classificationTelemetry: { ...call, requestId: "b" } };
   assert.doesNotMatch(explainReview({ ...failed, sourceSnapshot: wrongCall }).reason, /Ollama/);
+});
+test("a private acknowledgement needs a verified suggestion and an open delivery window", () => {
+  const request = { ...draft, channel: "MESSENGER", reason: "RISK_REQUIRES_REVIEW",
+    suggestionKind: "ACKNOWLEDGEMENT", sourceSnapshot: { pageId: "p", requestId: "a" } };
+  assert.equal(explainReview(request).blocked, true);
+  const ready = { ...request, sourceSnapshot: { ...request.sourceSnapshot, acknowledgement: "CHECK" } };
+  assert.equal(explainReview(ready).blocked, false);
+  assert.equal(explainReview({ ...ready, deliveryBlock: "Đã hết thời hạn." }).blocked, true);
+  assert.equal(explainReview({ ...ready, pageId: "other" }).blocked, true);
+});
+test("only a confirmed delivery is presented as sent", () => {
+  assert.match(deliveryNotice({ ...draft, sendStatus: "SENT" }).message, /Đã gửi/);
+  for (const sendStatus of ["SENDING", "PENDING", null])
+    assert.doesNotMatch(deliveryNotice({ ...draft, sendStatus }).message, /Đã gửi/);
+  for (const sendStatus of ["UNCERTAIN", "SKIPPED", "FAILED"])
+    assert.ok(deliveryNotice({ ...draft, sendStatus }).error);
 });

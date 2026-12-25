@@ -11,6 +11,7 @@ const reasons = new Map([
   ["KEYWORD_REPLY_REQUIRES_REVIEW", "Câu trả lời theo luật từ khóa cần được duyệt trước khi gửi."],
   ["SOURCE_AND_REVIEW_PASSED", "Nguồn và nội dung đã qua kiểm tra tự động."],
   ["MODE_REQUIRES_REVIEW", "Chế độ bán tự động yêu cầu người duyệt trước khi gửi."],
+  ["REVIEWER_REQUESTED_DRAFT", "AI đã soạn theo nguồn được duyệt."],
   ["SOURCE_CHANGED", "Nguồn hoặc luật đã thay đổi, bị thu hồi hoặc không còn khớp với phản hồi."],
   ["RISK_REQUIRES_REVIEW", "Nội dung có dấu hiệu rủi ro, cần người phụ trách xử lý."],
 ]);
@@ -74,12 +75,11 @@ export function sendIssue(d: ReplyDecision) {
   if (safeErrors.has(error)) return error;
   const graph = error.match(/\(HTTP (\d{3})(?:, mã (\d{1,10}))?(?:, mã phụ (\d{1,10}))?\)$/);
   if (graph) {
-    const [, status, code, subcode] = graph;
+    const code = graph[2];
     const reason = code === "190" ? "Cần kết nối lại Page." :
       code === "10" || code === "200" ? "Ứng dụng thiếu quyền với Page." :
       code === "100" ? "Meta báo tham số không hợp lệ." : "API Meta báo lỗi.";
-    return [reason, "HTTP " + status, code && "Mã " + code, subcode && "Mã phụ " + subcode]
-      .filter(Boolean).join(" · ");
+    return reason;
   }
   if (d.sendStatus === "FAILED") return "Không gửi được phản hồi. Kiểm tra kết nối và nội dung.";
   return null;
@@ -147,6 +147,18 @@ export function explainReview(d: ReplyDecision) {
   if (d.status === "REJECTED")
     return { title: "Lý do từ chối", reason: code || "Người duyệt đã từ chối phản hồi.", blocked: false };
   const reason = (code === "AI_NOT_PASSED" && aiFailure(d)) || reasons.get(code) || code;
+  if (d.deliveryBlock && d.status === "PENDING")
+    return { title: "Chưa thể gửi", reason: d.deliveryBlock, blocked: true };
+  if (d.adviceKey && code === "RISK_REQUIRES_REVIEW" && !snapshotMismatch(d) &&
+      (d.suggestionKind === "ACKNOWLEDGEMENT" || d.sourceSnapshot?.acknowledgement)) {
+    if (d.status === "APPROVED")
+      return { title: "Đã duyệt thủ công", reason: "Người duyệt đã kiểm tra lời tiếp nhận.", blocked: false };
+    return {
+      title: "Yêu cầu đặt hàng",
+      reason: "Chỉ gửi lời tiếp nhận. Hãy kiểm tra khả năng phục vụ trước khi xác nhận với khách.",
+      blocked: !d.sourceSnapshot?.acknowledgement || d.decision !== "PENDING_APPROVAL" || !d.replyText?.trim(),
+    };
+  }
   if (d.status === "APPROVED")
     return reason ? { title: "Căn cứ khi duyệt", reason, blocked: false } : null;
 
@@ -177,8 +189,18 @@ export function explainReview(d: ReplyDecision) {
     title: "Lý do chờ duyệt",
     reason: reason || "Cần người duyệt xác nhận nội dung phản hồi.",
     next: d.adviceKey
-      ? `Sau khi duyệt, hệ thống sẽ xếp hàng gửi ${d.channel === "COMMENT" ? "bình luận công khai trên Facebook" : "tin nhắn riêng trên Messenger"}.`
+      ? `Gửi ${d.channel === "COMMENT" ? "bình luận công khai trên Facebook" : "tin nhắn riêng trên Messenger"} sau khi bạn xác nhận.`
       : undefined,
     blocked: false,
   };
+}
+
+export function deliveryNotice(d: ReplyDecision) {
+  if (d.sendStatus === "SENT") return { message: d.channel === "COMMENT"
+    ? "Đã gửi phản hồi công khai trên Facebook." : "Đã gửi tin nhắn qua Messenger." };
+  if (d.sendStatus === "UNCERTAIN")
+    return { error: "Chưa xác nhận được kết quả. Kiểm tra hội thoại trước khi trả lời để tránh gửi trùng." };
+  if (d.sendStatus === "FAILED" || d.sendStatus === "SKIPPED")
+    return { error: sendIssue(d) || "Chưa gửi được phản hồi. Hãy xem lại lịch sử gửi." };
+  return { message: "Đã duyệt. Bạn có thể theo dõi kết quả gửi trong lịch sử." };
 }

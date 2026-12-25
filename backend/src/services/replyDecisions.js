@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { HttpError } from "../lib/errors.js";
-import { adviceStillCurrent } from "./replyAdvice.js";
+import { adviceStillCurrent, sendAdvice } from "./replyAdvice.js";
+import { containsContact, createSuggestion, deliveryBlock, suggestionKind } from "./replySuggestions.js";
+import { currentAdviceConfig } from "./automationMode.js";
+import { requiresRiskReview } from "./policy.js";
 
 // PHUC-API03: hàng duyệt phản hồi hai kênh. AI chỉ SOẠN — mọi quyết định gửi
 // phải qua người duyệt. Snapshot và luật ghi nhận nguồn tại thời điểm soạn;
@@ -92,13 +95,53 @@ function pendingReply(record) {
   };
 }
 
-export async function reviewReplyDecision(db, id, { approve, reviewer, reason, expectedUpdatedAt, confirmSend } = {}) {
+function validateReply(replyText) {
+  const text = typeof replyText === "string" ? replyText.trim() : "";
+  if (!text || text.length > 2000)
+    throw new HttpError(400, "Câu trả lời phải từ 1 đến 2000 ký tự.");
+  return text;
+}
+
+// Do not hold a DB transaction across inference. A stale response may never
+// overwrite another reviewer's draft, decision or changed inbound.
+export async function suggestReplyDecision(db, id, { reviewer, expectedUpdatedAt }, dependencies) {
+  if (!reviewer || !expectedUpdatedAt) throw new HttpError(400, "Cần xác nhận phiên bản phản hồi đang xem.");
+  const record = await db.replyDecision.findUnique({ where: { id }, include: { advice: true } });
+  if (!record) throw new HttpError(404, "Không tìm thấy quyết định phản hồi.");
+  checkReplyVersion(record, expectedUpdatedAt);
+  const { replyText, ...evidence } = await createSuggestion(db, record, dependencies);
+  return db.$transaction(async tx => {
+    const advice = await tx.adviceInbound.findUnique({ where: { id: record.adviceKey } });
+    if (!advice || +advice.updatedAt !== +record.advice.updatedAt || !suggestionKind({ ...record, advice }))
+      throw new HttpError(409, changedMessage);
+    await currentAdviceConfig(tx, advice);
+    const data = {
+      replyText, decision: "PENDING_APPROVAL",
+      sourceSnapshot: { ...record.sourceSnapshot, ...evidence },
+      reason: evidence.acknowledgement ? record.reason : "REVIEWER_REQUESTED_DRAFT",
+      updatedAt: new Date(Math.max(Date.now(), +record.updatedAt + 1)),
+    };
+    if (!evidence.acknowledgement && !await adviceStillCurrent(tx, { ...record, ...data, advice }))
+      throw new HttpError(409, "Nguồn đã thay đổi. Hãy kiểm tra lại trước khi soạn.");
+    const { count } = await tx.replyDecision.updateMany({
+      where: { ...pendingReply(record), sendStatus: null, attemptedAt: null }, data,
+    });
+    if (!count) throw new HttpError(409, changedMessage);
+    await tx.auditLog.create({ data: { actor: reviewer, action: "reply_decision.suggest", entityId: id } });
+    return getReplyDecision(tx, id);
+  });
+}
+
+export async function reviewReplyDecision(db, id, { approve, reviewer, reason, expectedUpdatedAt, confirmSend, replyText } = {}) {
   const status = approve ? "APPROVED" : "REJECTED";
+  const immediate = approve && replyText !== undefined;
   return db.$transaction(async (tx) => {
     const record = await getReplyDecision(tx, id);
-    if (record.status === status) return record;
+    if (!immediate && record.status === status) return record;
     if (record.status !== "PENDING") throw new HttpError(409, changedMessage);
     checkReplyVersion(record, expectedUpdatedAt);
+    if (immediate && (!reviewer || !record.adviceKey || record.attemptedAt || record.sendStatus))
+      throw new HttpError(409, "Không thể gửi từ hội thoại này.");
     if (approve && record.adviceKey && confirmSend !== true)
       throw new HttpError(400, "Cần xác nhận gửi chính nội dung đang xem lên Facebook.");
     if (approve && record.adviceKey && expectedUpdatedAt === undefined)
@@ -107,9 +150,22 @@ export async function reviewReplyDecision(db, id, { approve, reviewer, reason, e
       throw new HttpError(409, "Ca này được đánh dấu cần người xử lý; xem lý do trước khi duyệt.");
     if (approve && (record.decision === "SKIPPED" || !record.replyText?.trim()))
       throw new HttpError(409, "Cần một bản trả lời hợp lệ trước khi duyệt.");
+    const finalText = immediate ? validateReply(replyText) : record.replyText;
+    const reviewedAt = new Date();
     if (approve && record.adviceKey) {
       const advice = await tx.adviceInbound.findUnique({ where: { id: record.adviceKey } });
-      if (!advice || !await adviceStillCurrent(tx, { ...record, advice }) ||
+      const candidate = { ...record, advice, replyText: finalText };
+      const block = immediate && deliveryBlock(candidate);
+      if (block) throw new HttpError(409, block);
+      if (immediate && requiresRiskReview(finalText))
+        throw new HttpError(409, "Nội dung phản hồi có dấu hiệu rủi ro. Hãy kiểm tra lại.");
+      if (record.sourceSnapshot?.acknowledgement) {
+        if (!immediate) throw new HttpError(409, "Cần xác nhận trực tiếp lời tiếp nhận trước khi gửi.");
+        if (containsContact(finalText))
+          throw new HttpError(400, "Hãy bỏ thông tin liên hệ và liên kết khỏi lời tiếp nhận.");
+        Object.assign(candidate, { status, reviewedAt, reviewedBy: reviewer });
+      }
+      if (!advice || !await adviceStillCurrent(tx, candidate) ||
           (advice.channel === "MESSENGER" && Date.now() - advice.incomingAt >= 86400000))
         throw new HttpError(409, "Nguồn, cấu hình hoặc nội dung gốc không còn hợp lệ. Hãy kiểm tra lại trước khi duyệt.");
     }
@@ -119,15 +175,19 @@ export async function reviewReplyDecision(db, id, { approve, reviewer, reason, e
         status,
         ...(record.adviceKey ? { sendStatus: approve ? "PENDING" : "SKIPPED" } : {}),
         reviewedBy: reviewer || null,
-        reviewedAt: new Date(),
+        reviewedAt,
+        ...(immediate ? { replyText: finalText } : {}),
         reason: reason ? String(reason).slice(0, 1000) : record.reason,
       },
     });
     if (!count) {
       const current = await getReplyDecision(tx, id);
-      if (current.status === status) return current;
+      if (!immediate && current.status === status) return current;
       throw new HttpError(409, changedMessage);
     }
+    if (immediate && finalText !== record.replyText)
+      await tx.auditLog.create({ data: { actor: reviewer, action: "reply_decision.edit", entityId: id,
+        detail: "Đã sửa nội dung trước khi gửi" } });
     await tx.auditLog.create({
       data: {
         actor: reviewer || "system",
@@ -140,11 +200,19 @@ export async function reviewReplyDecision(db, id, { approve, reviewer, reason, e
   });
 }
 
+// Commit the reviewed text before asking the existing, single-claim delivery
+// path to send it. If a worker won the race, return the actual stored state.
+export async function reviewAndSendReply(db, id, { reviewer, expectedUpdatedAt, confirmSend, replyText }, dependencies) {
+  await reviewReplyDecision(db, id, {
+    approve: true, reviewer, expectedUpdatedAt, confirmSend, replyText: replyText ?? "",
+  });
+  await sendAdvice(db, id, dependencies);
+  return getReplyDecision(db, id);
+}
+
 // Sửa nội dung soạn sẵn — chỉ khi chưa duyệt; audit ghi rõ đã sửa.
 export async function editReplyDecision(db, id, { replyText, editor, expectedUpdatedAt }) {
-  const text = typeof replyText === "string" ? replyText.trim() : "";
-  if (!text || text.length > 2000)
-    throw new HttpError(400, "Câu trả lời phải từ 1 đến 2000 ký tự.");
+  const text = validateReply(replyText);
   return db.$transaction(async (tx) => {
     const record = await getReplyDecision(tx, id);
     if (record.status !== "PENDING")
@@ -164,14 +232,29 @@ export async function editReplyDecision(db, id, { replyText, editor, expectedUpd
 }
 
 export async function listReplyDecisions(db, { pageId, channel, status } = {}) {
-  return db.replyDecision.findMany({
+  const records = await db.replyDecision.findMany({
     where: {
       ...(pageId ? { pageId } : {}),
       ...(channel ? { channel } : {}),
       ...(status ? { status } : {}),
     },
-    include: { advice: { select: { incomingAt: true, createdAt: true } } },
+    include: { advice: true },
     orderBy: { createdAt: "desc" },
     take: 200,
+  });
+  const pending = records.filter(r => r.advice && r.status === "PENDING");
+  const channels = pending.length ? await db.automationChannel.findMany({
+    where: { pageId: { in: [...new Set(pending.map(r => r.pageId))] } },
+  }) : [];
+  return records.map(record => {
+    const { advice } = record;
+    const changed = advice && record.status === "PENDING" && !channels.some(c =>
+      c.pageId === record.pageId && c.channel === record.channel && c.mode !== "OFF" &&
+      c.mode === record.mode && c.version === advice.configVersion);
+    const block = deliveryBlock(record) || (changed ? "Kênh đã tắt hoặc cấu hình đã thay đổi từ khi nhận tin." : null);
+    return {
+      ...record, suggestionKind: block ? null : suggestionKind(record), deliveryBlock: block,
+      advice: advice && { incomingAt: advice.incomingAt, createdAt: advice.createdAt },
+    };
   });
 }

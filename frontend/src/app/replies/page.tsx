@@ -1,10 +1,12 @@
 "use client";
 import { SourceText } from "@/components/source-text";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
   Check,
+  Send,
+  Sparkles,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
@@ -32,6 +34,7 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/components/shell";
 import {
+  deliveryNotice,
   explainReview,
   messengerTiming,
   replyMenu,
@@ -59,35 +62,48 @@ function ReviewContext({ decision: d }: { decision: ReplyDecision }) {
   const labels = linked ? snapshot.classification : null;
   const sources = snapshot?.sources;
   const review = explainReview(d);
+  const canSuggest = d.suggestionKind && !d.deliveryBlock;
+  const purchase = d.suggestionKind === "ACKNOWLEDGEMENT" && canSuggest;
 
   return (
-    <div className="mb">
-      {labels && (
-        <div className="row wrap">
-          <span>
-            Cảm xúc <Badge value={labels?.sentiment ?? "UNKNOWN"} />
-          </span>
-          <span>
-            Ý định{" "}
-            <span className="badge">
-              {labels?.intent ? intents[labels.intent] : "Chưa đánh giá"}
-            </span>
-          </span>
-          <span>
-            Rủi ro <Badge value={labels?.risk ?? "UNKNOWN"} />
-          </span>
-          {labels?.sensitive && <span className="badge danger">Nhạy cảm</span>}
+    <div className="mt">
+      {review && review.blocked && !canSuggest && (
+        <div className="notice error">
+          <strong>{review.title}</strong>
+          <p>
+            {activityDetail(review.reason) ||
+              "Hãy kiểm tra lại nguồn và nội dung gốc."}
+          </p>
         </div>
       )}
-      {review && (
-        <div className={`notice mt ${review.blocked ? "error" : "info"}`}>
-          <strong>{review.title}</strong>
-          <p className="prose-content">
-            {activityDetail(review.reason) ||
-              "Hãy đối chiếu nội dung với nguồn đã duyệt."}
-          </p>
-          {review.next && <p className="mt">{review.next}</p>}
-        </div>
+      {purchase && d.replyText && <p className="hint">{review?.reason}</p>}
+      {labels && (
+        <details className="mt">
+          <summary>
+            Đánh giá của AI · Rủi ro{" "}
+            {label(labels.risk ?? "UNKNOWN").toLocaleLowerCase("vi-VN")}
+          </summary>
+          <div className="row wrap mt">
+            <span>
+              Cảm xúc <Badge value={labels?.sentiment ?? "UNKNOWN"} />
+            </span>
+            <span>
+              Ý định{" "}
+              <span className="badge">
+                {labels?.intent ? intents[labels.intent] : "Chưa đánh giá"}
+              </span>
+            </span>
+            <span>
+              Rủi ro <Badge value={labels?.risk ?? "UNKNOWN"} />
+            </span>
+            {labels?.sensitive && (
+              <span className="badge danger">Nhạy cảm</span>
+            )}
+          </div>
+        </details>
+      )}
+      {review && !purchase && !review.blocked && d.status !== "PENDING" && (
+        <p className="hint">{activityDetail(review.reason)}</p>
       )}
       {d.ruleId && <p className="hint">Đã áp dụng luật từ khóa.</p>}
       {!!sources?.length && (
@@ -250,12 +266,13 @@ function DecisionCard({
 }: {
   decision: ReplyDecision;
   refresh: () => void;
-  onResolved: (message: string) => void;
+  onResolved: (notice: { message?: string; error?: string }) => void;
   canReview: boolean;
   draft?: ReplyDraft;
   setDraft: (next: ReplyDraft | null) => void;
 }) {
-  const [busy, setBusy] = useState(false);
+  const [operation, setOperation] = useState("");
+  const busy = Boolean(operation);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const actionable = d.status === "PENDING";
@@ -264,6 +281,34 @@ function DecisionCard({
     canReview && actionable && draft?.version === version ? draft : null;
   const editing = activeDraft?.kind === "edit";
   const rejecting = activeDraft?.kind === "reject";
+  const review = explainReview(d);
+  const canSend = Boolean(
+    d.adviceKey && !snapshotMismatch(d) && !review?.blocked,
+  );
+  const canSuggest = Boolean(
+    canReview &&
+    actionable &&
+    d.suggestionKind &&
+    !d.deliveryBlock &&
+    !snapshotMismatch(d),
+  );
+  const base = `/reply-decisions/${d.id}`;
+  function sendNow(text: string) {
+    if (busy || !canSend || !text.trim() || text.trim().length > 2000) return;
+    const destination =
+      d.channel === "COMMENT"
+        ? "công khai dưới bình luận Facebook"
+        : "riêng qua Messenger";
+    if (!window.confirm(`Gửi phản hồi này ${destination}?\n\n${text.trim()}`))
+      return;
+    void act(
+      base + "/send",
+      "POST",
+      { confirmSend: true, replyText: text.trim() },
+      "APPROVED",
+      "",
+    );
+  }
   async function act(
     path: string,
     method: string,
@@ -271,7 +316,7 @@ function DecisionCard({
     expectedStatus: ReplyReviewStatus,
     okMessage: string,
   ) {
-    setBusy(true);
+    setOperation(path);
     setError("");
     setMessage("");
     try {
@@ -286,13 +331,24 @@ function DecisionCard({
         return;
       }
       if (updated.status === "PENDING") setMessage(okMessage);
-      else onResolved(okMessage);
+      else
+        onResolved(
+          path === base + "/send"
+            ? deliveryNotice(updated)
+            : { message: okMessage },
+        );
       setDraft(null);
     } catch (e) {
-      setError(errorMessage(e));
+      if (path === base + "/send") {
+        onResolved({
+          error:
+            displayError(errorMessage(e)) +
+            " Kiểm tra lịch sử gửi trước khi thử lại.",
+        });
+      } else setError(errorMessage(e));
     } finally {
       refresh();
-      setBusy(false);
+      setOperation("");
     }
   }
   return (
@@ -300,7 +356,11 @@ function DecisionCard({
       <div className="row between wrap mb">
         <div className="row wrap">
           <Badge value={actionable ? d.decision : d.status} />
-          <span className="muted compact">{label(d.mode)}</span>
+          <span className="muted compact">
+            {d.channel === "COMMENT"
+              ? "Facebook · Công khai"
+              : "Messenger · Riêng tư"}
+          </span>
         </div>
         <small className="muted">{dateTime(d.createdAt)}</small>
       </div>
@@ -309,7 +369,35 @@ function DecisionCard({
       </h2>
       <blockquote className={styles.quote}>{d.inboundText}</blockquote>
       <div>
-        <strong>{actionable ? "Phản hồi đề xuất" : "Nội dung phản hồi"}</strong>
+        <div className="row between wrap">
+          <strong>
+            {actionable ? "Phản hồi đề xuất" : "Nội dung phản hồi"}
+          </strong>
+          {canSuggest && !editing && !rejecting && (
+            <button
+              type="button"
+              className={d.replyText ? "btn secondary small" : "btn small"}
+              disabled={busy}
+              onClick={() => {
+                if (
+                  d.replyText &&
+                  !window.confirm(
+                    "Thay nội dung đang có bằng gợi ý mới của AI?",
+                  )
+                )
+                  return;
+                void act(base + "/suggest", "POST", {}, "PENDING", "");
+              }}
+            >
+              <Sparkles size={16} aria-hidden="true" />
+              {operation === base + "/suggest"
+                ? "AI đang soạn…"
+                : d.replyText
+                  ? "Gợi ý lại"
+                  : "Gợi ý bằng AI"}
+            </button>
+          )}
+        </div>
         {editing ? (
           <form
             className="mt"
@@ -325,8 +413,8 @@ function DecisionCard({
               );
             }}
           >
-            <label htmlFor={`reply-edit-${d.id}`}>Nội dung phản hồi</label>
             <textarea
+              aria-label="Nội dung phản hồi"
               id={`reply-edit-${d.id}`}
               name="replyText"
               value={activeDraft.text}
@@ -339,8 +427,26 @@ function DecisionCard({
               disabled={busy}
             />
             <div className="row wrap mt">
-              <button className="btn small" disabled={busy}>
-                {busy ? "Đang lưu…" : "Lưu nội dung phản hồi"}
+              {canSend && (
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={busy || !activeDraft.text.trim()}
+                  onClick={() => sendNow(activeDraft.text)}
+                >
+                  <Send size={16} aria-hidden="true" />
+                  {operation === base + "/send" ? "Đang gửi…" : "Gửi ngay"}
+                </button>
+              )}
+              <button
+                className={canSend ? "btn secondary small" : "btn small"}
+                disabled={busy || !activeDraft.text.trim()}
+              >
+                {operation === base
+                  ? "Đang lưu…"
+                  : canSend
+                    ? "Lưu nháp"
+                    : "Lưu nội dung phản hồi"}
               </button>
               <button
                 type="button"
@@ -352,62 +458,59 @@ function DecisionCard({
               </button>
             </div>
           </form>
+        ) : !d.replyText && canSuggest ? (
+          <p className="hint" role="status">
+            {operation === base + "/suggest"
+              ? "AI đang chuẩn bị bản nháp để bạn duyệt."
+              : d.suggestionKind === "ACKNOWLEDGEMENT"
+                ? "AI có thể soạn lời tiếp nhận yêu cầu của khách."
+                : "AI sẽ tra cứu nguồn đã duyệt để soạn bản nháp."}
+          </p>
         ) : (
           <ReplyPreview decision={d} />
         )}
       </div>
-      <ReviewContext decision={d} />
-      {d.escalatedAt && (
-        <p className="hint mt">Đã chuyển cấp lúc {dateTime(d.escalatedAt)}</p>
-      )}
-      {d.sendStatus && (
-        <div className="mt">
-          <h3>Trạng thái gửi</h3>
-          <SendResult decision={d} />
-        </div>
-      )}
       <Notice error={error} message={message} />
       {canReview && actionable && !editing && !rejecting && (
-        <div className="row between wrap mt">
-          <button
-            className="btn secondary"
-            disabled={busy}
-            onClick={() =>
-              setDraft({ kind: "edit", version, text: d.replyText ?? "" })
-            }
-          >
-            Sửa phản hồi
-          </button>
-          <button
-            className="btn small"
-            disabled={busy || snapshotMismatch(d) || explainReview(d)?.blocked}
-            onClick={() => {
-              if (d.adviceKey) {
-                const destination =
-                  d.channel === "COMMENT"
-                    ? "phản hồi công khai dưới bình luận Facebook"
-                    : "tin nhắn riêng tới người đã nhắn qua Messenger";
-                if (
-                  !window.confirm(
-                    `Xác nhận duyệt để hệ thống gửi ${destination}?`,
-                  )
+        <div className="row wrap mt">
+          {canSend && (
+            <button
+              className="btn small"
+              disabled={busy}
+              onClick={() => sendNow(d.replyText || "")}
+            >
+              <Send size={16} aria-hidden="true" />
+              {operation === base + "/send" ? "Đang gửi…" : "Gửi ngay"}
+            </button>
+          )}
+          {!d.adviceKey && (
+            <button
+              className="btn small"
+              disabled={busy || snapshotMismatch(d) || review?.blocked}
+              onClick={() =>
+                void act(
+                  base + "/approve",
+                  "POST",
+                  {},
+                  "APPROVED",
+                  "Đã duyệt quyết định phản hồi.",
                 )
-                  return;
               }
-              void act(
-                `/reply-decisions/${d.id}/approve`,
-                "POST",
-                d.adviceKey ? { confirmSend: true } : {},
-                "APPROVED",
-                d.adviceKey
-                  ? "Đã duyệt và đưa phản hồi vào hàng gửi."
-                  : "Đã duyệt quyết định phản hồi.",
-              );
-            }}
-          >
-            <Check size={18} aria-hidden="true" />
-            {d.adviceKey ? "Duyệt để gửi" : "Duyệt phản hồi"}
-          </button>
+            >
+              <Check size={17} aria-hidden="true" /> Duyệt phản hồi
+            </button>
+          )}
+          {!d.deliveryBlock && (
+            <button
+              className="btn secondary small"
+              disabled={busy}
+              onClick={() =>
+                setDraft({ kind: "edit", version, text: d.replyText ?? "" })
+              }
+            >
+              {d.replyText ? "Sửa phản hồi" : "Soạn nháp"}
+            </button>
+          )}
           <button
             className="btn danger small"
             disabled={busy}
@@ -415,6 +518,13 @@ function DecisionCard({
           >
             Từ chối
           </button>
+        </div>
+      )}
+      <ReviewContext decision={d} />
+      {d.sendStatus && (
+        <div className="mt">
+          <h3>Trạng thái gửi</h3>
+          <SendResult decision={d} />
         </div>
       )}
       {rejecting && (
@@ -573,7 +683,10 @@ function ReplyDecisionResults({
 }) {
   const user = useAuth();
   const canReview = user?.role === "ADMIN" || user?.role === "REVIEWER";
-  const [message, setMessage] = useState("");
+  const [notice, setNotice] = useState<{ message?: string; error?: string }>(
+    {},
+  );
+  const noticeRef = useRef<HTMLDivElement>(null);
   // Filtering replaces the result set. Keep unsaved text in this page only,
   // restoring it for the same decision and version when it appears again.
   const [drafts, setDrafts] = useState(() => new Map<string, ReplyDraft>());
@@ -587,10 +700,12 @@ function ReplyDecisionResults({
     });
   }
   useEffect(() => {
-    if (!message) return;
-    const timer = window.setTimeout(() => setMessage(""), 5000);
+    if (notice.message || notice.error)
+      noticeRef.current?.scrollIntoView({ block: "nearest" });
+    if (!notice.message) return;
+    const timer = window.setTimeout(() => setNotice({}), 5000);
     return () => window.clearTimeout(timer);
-  }, [message]);
+  }, [notice]);
   const { data, error, loading, refresh } = useResource<ReplyDecision[]>(
     `/reply-decisions${query ? `?${query}` : ""}`,
     active ? 8000 : 0,
@@ -601,7 +716,11 @@ function ReplyDecisionResults({
     .sort((a, b) => priority(a) - priority(b));
   return (
     <div className="stack">
-      <Notice error={error} message={message} />
+      {(error || notice.error || notice.message) && (
+        <div ref={noticeRef} style={{ scrollMarginTop: 80 }}>
+          <Notice error={error || notice.error} message={notice.message} />
+        </div>
+      )}
       {decisions.length ? (
         <ReviewQueue
           title="Hội thoại"
@@ -619,7 +738,7 @@ function ReplyDecisionResults({
               <DecisionCard
                 decision={d}
                 refresh={refresh}
-                onResolved={setMessage}
+                onResolved={setNotice}
                 canReview={canReview}
                 draft={drafts.get(d.id)}
                 setDraft={(draft) => changeDraft(d.id, draft)}
@@ -653,13 +772,19 @@ function ReplyDecisionResults({
 
 function priority(d: ReplyDecision) {
   if (d.status === "PENDING") {
-    if (d.decision === "SKIPPED" || d.sendStatus === "SKIPPED") return 2;
+    if (
+      d.deliveryBlock ||
+      d.decision === "SKIPPED" ||
+      d.sendStatus === "SKIPPED"
+    )
+      return 2;
     return d.escalatedAt ? 0 : 1;
   }
   return d.sendStatus === "FAILED" || d.sendStatus === "UNCERTAIN" ? 3 : 4;
 }
 
 function queueStatus(d: ReplyDecision) {
+  if (d.deliveryBlock) return "Chưa thể gửi";
   if (d.sendStatus)
     return label(d.sendStatus === "PENDING" ? "QUEUED" : d.sendStatus);
   if (d.status !== "PENDING") return label(d.status);

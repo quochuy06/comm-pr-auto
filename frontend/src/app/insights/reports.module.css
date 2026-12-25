@@ -14,6 +14,9 @@
   scroll-margin-top: 90px;
   flex-wrap: wrap;
 }
+.filters:empty {
+  margin-block: 12px 0;
+}
 .filters select {
   width: auto;
   max-width: 100%;
@@ -102,24 +105,28 @@
   margin-right: 12px;
 }
 .dialog {
-  width: min(92vw, 840px);
+  position: fixed;
+  inset: 0;
+  width: min(92vw, 780px);
   max-width: 100vw;
-  max-height: 88dvh;
-  margin: auto;
+  max-height: calc(100dvh - 64px);
   padding: 0;
   color: var(--text);
   border-radius: 16px;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  overflow: hidden;
+  box-shadow: 0 20px 60px #14264d26;
+}
+/* Keep both vertical margins automatic even as the last child of a card. */
+dialog.dialog[open] {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
 }
 .dialog.compact {
   width: min(92vw, 490px);
 }
 .dialog header {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: white;
+  flex: none;
   border-bottom: 1px solid var(--border);
   padding: 12px 12px 12px 22px;
   justify-content: space-between;
@@ -129,10 +136,11 @@
   overflow-y: auto;
   max-height: 20dvh;
 }
-.dialog :is(input, select, button) {
-  scroll-margin-top: min(22dvh, 145px);
-}
 .body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 12px;
   padding: 18px 22px 22px;
 }
 .body p:last-child {
@@ -143,7 +151,57 @@
   min-width: 0;
 }
 .status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap-reverse;
+  gap: 6px 12px;
+  margin-bottom: 16px;
+}
+.status > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.actions:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+.actions a {
+  margin-left: auto;
+}
+.variant {
+  margin-bottom: 16px;
+}
+.variant :global(.prose-content) {
+  line-height: 1.65;
+}
+.variant h3 {
   margin-bottom: 8px;
+}
+.platforms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.platforms button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.platforms button:hover {
+  background: var(--bg);
+}
+.platforms button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--tint);
 }
 .recommendations {
   list-style: decimal;
@@ -179,13 +237,15 @@
 .body details p:last-child {
   margin-bottom: 12px;
 }
+.body details :global(.prose-content) {
+  color: inherit;
+  font-size: inherit;
+}
 .body :global(.comment) {
   margin-bottom: 14px;
 }
-.kind {
+select.kind {
   width: min(100%, 400px);
-}
-.kind select {
   max-width: 100%;
 }
 
@@ -239,11 +299,9 @@
     grid-row: 1;
     justify-self: end;
   }
-  .dialog:not(.compact) {
-    width: 100vw;
-    max-height: 100dvh;
-    height: 100dvh;
-    border-radius: 0;
+  .dialog {
+    width: calc(100vw - 20px);
+    max-height: calc(100dvh - 24px);
   }
   .dialog header {
     padding: 8px 8px 8px 16px;
@@ -253,6 +311,13 @@
   }
   .body {
     padding: 16px 16px calc(18px + env(safe-area-inset-bottom));
+  }
+  .actions > * {
+    flex: 1 1 auto;
+  }
+  .platforms button {
+    flex: 1 1 auto;
+    padding-inline: 8px;
   }
   .metrics :global(.report-metrics) {
     grid-template-columns: repeat(2, minmax(0, 1fr));

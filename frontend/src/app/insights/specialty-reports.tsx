@@ -1,6 +1,7 @@
 "use client";
 import { VideoMetrics, type VideoResult } from "./video-metrics";
 import { useState } from "react";
+import { Download } from "lucide-react";
 import { useResource, send, errorMessage } from "@/lib/api";
 import { useAuth } from "@/components/shell";
 import { Notice, label } from "@/components/ui";
@@ -282,24 +283,28 @@ function SpecialtyDetail({
         ) : (
           <GapMetrics result={report.result as GapResult} />
         ))}
-      {report.status === "COMPLETED" && (
-        <a
-          className="btn secondary mt"
-          href={`/api/specialty-reports/${report.id}/csv`}
-        >
-          Tải số liệu CSV
-        </a>
-      )}
-      {report.status === "FAILED" && editor && (
-        <button className="btn secondary" disabled={busy} onClick={retry}>
-          {busy ? "Đang gửi…" : "Thử lại báo cáo"}
-        </button>
-      )}
+      <div className={styles.actions}>
+        {report.status === "COMPLETED" && (
+          <a
+            className="btn secondary"
+            href={`/api/specialty-reports/${report.id}/csv`}
+          >
+            <Download size={16} aria-hidden />
+            Tải số liệu CSV
+          </a>
+        )}
+        {report.status === "FAILED" && editor && (
+          <button className="btn secondary" disabled={busy} onClick={retry}>
+            {busy ? "Đang gửi…" : "Thử lại báo cáo"}
+          </button>
+        )}
+      </div>
     </>
   );
 }
 
-function SpecialtyList({ kind, editor }: { kind: string; editor: boolean }) {
+function SpecialtyList({ editor }: { editor: boolean }) {
+  const [kind, setKind] = useState("reply-effectiveness");
   const reports = useResource<Report[]>(
     `/specialty-reports?kind=${kind}`,
     5000,
@@ -311,14 +316,34 @@ function SpecialtyList({ kind, editor }: { kind: string; editor: boolean }) {
       <Notice message={message} />
       <ReportList
         title={kinds[kind]}
+        heading={
+          <select
+            className={styles.kind}
+            id="specialty-kind"
+            aria-label="Loại báo cáo"
+            value={kind}
+            onChange={(event) => {
+              setKind(event.target.value);
+              setMessage("");
+            }}
+          >
+            {Object.entries(kinds).map(([value, name]) => (
+              <option key={value} value={value}>
+                {name}
+              </option>
+            ))}
+          </select>
+        }
         empty="Chưa có báo cáo loại này."
         resources={reports}
         describe={(report) =>
           video
             ? "Video Studio và Facebook Reels"
-            : (channelLabels[report.input.channel ?? "ALL"] || "Các kênh") +
-              " · " +
-              kinds[kind]
+            : !report.input.channel || report.input.channel === "ALL"
+              ? kinds[kind] + " · Tất cả kênh"
+              : kinds[kind] +
+                " · " +
+                (channelLabels[report.input.channel] || "Kênh khác")
         }
         detail={(report) => (
           <SpecialtyDetail
@@ -423,26 +448,9 @@ function Reconciliation() {
 
 export default function SpecialtyReports() {
   const user = useAuth();
-  const [kind, setKind] = useState("reply-effectiveness");
   return (
     <div className="stack">
-      <div className={styles.kind}>
-        <label htmlFor="specialty-kind">Loại báo cáo</label>
-        <select
-          id="specialty-kind"
-          value={kind}
-          onChange={(event) => setKind(event.target.value)}
-        >
-          {Object.entries(kinds).map(([value, name]) => (
-            <option key={value} value={value}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </div>
       <SpecialtyList
-        kind={kind}
-        key={kind}
         editor={user?.role === "ADMIN" || user?.role === "EDITOR"}
       />
       {user?.role === "ADMIN" && <Reconciliation />}

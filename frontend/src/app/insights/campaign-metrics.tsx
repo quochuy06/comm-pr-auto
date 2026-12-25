@@ -1,6 +1,6 @@
 import styles from "./reports.module.css";
 
-import { mainMetrics, sections } from "./report-text";
+import { campaignActivity, mainMetrics } from "./report-text";
 
 export function CampaignMetrics({
   metrics,
@@ -8,6 +8,7 @@ export function CampaignMetrics({
   metrics: Record<string, number | null>;
 }) {
   const separated = Object.hasOwn(metrics, "simulatorComments");
+  const { active, other, quiet } = campaignActivity(metrics);
   function group(labels: Record<string, string>) {
     const rows = Object.entries(labels).filter(([key]) =>
       Object.hasOwn(metrics, key),
@@ -51,23 +52,39 @@ export function CampaignMetrics({
   }
   return (
     <div className={styles.metrics}>
-      <h3>
-        {separated
-          ? "Biên tập và Facebook"
-          : "Báo cáo cũ · Có thể gộp nhiều trang và dữ liệu giả lập"}
-      </h3>
-      {group(mainMetrics)}
-      {sections.map(([title, labels]) => {
-        const values = group(labels);
-        return (
-          values && (
-            <details key={title}>
-              <summary>{title}</summary>
-              {values}
-            </details>
-          )
-        );
-      })}
+      {!separated && (
+        <p className="hint">
+          Báo cáo cũ có thể gộp nhiều trang và dữ liệu giả lập.
+        </p>
+      )}
+      {quiet ? (
+        <p>Không ghi nhận hoạt động trong kỳ này.</p>
+      ) : (
+        <>
+          {separated && <h3>Biên tập và Facebook</h3>}
+          {group(mainMetrics)}
+        </>
+      )}
+      {active.map(([title, labels]) => (
+        <details key={title}>
+          <summary>{title}</summary>
+          {group(labels)}
+        </details>
+      ))}
+      {(quiet || other.length > 0) && (
+        <details>
+          <summary>
+            {quiet ? "Xem số liệu chi tiết" : "Các chỉ số khác"}
+          </summary>
+          {quiet && group(mainMetrics)}
+          {other.map(([title, labels]) => (
+            <section key={title}>
+              <h4>{title}</h4>
+              {group(labels)}
+            </section>
+          ))}
+        </details>
+      )}
       <details>
         <summary>Cách tính và phạm vi số liệu</summary>
         <p>

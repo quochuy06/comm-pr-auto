@@ -1,11 +1,55 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { periodText, reportText } from "../src/app/insights/report-text.ts";
+import {
+  campaignActivity,
+  periodText,
+  reportText,
+} from "../src/app/insights/report-text.ts";
 
 const week = {
   from: "2026-12-13T17:00:00.000Z",
   to: "2026-12-20T17:00:00.000Z",
 };
+test("a quiet period requires measured zero counts and tolerates undefined rates", () => {
+  const metrics = {
+    createdPosts: 0,
+    publishedPosts: 0,
+    comments: 0,
+    alerts: 0,
+    replyTotal: 0,
+    replyRate: null,
+  };
+  const { quiet, active, other } = campaignActivity(metrics);
+  assert.equal(quiet, true);
+  assert.deepEqual(active, []);
+  assert.deepEqual(
+    other.map(([name]) => name),
+    ["Tư vấn qua bình luận"],
+  );
+  assert.equal(campaignActivity({}).quiet, false);
+  assert.equal(campaignActivity({ ...metrics, comments: null }).quiet, false);
+  assert.equal(campaignActivity({ ...metrics, videoJobs: null }).quiet, false);
+});
+test("activity in secondary metrics remains visible even when main counts are zero", () => {
+  const { quiet, active, other } = campaignActivity({
+    createdPosts: 0,
+    publishedPosts: 0,
+    comments: 0,
+    alerts: 0,
+    replyTotal: 0,
+    videoJobs: 1,
+    simulatorComments: 2,
+  });
+  assert.equal(quiet, false);
+  assert.deepEqual(
+    active.map(([name]) => name),
+    ["Video từ bài viết", "Dữ liệu giả lập"],
+  );
+  assert.deepEqual(
+    other.map(([name]) => name),
+    ["Tư vấn qua bình luận"],
+  );
+});
 test("list labels include only whole days in Vietnam, details keep the exclusive end", () => {
   assert.equal(periodText(week), "14/12/2026 – 20/12/2026");
   assert.equal(

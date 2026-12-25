@@ -634,7 +634,7 @@ export default function VideoStudioPage() {
                       </span>
                       <strong>{job.prompt}</strong>
                       <small className="muted">
-                        {providerLabel[job.provider]} ·{" "}
+                        {providerLabel[job.provider] && `${providerLabel[job.provider]} · `}
                         {job.result?.duration ?? job.params.duration} giây ·{" "}
                         {job.params.aspectRatio} · {dateTime(job.createdAt)}
                       </small>

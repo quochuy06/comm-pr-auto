@@ -3,6 +3,7 @@ import { RefreshCw } from "lucide-react";
 import { useResource } from "@/lib/api";
 import { dateTime, Empty, Notice } from "@/components/ui";
 import {
+  aiFailureReason,
   cost,
   latency,
   modelPurpose,
@@ -12,21 +13,6 @@ import {
 } from "./metrics";
 import styles from "./usage.module.css";
 
-const causes = new Map([
-  ["LOCAL_TIMEOUT", "Máy cá nhân phản hồi quá chậm"],
-  ["LOCAL_UNAVAILABLE", "Mất kết nối với máy cá nhân"],
-  ["LOCAL_BUSY", "Máy cá nhân quá tải"],
-  ["LOCAL_UNAUTHORIZED", "Không có quyền kết nối với máy cá nhân"],
-  ["LOCAL_NOT_CONFIGURED", "Chưa thiết lập kết nối với máy cá nhân"],
-  ["LOCAL_INVALID_REQUEST", "Yêu cầu gửi tới máy cá nhân không hợp lệ"],
-  ["LOCAL_INVALID_RESPONSE", "Dữ liệu từ máy cá nhân không hợp lệ"],
-  ["LOCAL_MODEL_MISSING", "Thiếu mô hình trên máy cá nhân"],
-  ["LOCAL_INFERENCE_ERROR", "Máy cá nhân không xử lý được yêu cầu"],
-  ["CLOUD_TIMEOUT", "Gemini quá thời gian chờ"],
-  ["CLOUD_UNAVAILABLE", "Không gọi được Gemini"],
-  ["CLOUD_INVALID_RESPONSE", "Dữ liệu từ Gemini không hợp lệ"],
-]);
-
 function Reasons({ title, items }: { title: string; items: Usage["errors"] }) {
   if (!items.length) return null;
   return (
@@ -34,7 +20,7 @@ function Reasons({ title, items }: { title: string; items: Usage["errors"] }) {
       <h3>{title}</h3>
       {items.map(({ code, count }) => (
         <div className="row between workflow-item" key={code}>
-          <div>{causes.get(code) ?? "Lỗi khác"}</div>
+          <div>{aiFailureReason(code)}</div>
           <strong>{number(count)}</strong>
         </div>
       ))}
@@ -73,33 +59,28 @@ function UsageSummary({ data }: { data: Usage }) {
           <dd>{cost(totals.estimatedCostUsd)}</dd>
         </div>
       </dl>
-      <div className="row wrap between">
-        <span>
-          <i className={styles.local} />
-          Máy cá nhân <strong>{number(ollama)}</strong>
-        </span>
-        <span>
-          <i className={styles.cloud} />
-          Gemini <strong>{number(gemini)}</strong>
-        </span>
-      </div>
-      <div className={styles.bar} aria-hidden>
-        <div className={styles.local} style={{ flex: ollama }} />
-        <div className={styles.cloud} style={{ flex: gemini }} />
-      </div>
       <details>
         <summary>Chi tiết theo mô hình</summary>
+        <div className="row wrap between mt">
+          <span>
+            <i className={styles.local} />
+            AI nội bộ <strong>{number(ollama)}</strong>
+          </span>
+          <span>
+            <i className={styles.cloud} />
+            Gemini <strong>{number(gemini)}</strong>
+          </span>
+        </div>
+        <div className={styles.bar} aria-hidden>
+          <div className={styles.local} style={{ flex: ollama }} />
+          <div className={styles.cloud} style={{ flex: gemini }} />
+        </div>
         {models.map((model) => (
           <div
             className={styles.model}
             key={model.provider + "/" + model.model}
           >
-            <div>
-              <strong>{modelPurpose(model.model)}</strong>
-              <span className="muted block">
-                {model.provider === "ollama" ? "Máy cá nhân" : "Đám mây"}
-              </span>
-            </div>
+            <strong>{modelPurpose(model.model)}</strong>
             <dl>
               <div>
                 <dt>Lượt gọi</dt>
@@ -129,9 +110,8 @@ function UsageSummary({ data }: { data: Usage }) {
           </div>
         ))}
         <p className="hint">
-          Thống kê gồm cả lượt xử lý dữ liệu tìm kiếm và lượt gặp lỗi. Chỉ ước
-          tính chi phí khi có đủ dữ liệu sử dụng và đơn giá cho mọi lượt trong
-          nhóm.
+          Thống kê gồm cả lượt tìm kiếm và lượt lỗi. Chi phí chỉ hiển thị khi đủ
+          dữ liệu và đơn giá cho mọi lượt trong nhóm.
         </p>
       </details>
       {(data.errors.length > 0 || data.fallbackReasons.length > 0) && (
@@ -156,7 +136,10 @@ function Period({ days }: { days: number }) {
     return (
       <>
         <Notice
-          error={error || "Không đọc được thống kê trong khoảng đã chọn."}
+          error={aiFailureReason(
+            error,
+            error || "Không đọc được thống kê trong khoảng đã chọn.",
+          )}
         />
         <button className="btn secondary small" onClick={refresh}>
           Thử lại
