@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { Post } from "@/lib/types";
 import { send, errorMessage } from "@/lib/api";
 import { useAuth } from "@/components/shell";
+import { displayError } from "@/lib/presentation";
 import { Notice } from "@/components/ui";
 const labels: Record<string, string> = {
   NOT_REVIEWED: "Chưa kiểm tra ảnh thực tế",
@@ -75,7 +76,9 @@ export function ImageAssessment({
               )}
             </>
           )}
-        {post.imageError && <p className="mt">{post.imageError}</p>}
+        {post.imageError && (
+          <p className="mt">{displayError(post.imageError)}</p>
+        )}
         {!["PASS", "MANUAL"].includes(post.imageReviewStatus) && (
           <p className="hint mt">
             Chỉ tự duyệt khi cả nội dung và ảnh thực tế đều đạt kiểm tra. Có thể
@@ -84,16 +87,30 @@ export function ImageAssessment({
         )}
       </div>
       <Notice error={error} />
-      {canProcess && !published && (post.imageStatus === "FAILED" || post.imageReviewStatus === "ERROR") && (
-        <button
-          type="button"
-          className="btn secondary"
-          disabled={busy || running}
-          onClick={() => void process(post.imageStatus === "VERIFIED" && post.bannerUrl?.startsWith("/media/") ? "review-image" : "regenerate-image")}
-        >
-          {busy || running ? "Đang xử lý ảnh…" : post.imageStatus === "VERIFIED" ? "Thử lại kiểm tra ảnh" : "Thử lại riêng ảnh"}
-        </button>
-      )}
+      {canProcess &&
+        !published &&
+        (post.imageStatus === "FAILED" ||
+          post.imageReviewStatus === "ERROR") && (
+          <button
+            type="button"
+            className="btn secondary"
+            disabled={busy || running}
+            onClick={() =>
+              void process(
+                post.imageStatus === "VERIFIED" &&
+                  post.bannerUrl?.startsWith("/media/")
+                  ? "review-image"
+                  : "regenerate-image",
+              )
+            }
+          >
+            {busy || running
+              ? "Đang xử lý ảnh…"
+              : post.imageStatus === "VERIFIED"
+                ? "Thử lại kiểm tra ảnh"
+                : "Thử lại riêng ảnh"}
+          </button>
+        )}
       {canProcess && (
         <details>
           <summary>Sửa hoặc kiểm tra lại ảnh</summary>

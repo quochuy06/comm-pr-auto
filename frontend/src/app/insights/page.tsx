@@ -1,18 +1,29 @@
 "use client";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useResource, send, errorMessage } from "@/lib/api";
-import { useAuth } from "@/components/shell";
-import { PageTitle, Notice, Badge, Empty } from "@/components/ui";
-import type { Campaign, Post } from "@/lib/types";
+import { useSearchParams } from "next/navigation";
 import {
   Download,
   ChartNoAxesCombined,
   CopyPlus,
   MessagesSquare,
 } from "lucide-react";
-import { CampaignMetrics } from "./campaign-metrics";
+import { useResource, send, errorMessage } from "@/lib/api";
+import { useAuth } from "@/components/shell";
+import { PostPicker } from "@/components/post-picker";
+import { PageTitle, Notice } from "@/components/ui";
+import type { Campaign, Post } from "@/lib/types";
+import { CampaignMetrics, reportText } from "./campaign-metrics";
+import {
+  CreateButton,
+  ReportDates,
+  ReportList,
+  reportPeriod,
+  type Period,
+} from "./report-list";
 import SpecialtyReports from "./specialty-reports";
+import styles from "./reports.module.css";
+
 type Artifact = {
   id: string;
   kind: string;
@@ -22,11 +33,12 @@ type Artifact = {
   createdPosts?: Record<string, string>;
   input: {
     capturedAt?: string;
+    campaign?: Campaign;
+    source?: { headline?: string };
     tone?: string;
     groundedSources?: { id: string; version: number }[];
-    period?: { from: string; to: string };
+    period?: Period;
     metrics?: Record<string, number | null>;
-    definitions?: string;
   };
   result?: {
     summary?: string;
@@ -35,368 +47,367 @@ type Artifact = {
     variants?: { platform: string; headline: string; content: string }[];
   };
 };
-const dateTime = (iso: string) =>
-  new Date(iso).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
-const vietnamTime = (value: FormDataEntryValue | null) =>
-  new Date(String(value) + "+07:00").toISOString();
-function ReportChart({ metrics }: { metrics: Artifact["input"]["metrics"] }) {
-  const rate = metrics?.negativeRate;
-  if (rate == null) return null;
+
+function CampaignFields({ initialQuery }: { initialQuery: string }) {
+  const campaigns = useResource<Campaign[]>("/campaigns");
+  const matches = campaigns.data?.filter((c) => c.name === initialQuery);
+  const [selection, setSelection] = useState<string>();
+  const campaignId = selection ?? (matches?.length === 1 ? matches[0].id : "");
+  const selected = campaigns.data?.find((c) => c.id === campaignId);
   return (
-    <div className="report-chart row wrap">
-      <div
-        className="report-ring"
-        style={{ background: `conic-gradient(#d94b64 ${rate}%, #e1e9fb 0)` }}
-      >
-        <strong>{rate.toLocaleString("vi-VN")}%</strong>
+    <>
+      <Notice error={campaigns.error} />
+      <div className="field">
+        <label htmlFor="report-campaign">Chiến dịch</label>
+        {!campaigns.loading && (
+          <select
+            name="campaignId"
+            id="report-campaign"
+            required
+            value={campaignId}
+            onChange={(event) => setSelection(event.target.value)}
+          >
+            <option value="">Chọn chiến dịch</option>
+            {campaigns.data?.map((c) => (
+              <option value={c.id} key={c.id}>
+                {c.name.length > 42
+                  ? c.name.slice(0, 24) + "…" + c.name.slice(-14)
+                  : c.name}
+              </option>
+            ))}
+          </select>
+        )}
+        {selected && selected.name.length > 42 && (
+          <p className="hint">{selected.name}</p>
+        )}
+        {campaigns.loading && <p role="status">Đang tải chiến dịch…</p>}
+        {campaigns.data?.length === 0 && (
+          <Link className="text-action" href="/campaigns">
+            Tạo chiến dịch đầu tiên
+          </Link>
+        )}
       </div>
-      <div>
-        <h4>Facebook · Bình luận tiêu cực hoặc nghiêm trọng</h4>
-        <span className="muted">
-          {metrics?.negativeComments} trong {metrics?.analyzedComments} bình
-          luận đã phân tích
-        </span>
-      </div>
-    </div>
+      <ReportDates prefix="report" />
+    </>
   );
 }
 
-export default function InsightsPage() {
-  const user = useAuth(),
-    editor = user?.role !== "REVIEWER",
-    reviewer = user?.role !== "EDITOR";
-  const campaigns = useResource<Campaign[]>("/campaigns");
+function RepurposeFields() {
   const posts = useResource<Post[]>("/posts");
-  const variants = useResource<Artifact[]>("/artifacts?kind=repurpose", 5000);
-  const reports = useResource<Artifact[]>("/artifacts?kind=report", 5000);
+  const [postId, setPostId] = useState("");
+  const eligible =
+    posts.data?.filter(
+      (p) =>
+        ["APPROVED", "PUBLISHED"].includes(p.status) && p.headline && p.content,
+    ) ?? [];
+  return (
+    <>
+      <Notice error={posts.error} />
+      <PostPicker
+        posts={eligible}
+        value={postId}
+        onChange={setPostId}
+        label="Bài gốc"
+        name="postId"
+        id="repurpose-post"
+        required
+        disabled={posts.loading || !eligible.length}
+      />
+      {posts.loading ? (
+        <p role="status">Đang tải bài viết…</p>
+      ) : eligible.length ? (
+        <p className="muted">
+          Tạo ba bản cho Facebook, LinkedIn và X. Mỗi bản cần được duyệt trước
+          khi tạo bài.
+        </p>
+      ) : (
+        !posts.error && (
+          <p className="muted">Chưa có bài đã duyệt đủ tiêu đề và nội dung.</p>
+        )
+      )}
+    </>
+  );
+}
+
+function ArtifactDetail({
+  item,
+  refresh,
+}: {
+  item: Artifact;
+  refresh: () => void;
+}) {
+  const user = useAuth();
+  const editor = user?.role === "EDITOR" || user?.role === "ADMIN";
+  const reviewer = user?.role === "REVIEWER" || user?.role === "ADMIN";
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [pendingPath, setPendingPath] = useState("");
-  const busy = Boolean(pendingPath);
-  async function action(path: string, method = "POST", body = {}) {
-    setPendingPath(path);
+  const [pending, setPending] = useState("");
+  const busy = Boolean(pending);
+  const report = item.kind === "report";
+  const { input, result } = item;
+
+  async function action(route: string, method = "POST") {
+    setPending(route);
     setError("");
     setMessage("");
     try {
-      await send(path, method, body);
-      variants.refresh();
-      reports.refresh();
+      await send(`/artifacts/${item.id}/${route}`, method);
+      refresh();
       setMessage(
-        path.endsWith("/recover-report")
+        route === "recover-report"
           ? "Đã tổng hợp từ số liệu đã lưu. Báo cáo đang chờ duyệt."
           : "Đã ghi nhận yêu cầu.",
       );
     } catch (e) {
       setError(errorMessage(e));
     } finally {
-      setPendingPath("");
+      setPending("");
     }
   }
-  function controls(a: Artifact) {
-    const recoveryPath = `/artifacts/${a.id}/recover-report`;
-    return (
+
+  return (
+    <>
+      <Notice error={item.job?.error} />
+      {report ? (
+        <>
+          <CampaignMetrics metrics={input.metrics ?? {}} />
+          {result?.summary ? (
+            <>
+              <h3>
+                {item.job?.mode === "SNAPSHOT"
+                  ? "Tổng hợp từ số liệu đã lưu"
+                  : "Nhận xét của AI"}
+              </h3>
+              <p className="prose-content">{reportText(result.summary)}</p>
+              {!!result.recommendations?.length && (
+                <ol className={styles.recommendations}>
+                  {result.recommendations.map((r, i) => (
+                    <li key={i}>{reportText(r)}</li>
+                  ))}
+                </ol>
+              )}
+            </>
+          ) : (
+            <p>
+              {item.status === "FAILED"
+                ? "Chưa tạo được nhận xét. Bạn vẫn có thể tải số liệu đã lưu."
+                : "Đang tổng hợp nhận xét…"}
+            </p>
+          )}
+        </>
+      ) : (
+        <>
+          {item.campaign?.name && <p>{item.campaign.name}</p>}
+          {input.tone && (
+            <p className="muted">
+              Giọng thương hiệu · {input.tone} ·{" "}
+              {input.groundedSources?.length
+                ? input.groundedSources.length + " nguồn tri thức đã duyệt"
+                : "Chỉ dùng bài gốc"}
+            </p>
+          )}
+          {result?.review && <p className="muted">{result.review.reason}</p>}
+          {result?.variants?.map((variant, index) => (
+            <div className="comment" key={variant.platform}>
+              <strong>
+                {variant.platform} · {variant.headline}
+              </strong>
+              <p className="prose-content">{variant.content}</p>
+              {item.createdPosts?.[index] ? (
+                <Link className="btn secondary small" href="/approval">
+                  Đã tạo · Mở hàng đợi duyệt
+                </Link>
+              ) : (
+                editor &&
+                item.status === "APPROVED" && (
+                  <button
+                    className="btn secondary small"
+                    disabled={busy}
+                    onClick={() => action(`variants/${index}`)}
+                  >
+                    Tạo bài chờ duyệt
+                  </button>
+                )
+              )}
+            </div>
+          ))}
+        </>
+      )}
+      <Notice error={error} message={message} />
       <div className="row wrap">
-        {reviewer && a.status === "PENDING_APPROVAL" && (
+        {reviewer && item.status === "PENDING_APPROVAL" && (
           <>
             <button
               disabled={busy}
-              className="btn small"
-              onClick={() => action(`/artifacts/${a.id}/approve`, "PATCH")}
+              className="btn"
+              onClick={() => action("approve", "PATCH")}
             >
               Duyệt kết quả
             </button>
             <button
               disabled={busy}
-              className="btn secondary small"
-              onClick={() => action(`/artifacts/${a.id}/reject`, "PATCH")}
+              className="btn secondary"
+              onClick={() => action("reject", "PATCH")}
             >
               Từ chối
             </button>
           </>
         )}
-        {editor && a.status === "FAILED" && a.kind === "report" && (
-          <button
-            disabled={busy}
-            aria-busy={pendingPath === recoveryPath}
-            className="btn small"
-            onClick={() => action(recoveryPath)}
-          >
-            {pendingPath === recoveryPath
-              ? "Đang tổng hợp…"
-              : "Tổng hợp lại từ số liệu đã lưu"}
-          </button>
+        {editor && item.status === "FAILED" && (
+          <>
+            {report && (
+              <button
+                disabled={busy}
+                aria-busy={pending === "recover-report"}
+                className="btn"
+                onClick={() => action("recover-report")}
+              >
+                {pending === "recover-report"
+                  ? "Đang tổng hợp…"
+                  : "Tổng hợp lại từ số liệu đã lưu"}
+              </button>
+            )}
+            <button
+              disabled={busy}
+              className="btn secondary"
+              onClick={() => action("retry")}
+            >
+              {report ? "Thử lại bằng AI" : "Thử lại"}
+            </button>
+          </>
         )}
-        {editor && a.status === "FAILED" && (
-          <button
-            disabled={busy}
-            className="btn secondary small"
-            onClick={() => action(`/artifacts/${a.id}/retry`)}
-          >
-            {a.kind === "report" ? "Thử lại bằng AI" : "Thử lại"}
-          </button>
+        {report && (
+          <a className="btn secondary" href={`/api/artifacts/${item.id}/csv`}>
+            <Download size={16} aria-hidden />
+            Tải số liệu CSV
+          </a>
         )}
       </div>
-    );
-  }
-  const [view, setView] = useState("campaigns");
-  const sections = [
-    { id: "campaigns", name: "Hiệu quả chiến dịch", icon: ChartNoAxesCombined },
-    { id: "repurpose", name: "Chuyển thể bài viết", icon: CopyPlus },
-    { id: "specialty", name: "Phản hồi & tri thức", icon: MessagesSquare },
-  ];
+    </>
+  );
+}
+
+function Artifacts({
+  report,
+  initialQuery,
+}: {
+  report: boolean;
+  initialQuery: string;
+}) {
+  const user = useAuth();
+  const editor = user?.role === "EDITOR" || user?.role === "ADMIN";
+  const resources = useResource<Artifact[]>(
+    report ? "/artifacts?kind=report" : "/artifacts?kind=repurpose",
+    5000,
+  );
+  const [message, setMessage] = useState("");
   return (
     <>
-      <PageTitle
-        title="Chuyển thể & báo cáo"
-        description="Tạo phiên bản cho từng nền tảng và xem báo cáo từ dữ liệu thực tế của chiến dịch."
-      />
-      <Notice
-        error={
-          error ||
-          campaigns.error ||
-          posts.error ||
-          variants.error ||
-          reports.error
+      <Notice message={message} />
+      <ReportList
+        title={report ? "Báo cáo chiến dịch" : "Phiên bản đa nền tảng"}
+        empty={report ? "Chưa có báo cáo." : "Chưa có bản chuyển thể."}
+        initialQuery={initialQuery}
+        resources={resources}
+        describe={(item) =>
+          report
+            ? item.campaign?.name ||
+              item.input.campaign?.name ||
+              "Báo cáo chiến dịch"
+            : item.input.source?.headline ||
+              item.campaign?.name ||
+              "Chuyển thể bài viết"
         }
-        message={message}
+        detail={(item) => (
+          <ArtifactDetail item={item} refresh={resources.refresh} />
+        )}
+        action={
+          editor && (
+            <CreateButton
+              title={report ? "Tạo báo cáo" : "Tạo phiên bản"}
+              onSuccess={() => {
+                resources.refresh();
+                setMessage(
+                  report
+                    ? "Đã yêu cầu tạo báo cáo."
+                    : "Đã yêu cầu chuyển thể bài viết.",
+                );
+              }}
+              request={(form) => {
+                if (report) {
+                  if (!form.get("campaignId"))
+                    throw new Error("Hãy chọn chiến dịch.");
+                  return {
+                    path: `/campaigns/${form.get("campaignId")}/report`,
+                    body: reportPeriod(form),
+                  };
+                }
+                if (!form.get("postId"))
+                  throw new Error("Hãy chọn bài đã duyệt.");
+                return { path: `/posts/${form.get("postId")}/repurpose` };
+              }}
+            >
+              {report ? (
+                <CampaignFields initialQuery={initialQuery} />
+              ) : (
+                <RepurposeFields />
+              )}
+            </CreateButton>
+          )
+        }
       />
-      <div className="tabs" role="group" aria-label="Nội dung báo cáo">
+    </>
+  );
+}
+
+const sections = [
+  { id: "campaigns", name: "Chiến dịch", icon: ChartNoAxesCombined },
+  { id: "repurpose", name: "Chuyển thể bài viết", icon: CopyPlus },
+  { id: "specialty", name: "Báo cáo chuyên đề", icon: MessagesSquare },
+];
+
+function Workspace() {
+  const [view, setView] = useState("campaigns");
+  const campaign = useSearchParams().get("campaign") ?? "";
+  return (
+    <>
+      <div
+        className={`tabs ${styles.tabs}`}
+        role="group"
+        aria-label="Nội dung báo cáo"
+      >
         {sections.map(({ id, name, icon: Icon }) => (
           <button
             key={id}
             aria-pressed={view === id}
-            aria-controls={id}
             className={view === id ? "active" : ""}
             onClick={() => setView(id)}
           >
-            <Icon size={17} />
+            <Icon size={17} aria-hidden />
             {name}
           </button>
         ))}
       </div>
-      <div
-        id="campaigns"
-        hidden={view !== "campaigns"}
-        className={editor ? "report-layout" : "stack"}
-      >
-        {editor && (
-          <section className="card">
-            <h2>Báo cáo theo kỳ</h2>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const f = new FormData(e.currentTarget);
-                void action(
-                  `/campaigns/${f.get("campaignId")}/report`,
-                  "POST",
-                  {
-                    from: vietnamTime(f.get("from")),
-                    to: vietnamTime(f.get("to")),
-                  },
-                );
-              }}
-            >
-              <div className="field">
-                <label htmlFor="report-campaign">Chiến dịch</label>
-                <select name="campaignId" id="report-campaign" required>
-                  <option value="">Chọn chiến dịch</option>
-                  {campaigns.data?.map((c) => (
-                    <option value={c.id} key={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="report-from">Từ thời điểm (bao gồm)</label>
-                <input
-                  name="from"
-                  id="report-from"
-                  type="datetime-local"
-                  required
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="report-to">Đến thời điểm (không bao gồm)</label>
-                <input
-                  name="to"
-                  id="report-to"
-                  type="datetime-local"
-                  required
-                />
-              </div>
-              <p className="muted">
-                Nhập giờ Việt Nam. Báo cáo tuần trước được tạo tự động vào thứ
-                Hai lúc 08:00, cho chiến dịch có bài viết.
-              </p>
-              <button disabled={busy} className="btn">
-                Tạo báo cáo
-              </button>
-            </form>
-          </section>
-        )}
-        <section className="stack">
-          <h2>Báo cáo chiến dịch</h2>
-          {reports.loading && <p role="status">Đang tải…</p>}
-          {!reports.loading && !reports.error && !reports.data?.length && (
-            <Empty>Chưa có báo cáo.</Empty>
-          )}
-          {reports.data?.map((a) => (
-            <article className="card" key={a.id}>
-              <div className="row between wrap">
-                <h3>{a.campaign?.name || "Báo cáo"}</h3>
-                <Badge value={a.status} />
-              </div>
-              {a.input.period && (
-                <p>
-                  {dateTime(a.input.period.from)} →{" "}
-                  {dateTime(a.input.period.to)}
-                </p>
-              )}
-              {a.input.capturedAt && (
-                <p className="muted">
-                  Ghi nhận lúc {dateTime(a.input.capturedAt)} (giờ Việt Nam)
-                </p>
-              )}
-              {a.input.metrics &&
-                Object.hasOwn(a.input.metrics, "simulatorComments") && (
-                  <ReportChart metrics={a.input.metrics} />
-                )}
-              <CampaignMetrics metrics={a.input.metrics ?? {}} />
-              <details className="mt">
-                <summary>Cách tính và phạm vi số liệu</summary>
-                <p className="hint">{a.input.definitions}</p>
-              </details>
-              {a.job?.error && <p className="notice error">{a.job.error}</p>}
-              <h4 className="mt">
-                {a.job?.mode === "SNAPSHOT"
-                  ? "Tổng hợp từ số liệu đã lưu · Không dùng AI"
-                  : "Nhận xét AI — cần người duyệt kiểm tra"}
-              </h4>
-              <p className="prose-content">
-                {a.result?.summary ||
-                  (a.status === "FAILED"
-                    ? editor
-                      ? "Không tạo được nhận xét. Bạn có thể tổng hợp từ số liệu đã lưu mà không gọi AI hoặc tải CSV."
-                      : "Không tạo được nhận xét. Số liệu vẫn có thể tải xuống."
-                    : "Đang chờ nhận xét. Số liệu phía trên đã được lưu.")}
-              </p>
-              {a.result?.recommendations?.map((r, i) => (
-                <p key={i}>
-                  {i + 1}. {r}
-                </p>
-              ))}
-              {controls(a)}
-              <a
-                className="btn secondary small mt"
-                href={`/api/artifacts/${a.id}/csv`}
-              >
-                <Download size={16} /> Tải số liệu CSV
-              </a>
-            </article>
-          ))}
-        </section>
-      </div>
-      <div
-        id="repurpose"
-        hidden={view !== "repurpose"}
-        className={editor ? "report-layout" : "stack"}
-      >
-        {editor && (
-          <section className="card">
-            <h2>Chuyển thể bài đã duyệt</h2>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const f = new FormData(e.currentTarget);
-                void action(`/posts/${f.get("postId")}/repurpose`);
-              }}
-            >
-              <div className="field">
-                <label htmlFor="repurpose-post">Bài gốc</label>
-                <select name="postId" id="repurpose-post" required>
-                  <option value="">Chọn bài</option>
-                  {posts.data
-                    ?.filter((p) =>
-                      ["APPROVED", "PUBLISHED"].includes(p.status),
-                    )
-                    .map((p) => (
-                      <option value={p.id} key={p.id}>
-                        {p.headline || p.topic}
-                      </option>
-                    ))}
-                </select>
-              </div>
-              <p className="muted">
-                Tạo ba bản Facebook, LinkedIn và X theo giọng thương hiệu và
-                nguồn đã duyệt của bài gốc. Mỗi bản được duyệt trước khi tạo bài
-                chờ kiểm tra ảnh và xuất bản.
-              </p>
-              <button disabled={busy} className="btn">
-                Tạo phiên bản
-              </button>
-            </form>
-          </section>
-        )}
-        <section className="stack">
-          <h2>Phiên bản đa nền tảng</h2>
-          {variants.loading && <p role="status">Đang tải…</p>}
-          {!variants.loading && !variants.error && !variants.data?.length && (
-            <Empty>Chưa có bản chuyển thể.</Empty>
-          )}
-          {variants.data?.map((a) => (
-            <article className="card" key={a.id}>
-              <div className="row between">
-                <h3>{a.campaign?.name || "Chuyển thể bài viết"}</h3>
-                <Badge value={a.status} />
-              </div>
-              {a.input.tone && (
-                <p className="hint">
-                  Giọng thương hiệu · {a.input.tone} ·{" "}
-                  {a.input.groundedSources?.length
-                    ? a.input.groundedSources.length +
-                      " nguồn tri thức đã duyệt"
-                    : "Chỉ dùng bài gốc"}
-                </p>
-              )}
-              {a.job?.error && <p className="notice error">{a.job.error}</p>}
-              {controls(a)}
-              {a.result?.review && (
-                <p className="muted">Kiểm tra: {a.result.review.reason}</p>
-              )}
-              {a.result?.variants?.map((v, i) => (
-                <div className="comment" key={v.platform}>
-                  <strong>
-                    {v.platform} · {v.headline}
-                  </strong>
-                  <p className="prose-content">{v.content}</p>
-                  {a.createdPosts?.[i] ? (
-                    <Link className="btn secondary small" href="/approval">
-                      Đã tạo — mở hàng đợi duyệt
-                    </Link>
-                  ) : (
-                    editor &&
-                    a.status === "APPROVED" && (
-                      <button
-                        className="btn secondary small"
-                        disabled={busy}
-                        onClick={() =>
-                          action(`/artifacts/${a.id}/variants/${i}`)
-                        }
-                      >
-                        Tạo bài chờ duyệt
-                      </button>
-                    )
-                  )}
-                </div>
-              ))}
-            </article>
-          ))}
-        </section>
-      </div>
-      <div id="specialty" hidden={view !== "specialty"}>
+      {view === "specialty" ? (
         <SpecialtyReports />
-      </div>
+      ) : (
+        <Artifacts
+          key={view + campaign}
+          report={view === "campaigns"}
+          initialQuery={view === "campaigns" ? campaign : ""}
+        />
+      )}
+    </>
+  );
+}
+
+export default function InsightsPage() {
+  return (
+    <>
+      <PageTitle title="Chuyển thể & báo cáo" />
+      <Suspense fallback={<p role="status">Đang tải…</p>}>
+        <Workspace />
+      </Suspense>
     </>
   );
 }

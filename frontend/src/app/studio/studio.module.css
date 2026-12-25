@@ -1,21 +1,82 @@
 .columns {
   align-items: start;
 }
-.placeholder {
-  text-align: center;
-  color: var(--muted);
+.reader {
+  max-width: 800px;
+  margin-inline: auto;
 }
-.placeholder svg {
-  margin-bottom: 20px;
+.previewCard {
+  scroll-margin-top: 80px;
+}
+.emptyPreview {
+  padding: 32px 14px;
   border-radius: 12px;
+  background: var(--bg);
+  color: var(--muted);
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
 }
-.placeholder h3 {
-  margin-bottom: 6px;
-  color: var(--text);
+.emptyPreview p,
+.preview > p,
+.preview > :global(.notice) {
+  margin: 0;
 }
-.placeholder p {
-  max-width: 40ch;
-  margin: 0 auto;
+.preview > h3 {
+  font-size: 18px;
+  margin: 0;
+}
+.previewCard:has([aria-expanded="true"]) .emptyPreview {
+  display: none;
+}
+.more > summary {
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  padding-block: 11px;
+  cursor: pointer;
+}
+@media (max-width: 860px) {
+  .columns > .previewCard {
+    grid-row: 1;
+  }
+  .columns .emptyPreview {
+    display: none;
+  }
+  .previewCard:has(.emptyPreview) > :global(.field) {
+    margin-bottom: 0;
+  }
+}
+.videoList {
+  scroll-margin-top: 80px;
+}
+.videoRow {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  text-align: left;
+  border-radius: 8px;
+}
+.videoRow:hover,
+.videoRow[aria-expanded="true"] {
+  color: var(--accent);
+}
+.videoRow[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.videoRow strong {
+  font-weight: 600;
+}
+.videoRow[aria-expanded="false"] strong {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.videoRow + div {
+  margin-top: 14px;
 }
 .player {
   width: 100%;
@@ -39,35 +100,10 @@
 .scriptForm label {
   display: block;
 }
-.scriptForm label:first-child:has(:disabled) {
-  margin-bottom: 8px;
-}
 
-/* Present the same queue fields as labelled rows in the narrow PR rail. */
-.outbox thead {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-.outbox :is(table, tbody, tr, td) {
-  display: block;
-}
-.outbox tr {
+.outbox article {
+  padding-block: 14px;
   border-top: 1px solid var(--border);
-  padding: 12px 0;
-}
-.outbox td {
-  padding: 6px 0;
-  border: none;
-}
-.outbox td::before {
-  display: block;
-  margin-bottom: 2px;
-  content: attr(data-label);
-  font-weight: 600;
-  color: var(--muted);
 }
 .outbox form {
   margin-top: 10px;

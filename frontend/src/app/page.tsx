@@ -9,9 +9,14 @@ import {
 } from "lucide-react";
 import { useResource } from "@/lib/api";
 import type { Dashboard } from "@/lib/types";
-import { PageTitle, Badge, Notice, dateTime, Empty } from "@/components/ui";
+import { PageTitle, Notice, Empty } from "@/components/ui";
 import { useAuth } from "@/components/shell";
-import { Activity, UpcomingSchedules } from "./dashboard-panels";
+import {
+  Activity,
+  UpcomingSchedules,
+  ActivityLog,
+  ProcessingJobs,
+} from "./dashboard-panels";
 import WorkDigestCard from "./work-digest";
 export default function Home() {
   const { data, error, loading } = useResource<Dashboard>("/dashboard", 8000);
@@ -78,97 +83,10 @@ export default function Home() {
               <Activity data={data} />
               <WorkDigestCard pending={data.pending} />
             </div>
-            <UpcomingSchedules />
-            <section className="card">
-              <div className="row between mb">
-                <h2>Yêu cầu xử lý gần đây</h2>
-                <span className="muted compact">Tự cập nhật mỗi 8 giây</span>
-              </div>
-              {!data.jobs.length ? (
-                <p className="muted">Chưa có yêu cầu xử lý.</p>
-              ) : (
-                <div className="table-scroll">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Workflow</th>
-                        <th>Trạng thái</th>
-                        <th>Thời gian</th>
-                        <th>Chi tiết</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.jobs.map((j) => (
-                        <tr key={j.id}>
-                          <td>
-                            {{
-                              content: "Nội dung PR",
-                              community: "Bình luận",
-                              crisis: "Khủng hoảng",
-                            }[j.kind] || j.kind}
-                          </td>
-                          <td>
-                            <Badge value={j.status} />
-                          </td>
-                          <td>{dateTime(j.createdAt)}</td>
-                          <td>{j.error || "—"}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-            <div className="grid two">
-              <section className="card">
-                <h2>Nhóm nghiệp vụ</h2>
-                {[
-                  [
-                    "01",
-                    "Nội dung & hình ảnh",
-                    "Soạn bài, tạo mô tả ảnh và kiểm tra độc lập.",
-                  ],
-                  [
-                    "02",
-                    "Cộng đồng & cảm xúc",
-                    "Phân tích bình luận, đề xuất phản hồi phù hợp.",
-                  ],
-                  [
-                    "03",
-                    "Phản hồi khủng hoảng",
-                    "Tổng hợp bằng chứng, soạn thông cáo chờ duyệt.",
-                  ],
-                ].map(([n, title, detail]) => (
-                  <div key={n} className="workflow-item row">
-                    <span className="user-avatar">{n}</span>
-                    <div>
-                      <strong>{title}</strong>
-                      <small className="block muted">{detail}</small>
-                    </div>
-                  </div>
-                ))}
-              </section>
-              <section className="card">
-                <h2>Nhật ký quyết định</h2>
-                {data.audits.length ? (
-                  data.audits.map((a) => (
-                    <div key={a.id} className="workflow-item">
-                      <div className="row between wrap">
-                        <strong className="compact">{a.action}</strong>
-                        <small className="muted">{dateTime(a.createdAt)}</small>
-                      </div>
-                      <small>
-                        {a.actor}
-                        {a.detail ? ` · ${a.detail}` : ""}
-                      </small>
-                    </div>
-                  ))
-                ) : (
-                  <p className="muted">
-                    Các quyết định duyệt và thao tác sẽ xuất hiện tại đây.
-                  </p>
-                )}
-              </section>
+            <ProcessingJobs jobs={data.jobs} />
+            <div className="dashboard-top">
+              <ActivityLog audits={data.audits} />
+              <UpcomingSchedules />
             </div>
           </div>
         )

@@ -2,10 +2,11 @@
 import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { Check, FileText, ShieldAlert } from "lucide-react";
+import { Check, FileText, MessageCircle, ShieldAlert } from "lucide-react";
 import { ReviewQueue } from "./review-queue";
 import styles from "./review.module.css";
 import { useResource, send, errorMessage } from "@/lib/api";
+import { activityDetail } from "@/lib/activity";
 import type { Post, ReviewComment } from "@/lib/types";
 import {
   PageTitle,
@@ -14,6 +15,7 @@ import {
   Banner,
   Empty,
   dateTime,
+  label,
 } from "@/components/ui";
 import { ImageAssessment } from "@/components/image-assessment";
 import { useAuth } from "@/components/shell";
@@ -29,6 +31,7 @@ function PostReview({
   canReview: boolean;
 }) {
   const [busy, setBusy] = useState(false);
+  const [replaceBanner, setReplaceBanner] = useState(false);
   const disabled =
     !canReview ||
     busy ||
@@ -51,7 +54,7 @@ function PostReview({
     <article className="card">
       <div className="row between wrap mb">
         <div>
-          <h2>{post.topic}</h2>
+          <h2>{post.headline || post.topic}</h2>
           <small className="muted">
             {post.campaign?.name || "Bài độc lập"} · {post.platform} ·{" "}
             {dateTime(post.createdAt)}
@@ -94,7 +97,7 @@ function PostReview({
             <Badge value={post.risk} />
           </div>
           <p className="hint mt">
-            {post.reviewReason || "Chưa có kết quả kiểm tra AI."}
+            {activityDetail(post.reviewReason) || "Chưa có nhận xét chi tiết."}
           </p>
           <ImageAssessment post={post} refresh={refresh} />
           {post.imagePrompt && (
@@ -115,23 +118,35 @@ function PostReview({
           }}
         >
           <fieldset disabled={disabled}>
-            <div className="field">
-              <label htmlFor={`banner-${post.id}`}>URL banner</label>
-              <input
-                id={`banner-${post.id}`}
-                name="bannerUrl"
-                defaultValue={post.bannerUrl || ""}
-                placeholder="https://…"
-                required
-                maxLength={6000}
-              />
-              <p className="hint">
-                Nếu ảnh AI lỗi, bổ sung ảnh HTTPS phù hợp và kiểm tra trước khi
-                duyệt.
-              </p>
-            </div>
+            {post.bannerUrl && canReview && (
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={replaceBanner}
+                  onChange={(e) => setReplaceBanner(e.target.checked)}
+                />
+                Dùng ảnh khác
+              </label>
+            )}
+            {post.bannerUrl && !replaceBanner ? (
+              <input type="hidden" name="bannerUrl" value={post.bannerUrl} />
+            ) : (
+              <div className="field">
+                <label htmlFor={`banner-${post.id}`}>Đường dẫn ảnh</label>
+                <input
+                  id={`banner-${post.id}`}
+                  name="bannerUrl"
+                  placeholder="https://…"
+                  required
+                  maxLength={6000}
+                />
+                <p className="hint">
+                  Kiểm tra ảnh thay thế trước khi duyệt bài.
+                </p>
+              </div>
+            )}
           </fieldset>
-          <p className="notice info">
+          <p className="hint">
             Sau khi duyệt, bài viết cần được đặt lịch trước khi đăng.
           </p>
           <div className="row between wrap mt">
@@ -178,6 +193,7 @@ function CommentReview({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const reason = activityDetail(c.reason);
   async function act(action: string, body: unknown = {}) {
     setBusy(true);
     setError("");
@@ -205,15 +221,14 @@ function CommentReview({
       </div>
       <blockquote className={styles.quote}>{c.text}</blockquote>
       <p className="hint">
-        Nguồn:{" "}
         {c.source === "FACEBOOK"
-          ? "Facebook Page · phản hồi sẽ được gửi công khai sau khi duyệt"
+          ? "Facebook · Phản hồi sẽ được gửi công khai sau khi duyệt"
           : "Mô phỏng"}
         {c.remoteDeleted ? " · Bình luận đã bị xóa" : ""}
       </p>
       <FacebookReplyDelivery comment={c} refresh={refresh} />
       <Notice error={error} />
-      <p className="hint mb">{c.reason || "Chờ kết quả phân tích."}</p>
+      {reason && <p className="hint mb">{reason}</p>}
       {c.replyStatus === "PENDING" && !c.remoteDeleted && (
         <form
           onSubmit={(e) => {
@@ -306,7 +321,7 @@ export default function ApprovalPage() {
     <>
       <PageTitle
         title="Hàng đợi duyệt"
-        description="Kiểm tra bài viết và hiệu đính phản hồi. Phản hồi Facebook yêu cầu xác nhận gửi công khai."
+        description="Kiểm tra bài viết và phản hồi trước khi duyệt."
       />
       <Notice error={posts.error || comments.error} />
       <div className="tabs">
@@ -328,65 +343,96 @@ export default function ApprovalPage() {
           <ShieldAlert size={18} aria-hidden="true" /> Thông cáo khủng hoảng
         </Link>
       </div>
-      <div className="stack">
-        {tab === "comments" && canReview && !comments.loading && (
-          <CommentSummary comments={pendingComments} />
-        )}
-        {tab === "posts" ? (
-          pendingPosts.length ? (
-            <ReviewQueue
-              key="posts"
-              title="Bài trong hàng đợi"
-              items={pendingPosts.map((p) => ({
-                id: p.id,
-                title: p.topic,
-                subtitle: `${p.status === "DRAFT" ? "Đang soạn" : "Chờ duyệt"} · ${dateTime(p.createdAt)}`,
-                icon: p.bannerUrl ? (
-                  <Image
-                    src={p.bannerUrl}
-                    alt=""
-                    width={58}
-                    height={42}
-                    unoptimized
-                  />
-                ) : (
-                  <FileText size={19} />
-                ),
-                detail: (
-                  <PostReview
-                    key={
-                      p.id +
-                      p.status +
-                      (p.bannerUrl || "") +
-                      (p.headline || "") +
-                      (p.content || "")
-                    }
-                    post={p}
-                    refresh={posts.refresh}
-                    canReview={canReview}
-                  />
-                ),
-              }))}
-            />
-          ) : (
-            <Empty>
-              {posts.loading ? "Đang tải…" : "Không có bài viết chờ duyệt."}
-            </Empty>
-          )
-        ) : /* Keep evidence targets visible for the summary’s #comment links. */
-        pendingComments.length ? (
-          pendingComments.map((c) => (
-            <CommentReview
-              key={c.id + c.replyStatus + c.analysisStatus + c.sourceHash}
-              comment={c}
-              refresh={comments.refresh}
-              canReview={canReview}
-            />
-          ))
+      {/* Keep edits in both queues while the reviewer switches tabs. */}
+      <div className="stack" hidden={tab !== "posts"}>
+        {pendingPosts.length ? (
+          <ReviewQueue
+            key="posts"
+            title="Bài trong hàng đợi"
+            items={pendingPosts.map((p) => ({
+              id: p.id,
+              title: p.headline || p.topic,
+              subtitle: `${p.status === "DRAFT" ? "Đang soạn" : "Chờ duyệt"} · ${dateTime(p.createdAt)}`,
+              icon: p.bannerUrl ? (
+                <Image
+                  src={p.bannerUrl}
+                  alt=""
+                  width={58}
+                  height={42}
+                  unoptimized
+                />
+              ) : (
+                <FileText size={19} />
+              ),
+              detail: (
+                <PostReview
+                  key={
+                    p.id +
+                    p.status +
+                    (p.bannerUrl || "") +
+                    (p.headline || "") +
+                    (p.content || "")
+                  }
+                  post={p}
+                  refresh={posts.refresh}
+                  canReview={canReview}
+                />
+              ),
+            }))}
+          />
         ) : (
           <Empty>
-            {comments.loading ? "Đang tải…" : "Không có phản hồi cần xử lý."}
+            {posts.loading ? "Đang tải…" : "Không có bài viết chờ duyệt."}
           </Empty>
+        )}
+      </div>
+      <div className="stack" hidden={tab !== "comments"}>
+        {pendingComments.length ? (
+          <ReviewQueue
+            key="comments"
+            title="Bình luận cần xử lý"
+            summary={
+              canReview && tab === "comments"
+                ? (select) => (
+                    <CommentSummary
+                      comments={pendingComments}
+                      select={select}
+                    />
+                  )
+                : undefined
+            }
+            items={pendingComments.map((c) => ({
+              id: c.id,
+              title: c.text,
+              icon: <MessageCircle size={19} />,
+              subtitle: [
+                c.source === "FACEBOOK" ? "Facebook" : "Mô phỏng",
+                c.facebookReply
+                  ? label(c.facebookReply.status)
+                  : c.analysisStatus === "FAILED"
+                    ? "Lỗi phân tích"
+                    : c.author,
+                dateTime(c.createdAt),
+              ].join(" · "),
+              detail: (
+                <CommentReview
+                  key={c.id + c.replyStatus + c.analysisStatus + c.sourceHash}
+                  comment={c}
+                  refresh={comments.refresh}
+                  canReview={canReview}
+                />
+              ),
+            }))}
+          />
+        ) : (
+          <>
+            {canReview && tab === "comments" && !comments.loading && (
+              <CommentSummary comments={pendingComments} />
+            )}
+            <Empty>
+              {comments.loading ? "Đang tải…" : "Không có phản hồi cần xử lý."}
+            </Empty>
+          </>
         )}
       </div>
     </>

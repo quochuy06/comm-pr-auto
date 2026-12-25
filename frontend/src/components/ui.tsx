@@ -1,4 +1,5 @@
 "use client";
+import { displayError } from "@/lib/presentation";
 import Image from "next/image";
 import { useState } from "react";
 import { ImageOff } from "lucide-react";
@@ -36,6 +37,17 @@ const labels: Record<string, string> = {
   COMMENT: "Bình luận",
   MESSENGER: "Messenger",
   OFF: "Tắt",
+  WAITING_APPROVAL: "Chờ xác nhận gửi",
+  SCHEDULED: "Đã lên lịch",
+  EXPIRED: "Đã hết hạn",
+  ERROR: "Đã xảy ra lỗi",
+  HUMAN: "Cần người xử lý",
+  MATCH: "Khớp điều kiện",
+  CONFLICT: "Nguồn mâu thuẫn",
+  INSUFFICIENT: "Chưa đủ thông tin",
+  NOT_REVIEWED: "Chưa kiểm tra",
+  MISSING: "Còn thiếu",
+  READY: "Sẵn sàng",
   SEMI_AUTO: "Bán tự động",
   AUTO: "Tự động",
   READY_TO_SEND: "Sẵn sàng gửi",
@@ -46,11 +58,12 @@ const labels: Record<string, string> = {
   VERIFIED: "Đã tải ảnh",
   MANUAL: "Ảnh thủ công",
 };
-export const label = (value: string) => labels[value] || value;
+export const label = (value: string) =>
+  Object.hasOwn(labels, value) ? labels[value] : "Chưa xác định";
 export function Badge({ value }: { value: string }) {
   return (
     <span
-      className={`badge ${["APPROVED", "SUCCEEDED", "COMPLETED", "LOW", "POSITIVE", "RESOLVED", "VERIFIED", "DONE", "READY_TO_SEND", "SENT"].includes(value) ? "good" : ["FAILED", "HIGH", "CRISIS", "NEGATIVE", "REJECTED", "CRISIS_ALERT", "NEEDS_HUMAN"].includes(value) ? "danger" : ["PENDING", "PENDING_APPROVAL", "QUEUED", "MEDIUM", "UNCERTAIN", "PARTIAL"].includes(value) ? "warn" : ""}`}
+      className={`badge ${["APPROVED", "PUBLISHED", "SUCCEEDED", "COMPLETED", "LOW", "POSITIVE", "RESOLVED", "VERIFIED", "DONE", "READY_TO_SEND", "SENT"].includes(value) ? "good" : ["FAILED", "HIGH", "CRISIS", "NEGATIVE", "REJECTED", "CRISIS_ALERT", "NEEDS_HUMAN"].includes(value) ? "danger" : ["PENDING", "WAITING_APPROVAL", "PENDING_APPROVAL", "QUEUED", "MEDIUM", "UNCERTAIN", "PARTIAL"].includes(value) ? "warn" : ""}`}
     >
       {label(value)}
     </span>
@@ -62,14 +75,14 @@ export function PageTitle({
   children,
 }: {
   title: string;
-  description: string;
+  description?: string;
   children?: React.ReactNode;
 }) {
   return (
     <div className="page-title">
       <div>
         <h1>{title}</h1>
-        <p>{description}</p>
+        {description && <p>{description}</p>}
       </div>
       {children}
     </div>
@@ -84,7 +97,7 @@ export function Notice({
 }) {
   return error ? (
     <div role="alert" className="notice error">
-      {error}
+      {displayError(error)}
     </div>
   ) : message ? (
     <div role="status" className="notice success">
@@ -102,13 +115,13 @@ export function Banner({
   src: string | null;
   alt?: string;
 }) {
-  const [failed, setFailed] = useState(false);
-  if (!src || failed)
+  const [failedSrc, setFailedSrc] = useState<string>();
+  if (!src || failedSrc === src)
     return (
       <div className="banner-placeholder">
         <ImageOff size={30} />
         <span>
-          {failed
+          {failedSrc && failedSrc === src
             ? "Không tải được ảnh. Hãy đổi ảnh hoặc tạo lại."
             : "Chưa có banner hợp lệ"}
         </span>
@@ -122,7 +135,7 @@ export function Banner({
       height={630}
       unoptimized
       className="banner"
-      onError={() => setFailed(true)}
+      onError={() => setFailedSrc(src)}
     />
   );
 }

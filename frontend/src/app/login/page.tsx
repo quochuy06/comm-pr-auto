@@ -25,9 +25,6 @@ export default function LoginPage() {
         </section>
         <section className="card login-card">
           <h1>Chào mừng trở lại</h1>
-          <p className="muted">
-            Đăng nhập để quản lý nội dung, cộng đồng và phản hồi truyền thông.
-          </p>
           <Notice error={error} />
           <form
             onSubmit={async (e) => {
@@ -55,7 +52,7 @@ export default function LoginPage() {
                 name="email"
                 type="email"
                 autoComplete="username"
-                placeholder="ten@commpr.local"
+                placeholder="Email của bạn"
                 required
               />
             </div>
@@ -85,8 +82,7 @@ export default function LoginPage() {
             </button>
           </form>
           <p className="hint mt">
-            Tài khoản do quản trị viên cung cấp. Phiên đăng nhập có thời hạn 24
-            giờ.
+            Dùng tài khoản do quản trị viên cấp.
           </p>
         </section>
       </div>

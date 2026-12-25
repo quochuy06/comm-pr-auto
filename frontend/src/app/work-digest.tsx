@@ -110,12 +110,12 @@ export default function WorkDigestCard({ pending }: { pending: number }) {
           </Link>
         );
       })}
-      <div className="hint">
-        <Link href="/approval" className="text-action">
-          Hiện có {pending} bài viết chờ duyệt <ChevronRight size={16} />
-        </Link>
-        <p>Thông cáo khủng hoảng luôn được duyệt thủ công.</p>
-      </div>
+      {pending > 0 &&
+        !data?.groups.some(({ key }) => key === "POST_PENDING") && (
+          <Link href="/approval" className="text-action">
+            Hiện có {pending} bài viết chờ duyệt <ChevronRight size={16} />
+          </Link>
+        )}
     </section>
   );
 }

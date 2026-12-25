@@ -1,0 +1,92 @@
+.picker {
+  min-width: 0;
+  scroll-margin-top: 80px;
+}
+.control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+}
+.control input {
+  min-height: 44px;
+  padding-inline: 39px 42px;
+  text-overflow: ellipsis;
+  scroll-margin-top: 80px;
+}
+.control > svg {
+  pointer-events: none;
+  position: absolute;
+  left: 13px;
+}
+.control > svg:last-child {
+  left: auto;
+  right: 13px;
+}
+.control button {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  right: 0;
+  border-radius: 10px;
+}
+.control button:hover {
+  color: var(--accent);
+  background: var(--tint);
+}
+.options {
+  margin: 8px 0 0;
+  max-height: min(322px, 42dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  scroll-margin-block: 80px 8px;
+}
+.options:empty {
+  display: none;
+}
+.options li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-radius: 8px;
+  padding: 10px;
+  cursor: pointer;
+  scroll-margin-block: 4px;
+}
+.options li > div {
+  min-width: 0;
+}
+.options svg {
+  flex: none;
+  color: var(--accent);
+}
+.options li:hover {
+  background: var(--bg);
+}
+.options li.active {
+  background: var(--tint);
+  color: var(--accent);
+}
+.options :is(strong, span, small) {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.options strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.options :is(small, span) {
+  color: var(--muted);
+  font-size: 13px;
+}
+.options small {
+  margin-top: 3px;
+}

@@ -5,15 +5,27 @@ import { ArrowRight, ShieldAlert } from "lucide-react";
 import styles from "../approval/review.module.css";
 import { useResource, send, errorMessage } from "@/lib/api";
 import type { Alert, Job } from "@/lib/types";
-import { PageTitle, Notice, Badge, Empty, dateTime } from "@/components/ui";
+import {
+  PageTitle,
+  Notice,
+  Badge,
+  Empty,
+  dateTime,
+  label,
+} from "@/components/ui";
+import { activityDetail } from "@/lib/activity";
 import { useAuth } from "@/components/shell";
 function AlertCard({
   alert: a,
   jobs,
+  draft,
+  onDraft,
   refresh,
 }: {
   alert: Alert;
   jobs: Job[];
+  draft?: string;
+  onDraft: (text: string) => void;
   refresh: () => void;
 }) {
   const user = useAuth();
@@ -21,6 +33,10 @@ function AlertCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const job = jobs.find((j) => j.entityId === a.id);
+  const trigger =
+    a.trigger === "HIGH_RISK"
+      ? "Rủi ro cao"
+      : activityDetail(a.trigger) || "Cần xác minh phản ánh";
   const processing = job && ["QUEUED", "RUNNING"].includes(job.status);
   async function act(action: string, body: unknown = {}) {
     setBusy(true);
@@ -51,13 +67,13 @@ function AlertCard({
         <Notice error={error} />
         <p className="notice error row mt">
           <ShieldAlert size={18} aria-hidden="true" />
-          {a.trigger === "HIGH_RISK" ? "Rủi ro cao" : a.trigger}
+          {trigger}
         </p>
-        {job && (
+        {job && (processing || job.error || job.status === "FAILED") && (
           <div className="row wrap mb">
-            <span>Workflow:</span>
+            <span>Soạn thông cáo</span>
             <Badge value={job.status} />
-            {job.error && <span className="muted">{job.error}</span>}
+            <Notice error={job.error ?? ""} />
           </div>
         )}
         <h3>Bằng chứng kích hoạt · {a.evidence.length}</h3>
@@ -121,14 +137,16 @@ function AlertCard({
             <textarea
               id={`statement-${a.id}`}
               name="statement"
-              defaultValue={a.statement}
+              value={draft ?? a.statement}
+              onChange={(event) => onDraft(event.target.value)}
               rows={8}
               maxLength={12000}
               required
               disabled={!canReview || busy || a.status !== "PENDING_APPROVAL"}
             />
             <p className="hint mt">
-              Kiểm tra AI: {a.reviewReason || "Chưa có"}
+              Kiểm tra AI ·{" "}
+              {activityDetail(a.reviewReason) || "Chưa có nhận xét"}
             </p>
             {a.status === "PENDING_APPROVAL" && canReview && (
               <div className="row wrap mt">
@@ -147,9 +165,7 @@ function AlertCard({
             )}
           </form>
         ) : (
-          <Empty>
-            Đang chờ bản nháp từ workflow khủng hoảng. Nếu có lỗi, hãy thử lại.
-          </Empty>
+          <Empty>Chưa có bản nháp thông cáo.</Empty>
         )}
         {canReview && (
           <div className="row wrap mt">
@@ -187,8 +203,18 @@ export default function AlertsPage() {
   );
   const jobs = useResource<Job[]>("/jobs", 5000);
   const [showResolved, setShowResolved] = useState(false);
+  const [selected, setSelected] = useState("");
+  const [drafts, setDrafts] = useState<
+    Record<
+      string,
+      { statement: Alert["statement"]; status: string; text: string }
+    >
+  >({});
   const alerts =
     data?.filter((a) => showResolved || a.status !== "RESOLVED") || [];
+  const current = alerts.find((a) => a.id === selected) ?? alerts[0];
+  if (current && current.id !== selected) setSelected(current.id);
+  const draft = current && drafts[current.id];
   return (
     <>
       <PageTitle
@@ -206,18 +232,52 @@ export default function AlertsPage() {
       </PageTitle>
       <Notice error={error || jobs.error} />
       <div className="stack">
-        {alerts.length ? (
-          alerts.map((a) => (
-            <AlertCard
-              key={a.id + a.status}
-              alert={a}
-              jobs={jobs.data || []}
-              refresh={() => {
-                refresh();
-                jobs.refresh();
-              }}
-            />
-          ))
+        {alerts.length > 1 && (
+          <div className="card">
+            <label htmlFor="alert-choice">
+              Chọn cảnh báo ({alerts.length})
+            </label>
+            <select
+              id="alert-choice"
+              value={current.id}
+              onChange={(e) => setSelected(e.target.value)}
+            >
+              {alerts.map((alert) => (
+                <option key={alert.id} value={alert.id}>
+                  {dateTime(alert.createdAt)} · {label(alert.status)} ·{" "}
+                  {(alert.post?.topic || "Phản ánh").slice(0, 45)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {current ? (
+          <AlertCard
+            key={current.id + current.status}
+            alert={current}
+            draft={
+              draft &&
+              draft.status === current.status &&
+              draft.statement === current.statement
+                ? draft.text
+                : undefined
+            }
+            onDraft={(text) =>
+              setDrafts((prev) => ({
+                ...prev,
+                [current.id]: {
+                  statement: current.statement,
+                  status: current.status,
+                  text,
+                },
+              }))
+            }
+            jobs={jobs.data || []}
+            refresh={() => {
+              refresh();
+              jobs.refresh();
+            }}
+          />
         ) : (
           <Empty>
             {loading ? "Đang tải cảnh báo…" : "Chưa có cảnh báo cần xử lý."}

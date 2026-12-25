@@ -1,8 +1,10 @@
 "use client";
 import { ShieldCheck } from "lucide-react";
 import styles from "../settings.module.css";
-import { useState } from "react";
-import { send, errorMessage, useResource } from "@/lib/api";
+import { useState, useSyncExternalStore } from "react";
+import { displayFileName } from "@/lib/presentation";
+import view from "./automation.module.css";
+import { api, send, errorMessage, useResource } from "@/lib/api";
 import { useAuth } from "@/components/shell";
 import { PageTitle, Notice, Empty } from "@/components/ui";
 
@@ -76,8 +78,10 @@ function ChannelModesSection() {
   const [error, setError] = useState("");
   const comment = data?.channels.find((ch) => ch.channel === "COMMENT");
   const messenger = data?.channels.find((ch) => ch.channel === "MESSENGER");
-  const enabled = Boolean(data?.adviceRuntimeEnabled &&
-    (comment?.mode === "AUTO" || messenger?.mode === "AUTO"));
+  const enabled = Boolean(
+    data?.adviceRuntimeEnabled &&
+    (comment?.mode === "AUTO" || messenger?.mode === "AUTO"),
+  );
 
   async function toggle() {
     if (!data?.adviceRuntimeEnabled || !comment || !messenger || busy) return;
@@ -123,25 +127,34 @@ function ChannelModesSection() {
               className={styles.replySwitch}
               onClick={toggle}
             >
-              <span aria-live="polite">{busy ? "Đang lưu…" : enabled ? "Bật" : "Tắt"}</span>
+              <span aria-live="polite">
+                {busy ? "Đang lưu…" : enabled ? "Bật" : "Tắt"}
+              </span>
               <span className={styles.track} aria-hidden="true" />
             </button>
           )}
         </div>
-        <p id="reply-scope">Áp dụng cho bình luận Facebook và tin nhắn Messenger.</p>
+        <p id="reply-scope">
+          Áp dụng cho bình luận Facebook và tin nhắn Messenger.
+        </p>
         <Notice error={error || loadError} message="" />
         {!admin ? (
-          <p className="notice info">Chỉ quản trị viên được thay đổi chế độ trả lời.</p>
+          <p className="notice info">
+            Chỉ quản trị viên được thay đổi chế độ trả lời.
+          </p>
         ) : loading ? (
           <p>Đang tải cấu hình…</p>
         ) : loadError || !data || !comment || !messenger ? (
-          <button type="button" className={styles.link} onClick={refresh}>Thử lại</button>
+          <button type="button" className={styles.link} onClick={refresh}>
+            Thử lại
+          </button>
         ) : !data.adviceRuntimeEnabled ? (
           <p className="notice warn">Máy chủ đang tắt xử lý AI.</p>
         ) : comment.mode !== messenger.mode || comment.mode === "SEMI_AUTO" ? (
           <p className="notice info">
-            Bình luận đang ở chế độ “{modeLabel[comment.mode]}”, Messenger ở chế độ
-            “{modeLabel[messenger.mode]}”. Gạt để {enabled ? "tắt" : "bật"} cả hai kênh.
+            Bình luận đang ở chế độ “{modeLabel[comment.mode]}”, Messenger ở chế
+            độ “{modeLabel[messenger.mode]}”. Gạt để {enabled ? "tắt" : "bật"}{" "}
+            cả hai kênh.
           </p>
         ) : null}
       </section>
@@ -169,6 +182,50 @@ function ChannelModesSection() {
   );
 }
 
+type RuleSource = {
+  id: string;
+  title: string;
+  kind: "FAQ" | "UPLOAD";
+  activeVersionId: string | null;
+  archivedAt: string | null;
+};
+type SourcePage = { items: RuleSource[]; nextCursor: string | null };
+
+function sourceName(source: RuleSource) {
+  return source.kind === "UPLOAD"
+    ? displayFileName(source.title)
+    : source.title;
+}
+
+function ruleSourceName(id: string, sources: RuleSource[]) {
+  const source = sources.find((item) => item.id === id);
+  return source ? sourceName(source) : "Nguồn đã liên kết";
+}
+
+function RuleDescription({
+  rule,
+  sources,
+}: {
+  rule: Pick<
+    KeywordRule,
+    "matchType" | "priority" | "replyText" | "sourceDocId"
+  >;
+  sources: RuleSource[];
+}) {
+  return (
+    <>
+      <p className="hint">
+        {rule.matchType === "WORD" ? "Khớp từ" : "Khớp cụm"} · Ưu tiên{" "}
+        {rule.priority}
+      </p>
+      {rule.sourceDocId && (
+        <p className="hint">{ruleSourceName(rule.sourceDocId, sources)}</p>
+      )}
+      {rule.replyText && <p className={view.reply}>{rule.replyText}</p>}
+    </>
+  );
+}
+
 function KeywordRulesSection() {
   const user = useAuth();
   const admin = user?.role === "ADMIN";
@@ -178,10 +235,43 @@ function KeywordRulesSection() {
     loading,
     refresh,
   } = useResource<KeywordRule[]>("/keyword-rules");
+  const documents = useResource<SourcePage>("/knowledge/documents?limit=100");
+  const sources = documents.data?.items ?? [];
+  const available = sources.filter(
+    (source) => source.activeVersionId && !source.archivedAt,
+  );
   const [editing, setEditing] = useState<KeywordRule | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  async function loadMore() {
+    const page = documents.data;
+    if (!page?.nextCursor || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const more = await api<SourcePage>(
+        `/knowledge/documents?limit=100&cursor=${encodeURIComponent(page.nextCursor)}`,
+      );
+      documents.setData({ ...more, items: [...page.items, ...more.items] });
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function edit(rule: KeywordRule | null) {
+    setEditing(rule);
+    setEditorOpen(true);
+    setError("");
+    setNotice("");
+    requestAnimationFrame(() =>
+      document.getElementById("rule-keyword")?.focus(),
+    );
+  }
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -197,7 +287,7 @@ function KeywordRulesSection() {
       sourceDocId: String(f.get("sourceDocId") || "").trim(),
     };
     if (!body.replyText && !body.sourceDocId) {
-      setError("Luật phải có câu trả lời hoặc nguồn FAQ tham chiếu.");
+      setError("Nhập câu trả lời hoặc chọn một nguồn đã duyệt.");
       return;
     }
     setBusy(true);
@@ -215,6 +305,7 @@ function KeywordRulesSection() {
         setNotice("Đã thêm luật từ khóa mới.");
         form.reset();
       }
+      setEditorOpen(false);
       setEditing(null);
       refresh();
     } catch (err) {
@@ -265,217 +356,252 @@ function KeywordRulesSection() {
   }
 
   return (
-    <section className="card">
-      <h2>Luật từ khóa</h2>
-      <p className="hint">
-        Luật tìm câu trả lời hoặc nguồn FAQ phù hợp. Khi so khớp, hệ thống bỏ
-        dấu và chuyển từ khóa thành chữ thường. Luật không tự gửi tin nhắn.
-      </p>
-      <Notice error={error || loadError} message={notice} />
-      <div className="row wrap mt mb">
-        <button
-          className="btn secondary"
-          type="button"
-          disabled={busy || !admin}
-          onClick={() => {
-            setEditing(null);
-            setError("");
-            setNotice("");
-          }}
-        >
-          Thêm luật mới
-        </button>
-        <button
-          className="btn secondary"
-          type="button"
-          disabled={busy}
-          onClick={refresh}
-        >
-          Tải lại
-        </button>
-      </div>
-      {loading ? (
-        <p>Đang tải danh sách luật…</p>
-      ) : !rules?.length ? (
-        <Empty>
-          Chưa có luật từ khóa. Hãy thêm luật đầu tiên bằng biểu mẫu bên dưới.
-        </Empty>
-      ) : (
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Từ khóa gốc</th>
-                <th>Kênh</th>
-                <th>Loại khớp</th>
-                <th>Ưu tiên</th>
-                <th>Câu trả lời / nguồn</th>
-                <th>Đang bật</th>
-                <th>Thao tác</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rules.map((rule) => (
-                <tr key={rule.id}>
-                  <td>{rule.keywordRaw}</td>
-                  <td>{channelLabel[rule.channel] || rule.channel}</td>
-                  <td>
-                    {rule.matchType === "WORD"
-                      ? "Khớp từ (WORD)"
-                      : "Khớp cụm (PHRASE)"}
-                  </td>
-                  <td>{rule.priority}</td>
-                  <td>
-                    {rule.replyText ||
-                      (rule.sourceDocId
-                        ? `Nguồn FAQ: ${rule.sourceDocId}`
-                        : "—")}
-                  </td>
-                  <td>
-                    <span className={rule.active ? "badge good" : "badge"}>
-                      {rule.active ? "Đang bật" : "Đã tắt"}
-                    </span>
-                  </td>
-                  <td>
-                    <div className="row wrap">
-                      <button
-                        className="btn secondary small"
-                        type="button"
-                        disabled={busy || !admin}
-                        onClick={() => {
-                          setEditing(rule);
-                          setError("");
-                          setNotice("");
-                        }}
-                      >
-                        Sửa
-                      </button>
-                      <button
-                        className="btn secondary small"
-                        type="button"
-                        disabled={busy || !admin}
-                        onClick={() => void toggle(rule)}
-                      >
-                        {rule.active ? "Tắt" : "Bật"}
-                      </button>
-                      <button
-                        className="btn danger small"
-                        type="button"
-                        disabled={busy || !admin}
-                        onClick={() => void remove(rule)}
-                      >
-                        Xóa
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <hr className="divider" />
-      <h3>{editing ? "Sửa luật từ khóa" : "Thêm luật từ khóa"}</h3>
-      <form key={editing?.id || "new"} onSubmit={submit}>
-        <fieldset disabled={busy || !admin} style={fieldsetStyle}>
-          <div className="field">
-            <label htmlFor="rule-keyword">Từ khóa gốc</label>
-            <input
-              id="rule-keyword"
-              name="keyword"
-              required
-              maxLength={100}
-              defaultValue={editing?.keywordRaw ?? ""}
-              placeholder="Ví dụ: giá cà phê sữa"
-            />
-          </div>
-          <div className="grid two">
-            <div className="field">
-              <label htmlFor="rule-channel">Kênh</label>
-              <select
-                id="rule-channel"
-                name="channel"
-                defaultValue={editing?.channel ?? "COMMENT"}
+    <div className={styles.split}>
+      <section className="card">
+        <div className="row between wrap mb">
+          <h2>
+            {editorOpen
+              ? editing
+                ? "Sửa luật từ khóa"
+                : "Thêm luật từ khóa"
+              : "Luật từ khóa"}
+          </h2>
+          {!editorOpen && (
+            <div className="row wrap">
+              <button
+                className="btn secondary small"
+                disabled={busy || loading}
+                onClick={() => {
+                  refresh();
+                  documents.refresh();
+                }}
               >
-                <option value="COMMENT">Bình luận</option>
-                <option value="MESSENGER">Messenger</option>
-              </select>
+                Tải lại
+              </button>
+              {admin && (
+                <button
+                  className="btn small"
+                  disabled={busy}
+                  onClick={() => edit(null)}
+                >
+                  Thêm luật mới
+                </button>
+              )}
             </div>
-            <div className="field">
-              <label htmlFor="rule-matchType">Loại khớp</label>
-              <select
-                id="rule-matchType"
-                name="matchType"
-                defaultValue={editing?.matchType ?? "PHRASE"}
-              >
-                <option value="PHRASE">Khớp cụm (PHRASE)</option>
-                <option value="WORD">Khớp từ (WORD)</option>
-              </select>
-            </div>
-          </div>
-          <div className="field">
-            <label htmlFor="rule-priority">
-              Độ ưu tiên (1 = cao nhất, tối đa 100)
-            </label>
-            <input
-              id="rule-priority"
-              name="priority"
-              type="number"
-              min={1}
-              max={100}
-              required
-              defaultValue={editing?.priority ?? 1}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="rule-replyText">Câu trả lời</label>
-            <textarea
-              id="rule-replyText"
-              name="replyText"
-              rows={3}
-              maxLength={2000}
-              defaultValue={editing?.replyText ?? ""}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="rule-sourceDocId">
-              Nguồn FAQ tham chiếu (ID tài liệu, không bắt buộc)
-            </label>
-            <input
-              id="rule-sourceDocId"
-              name="sourceDocId"
-              defaultValue={editing?.sourceDocId ?? ""}
-            />
-            <p className="hint">
-              Luật phải có câu trả lời hoặc nguồn FAQ tham chiếu.
-            </p>
-          </div>
-          {editing && (
-            <label className="mt">
-              <input
-                type="checkbox"
-                name="active"
-                defaultChecked={editing.active}
-              />{" "}
-              Đang bật
-            </label>
           )}
-          <button className="btn" type="submit">
-            {busy ? "Đang xử lý…" : editing ? "Lưu thay đổi" : "Thêm luật"}
-          </button>
-        </fieldset>
-        {!admin && (
-          <p className="hint mt">
-            Chỉ quản trị viên được thêm, sửa hoặc xóa luật từ khóa. Bạn đang ở
-            chế độ chỉ xem.
-          </p>
+        </div>
+        <Notice error={error || loadError} message={notice} />
+        {!editorOpen ? (
+          <>
+            <p className="hint mb">
+              Luật không phân biệt chữ hoa, chữ thường và dấu tiếng Việt.
+            </p>
+            {loading ? (
+              <p>Đang tải danh sách luật…</p>
+            ) : !rules?.length ? (
+              <Empty>Chưa có luật từ khóa.</Empty>
+            ) : (
+              <div className={view.rules}>
+                {rules.map((rule) => (
+                  <article key={rule.id} className={view.rule}>
+                    <div>
+                      <h3>
+                        {rule.keywordRaw}{" "}
+                        <span className={rule.active ? "badge good" : "badge"}>
+                          {rule.active ? "Đang bật" : "Đã tắt"}
+                        </span>
+                      </h3>
+                      <span className="muted compact">
+                        {channelLabel[rule.channel]}
+                      </span>
+                      <RuleDescription rule={rule} sources={sources} />
+                    </div>
+                    {admin && (
+                      <div className="row wrap">
+                        <button
+                          className="btn secondary small"
+                          disabled={busy}
+                          onClick={() => edit(rule)}
+                        >
+                          Sửa
+                        </button>
+                        <button
+                          className="btn secondary small"
+                          disabled={busy}
+                          onClick={() => void toggle(rule)}
+                        >
+                          {rule.active ? "Tắt" : "Bật"}
+                        </button>
+                        <button
+                          className="btn danger small"
+                          disabled={busy}
+                          onClick={() => void remove(rule)}
+                        >
+                          Xóa
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
+            {!admin && (
+              <p className="hint mt">
+                Chỉ quản trị viên được thay đổi luật từ khóa.
+              </p>
+            )}
+          </>
+        ) : (
+          <form key={editing?.id || "new"} onSubmit={submit}>
+            <fieldset disabled={busy || !admin} style={fieldsetStyle}>
+              <div className="field">
+                <label htmlFor="rule-keyword">Từ khóa gốc</label>
+                <input
+                  id="rule-keyword"
+                  name="keyword"
+                  required
+                  maxLength={100}
+                  defaultValue={editing?.keywordRaw ?? ""}
+                  placeholder="Ví dụ: giá cà phê sữa"
+                />
+              </div>
+              <div className="grid two">
+                <div className="field">
+                  <label htmlFor="rule-channel">Kênh</label>
+                  <select
+                    id="rule-channel"
+                    name="channel"
+                    defaultValue={editing?.channel ?? "COMMENT"}
+                  >
+                    <option value="COMMENT">Bình luận</option>
+                    <option value="MESSENGER">Messenger</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="rule-matchType">Loại khớp</label>
+                  <select
+                    id="rule-matchType"
+                    name="matchType"
+                    defaultValue={editing?.matchType ?? "PHRASE"}
+                  >
+                    <option value="PHRASE">Khớp cụm</option>
+                    <option value="WORD">Khớp từ</option>
+                  </select>
+                </div>
+              </div>
+              <div className="field">
+                <label htmlFor="rule-priority">
+                  Độ ưu tiên từ 1 đến 100 (1 cao nhất)
+                </label>
+                <input
+                  id="rule-priority"
+                  name="priority"
+                  type="number"
+                  min={1}
+                  max={100}
+                  required
+                  defaultValue={editing?.priority ?? 1}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="rule-replyText">Câu trả lời</label>
+                <textarea
+                  id="rule-replyText"
+                  name="replyText"
+                  rows={3}
+                  maxLength={2000}
+                  defaultValue={editing?.replyText ?? ""}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="rule-sourceDocId">Nguồn đã duyệt</label>
+                <select
+                  id="rule-sourceDocId"
+                  name="sourceDocId"
+                  defaultValue={editing?.sourceDocId ?? ""}
+                >
+                  <option value="">
+                    {documents.loading ? "Đang tải nguồn…" : "Không dùng nguồn"}
+                  </option>
+                  {editing?.sourceDocId &&
+                    !available.some(
+                      (source) => source.id === editing.sourceDocId,
+                    ) && (
+                      <option value={editing.sourceDocId}>
+                        Giữ nguyên nguồn đã liên kết
+                      </option>
+                    )}
+                  {available.map((source) => {
+                    const name = sourceName(source);
+                    return (
+                      <option key={source.id} value={source.id}>
+                        {name.length > 48 ? name.slice(0, 45) + "…" : name}
+                      </option>
+                    );
+                  })}
+                </select>
+                {documents.data?.nextCursor && (
+                  <button
+                    type="button"
+                    className={styles.link}
+                    onClick={loadMore}
+                  >
+                    Tải thêm nguồn
+                  </button>
+                )}
+                {documents.error && (
+                  <button
+                    type="button"
+                    className={styles.link}
+                    onClick={documents.refresh}
+                  >
+                    Không tải được nguồn. Thử lại
+                  </button>
+                )}
+                <p className="hint">
+                  Nhập câu trả lời hoặc chọn một nguồn đã duyệt.
+                </p>
+              </div>
+              {editing && (
+                <label className="mt">
+                  <input
+                    type="checkbox"
+                    name="active"
+                    defaultChecked={editing.active}
+                  />{" "}
+                  Đang bật
+                </label>
+              )}
+              <div className="row wrap mt">
+                <button className="btn" type="submit">
+                  {busy
+                    ? "Đang xử lý…"
+                    : editing
+                      ? "Lưu thay đổi"
+                      : "Thêm luật"}
+                </button>
+                <button
+                  className="btn secondary"
+                  type="button"
+                  onClick={() => {
+                    setEditorOpen(false);
+                    setEditing(null);
+                    setError("");
+                  }}
+                >
+                  Hủy
+                </button>
+              </div>
+            </fieldset>
+          </form>
         )}
-      </form>
-    </section>
+      </section>
+      <DryRunSection sources={sources} />
+    </div>
   );
 }
 
-function DryRunSection() {
+function DryRunSection({ sources }: { sources: RuleSource[] }) {
   const [result, setResult] = useState<DryRunResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -504,9 +630,8 @@ function DryRunSection() {
   return (
     <section className="card">
       <h2>Thử luật</h2>
-      <p className="notice info">
-        Kết quả cho biết luật nào khớp với nội dung bạn nhập. Thao tác thử luật
-        không gửi tin nhắn.
+      <p className="hint mb">
+        Thử trên các luật đã lưu, không gửi tin nhắn cho khách.
       </p>
       <form onSubmit={run}>
         <fieldset disabled={busy} style={fieldsetStyle}>
@@ -550,47 +675,17 @@ function DryRunSection() {
               {decisionLabel[result.decision]}
             </span>
           </p>
-          <p className="hint">
-            Văn bản đã chuẩn hóa: “{result.normalizedText}”.{" "}
-            {result.decision === "MATCH"
-              ? "Sẽ dùng câu trả lời của luật ưu tiên cao nhất."
-              : result.decision === "CONFLICT"
-                ? "Các luật cùng ưu tiên nhưng nội dung khác nhau — cần người duyệt chọn."
-                : "Không có luật nào khớp; nội dung sẽ không được tự động trả lời."}
-          </p>
-          {!result.matches.length ? (
-            <Empty>Không có luật nào khớp.</Empty>
-          ) : (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Từ khóa</th>
-                    <th>Loại khớp</th>
-                    <th>Ưu tiên</th>
-                    <th>Câu trả lời / nguồn</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.matches.map((m) => (
-                    <tr key={m.ruleId}>
-                      <td>{m.keyword}</td>
-                      <td>
-                        {m.matchType === "WORD"
-                          ? "Khớp từ (WORD)"
-                          : "Khớp cụm (PHRASE)"}
-                      </td>
-                      <td>{m.priority}</td>
-                      <td>
-                        {m.replyText ||
-                          (m.sourceDocId ? `Nguồn FAQ: ${m.sourceDocId}` : "—")}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+          {result.decision === "CONFLICT" && (
+            <p className="hint">
+              Các luật cùng ưu tiên cho kết quả khác nhau. Cần người duyệt chọn.
+            </p>
           )}
+          {result.matches.map((match) => (
+            <div key={match.ruleId} className="comment">
+              <strong>{match.keyword}</strong>
+              <RuleDescription rule={match} sources={sources} />
+            </div>
+          ))}
         </div>
       )}
     </section>
@@ -638,14 +733,18 @@ function GreetingTemplatesSection() {
     <section className="card">
       <h2>Mẫu lời chào tự động</h2>
       <p className="hint">
-        Dùng mẫu cố định để trả lời bình luận và chào khách nhắn Messenger (tối
-        đa một lời chào/người/60 phút). Biến {"{name}"} được thay bằng tên
-        Facebook; thiếu tên sẽ dùng “bạn”. Messenger cần quyền pages_messaging.
-        Cấu hình này chung với mục Kết nối Facebook tại trang Cài đặt.
+        Mẫu áp dụng cho nội dung mới khi bật chế độ tự động có điều kiện. Dùng{" "}
+        {"{name}"} để chèn tên khách. Nếu thiếu tên, hệ thống sẽ dùng “bạn”.
       </p>
       <Notice error={error || loadError} message={notice} />
-      {admin && loading ? (
+      {!admin ? (
+        <p className="hint">Chỉ quản trị viên được thiết lập lời chào.</p>
+      ) : loading ? (
         <p>Đang tải cấu hình lời chào…</p>
+      ) : loadError ? (
+        <button type="button" className={styles.link} onClick={refresh}>
+          Thử lại
+        </button>
       ) : (
         <form key={data?.version || "new"} onSubmit={submit}>
           <fieldset disabled={busy || !admin} style={fieldsetStyle}>
@@ -668,6 +767,10 @@ function GreetingTemplatesSection() {
                 defaultValue={data?.commentTemplate ?? ""}
                 placeholder="Chào {name}! Chúng mình có thể giúp gì cho bạn?"
               />
+              <p className="hint">
+                Mẫu được gửi công khai ngay dưới bình luận, không chờ AI phân
+                tích.
+              </p>
             </div>
             <label className="mt">
               <input
@@ -688,6 +791,10 @@ function GreetingTemplatesSection() {
                 defaultValue={data?.messengerTemplate ?? ""}
                 placeholder="Chào {name}! Bạn cứ gửi câu hỏi tại đây nhé."
               />
+              <p className="hint">
+                Chỉ gửi khi khách chủ động nhắn, tối đa một lời chào mỗi người
+                trong 60 phút.
+              </p>
             </div>
             <label className="mt">
               <input type="checkbox" name="confirmAutomatic" /> Tôi đã xem các
@@ -697,12 +804,6 @@ function GreetingTemplatesSection() {
               {busy ? "Đang lưu…" : "Lưu mẫu và trạng thái"}
             </button>
           </fieldset>
-          {!admin && (
-            <p className="hint mt">
-              Chỉ quản trị viên được cấu hình lời chào tự động. Bạn đang ở chế
-              độ chỉ xem.
-            </p>
-          )}
         </form>
       )}
     </section>
@@ -830,18 +931,30 @@ const sections = [
   {
     id: "rules",
     label: "Luật từ khóa",
-    content: (
-      <div className={styles.split}>
-        <KeywordRulesSection />
-        <DryRunSection />
-      </div>
-    ),
+    content: <KeywordRulesSection />,
   },
   { id: "greetings", label: "Lời chào", content: <GreetingTemplatesSection /> },
 ];
 
+function watchSection(update: () => void) {
+  window.addEventListener("hashchange", update);
+  return () => window.removeEventListener("hashchange", update);
+}
+
+function sectionFromHash() {
+  return (
+    sections.find(({ id }) => location.hash === "#" + id)?.id ?? "channels"
+  );
+}
+
 export default function AutomationSettingsPage() {
-  const [active, setActive] = useState("channels");
+  const active = useSyncExternalStore(
+    watchSection,
+    sectionFromHash,
+    () => "channels",
+  );
+  const [opened, setOpened] = useState<string[]>([]);
+  if (!opened.includes(active)) setOpened([...opened, active]);
   return (
     <>
       <PageTitle
@@ -856,7 +969,9 @@ export default function AutomationSettingsPage() {
             aria-controls={`automation-${id}`}
             aria-pressed={id === active}
             className={id === active ? "active" : ""}
-            onClick={() => setActive(id)}
+            onClick={() => {
+              window.location.hash = id;
+            }}
           >
             {label}
           </button>
@@ -865,7 +980,7 @@ export default function AutomationSettingsPage() {
       {/* Keep forms mounted so switching sections preserves unsaved input. */}
       {sections.map(({ id, content }) => (
         <div key={id} id={`automation-${id}`} hidden={id !== active}>
-          {content}
+          {opened.includes(id) && content}
         </div>
       ))}
     </>

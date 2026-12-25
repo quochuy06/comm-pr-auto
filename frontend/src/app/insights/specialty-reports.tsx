@@ -3,122 +3,426 @@ import { VideoMetrics, type VideoResult } from "./video-metrics";
 import { useState } from "react";
 import { useResource, send, errorMessage } from "@/lib/api";
 import { useAuth } from "@/components/shell";
-import { Badge, Empty, Notice, dateTime } from "@/components/ui";
+import { Notice, label } from "@/components/ui";
+import {
+  CreateButton,
+  ReportDates,
+  ReportList,
+  reportPeriod,
+} from "./report-list";
+import styles from "./reports.module.css";
 
 type Rate = { numerator: number; denominator: number; percent: number | null };
-type Measurement = { received: number; sent: number; deliveryRate: Rate; failureRate: Rate; handoverRate: Rate;
-  automaticShareOfSent: Rate; reviewedShareOfSent: Rate;
-  responseTime: { averageSeconds: number | null; sampleCount: number }; counts: Record<string, number> };
-type ReplyResult = { overall: Measurement; channels: (Measurement & { channel: string; modes: (Measurement & { mode: string })[] })[];
-  definitions: Record<string, string> };
-type GapResult = { total: number; groups: { channel: string; ruleId: string | null; reason: string; count: number; share: Rate }[];
-  suggestions: { channel: string; reason: string; count: number; question: string }[]; definitions: string };
-type Report = { id: string; kind: string; status: string; createdAt: string; job?: { error: string | null };
-  input: { period: { from: string; to: string }; channel?: string; capturedAt: string };
-  result: (ReplyResult | GapResult | VideoResult) | null };
-type Uncertain = { id: string; type: string };
-const channelLabels: Record<string, string> = { ALL: "Tất cả", COMMENT: "Bình luận", MESSENGER: "Messenger" };
-const outcomeLabels: Record<string, string> = {
-  KEYWORD_CONFLICT: "Xung đột luật", KNOWLEDGE_CONFLICT: "Nguồn mâu thuẫn", MISSING_APPROVED_SOURCES: "Thiếu nguồn đã duyệt",
-  AI_NOT_PASSED: "AI chưa đạt", SENT: "Đã gửi", UNCERTAIN: "Chưa rõ kết quả gửi", FAILED: "Gửi thất bại",
-  SKIPPED: "Bỏ qua", REJECTED: "Từ chối", NEEDS_HUMAN: "Cần người xử lý", PENDING_APPROVAL: "Chờ duyệt", PROCESSING: "Đang xử lý",
+type Measurement = {
+  received: number;
+  sent: number;
+  deliveryRate: Rate;
+  failureRate: Rate;
+  handoverRate: Rate;
+  automaticShareOfSent: Rate;
+  reviewedShareOfSent: Rate;
+  responseTime: { averageSeconds: number | null; sampleCount: number };
+  counts: Record<string, number>;
 };
-const sendTypes: Record<string, string> = { POST: "Bài viết", PR: "Comment PR", REPLY: "Phản hồi bình luận", ADVICE: "Tư vấn", GREETING: "Lời chào Messenger" };
-const percentage = (rate: Rate) => rate.percent === null ? "Chưa đủ dữ liệu" : `${rate.percent}% (${rate.numerator}/${rate.denominator})`;
+type ReplyResult = {
+  overall: Measurement;
+  channels: (Measurement & {
+    channel: string;
+    modes: (Measurement & { mode: string })[];
+  })[];
+  definitions: Record<string, string>;
+};
+type GapResult = {
+  total: number;
+  groups: {
+    channel: string;
+    ruleId: string | null;
+    reason: string;
+    count: number;
+    share: Rate;
+  }[];
+  suggestions: {
+    channel: string;
+    reason: string;
+    count: number;
+    question: string;
+  }[];
+  definitions: string;
+};
+type Report = {
+  id: string;
+  kind: string;
+  status: string;
+  createdAt: string;
+  job?: { error: string | null };
+  input: {
+    period: { from: string; to: string };
+    channel?: string;
+    capturedAt: string;
+  };
+  result: (ReplyResult | GapResult | VideoResult) | null;
+};
+type Uncertain = { id: string; type: string };
+const channelLabels: Record<string, string> = {
+  ALL: "Tất cả",
+  COMMENT: "Bình luận",
+  MESSENGER: "Messenger",
+};
+const outcomeLabels: Record<string, string> = {
+  KEYWORD_CONFLICT: "Xung đột luật",
+  KNOWLEDGE_CONFLICT: "Nguồn mâu thuẫn",
+  MISSING_APPROVED_SOURCES: "Thiếu nguồn đã duyệt",
+  AI_NOT_PASSED: "AI chưa đạt",
+  SENT: "Đã gửi",
+  UNCERTAIN: "Chưa rõ kết quả gửi",
+  FAILED: "Gửi thất bại",
+  SKIPPED: "Bỏ qua",
+  REJECTED: "Từ chối",
+  NEEDS_HUMAN: "Cần người xử lý",
+  PENDING_APPROVAL: "Chờ duyệt",
+  PROCESSING: "Đang xử lý",
+};
+const sendTypes: Record<string, string> = {
+  POST: "Bài viết",
+  PR: "Bình luận PR",
+  REPLY: "Phản hồi bình luận",
+  ADVICE: "Tư vấn",
+  GREETING: "Lời chào Messenger",
+};
+const percentage = (rate: Rate) =>
+  rate.percent === null
+    ? "Chưa đủ dữ liệu"
+    : `${rate.percent}% (${rate.numerator}/${rate.denominator})`;
 function ReplyMetrics({ result }: { result: ReplyResult }) {
-  return <>
-    <div className="grid two">
-      <div className="comment">Đã nhận<strong className="block">{result.overall.received}</strong></div>
-      <div className="comment">Đã gửi<strong className="block">{result.overall.sent}</strong></div>
-      <div className="comment">Tỷ lệ gửi<strong className="block">{percentage(result.overall.deliveryRate)}</strong></div>
-      <div className="comment">Thời gian phản hồi trung bình<strong className="block">{result.overall.responseTime.averageSeconds === null ? "Chưa đủ dữ liệu" : `${result.overall.responseTime.averageSeconds} giây`}</strong><small>{result.overall.responseTime.sampleCount} mẫu thời gian</small></div>
-    </div>
-    {result.channels.map(row => <div className="comment" key={row.channel}>
-      <h4>{channelLabels[row.channel]}</h4>
-      <p>Thất bại {percentage(row.failureRate)} · Chuyển người {percentage(row.handoverRate)}</p>
-      <p>Tự động trong số đã gửi {percentage(row.automaticShareOfSent)} · Qua duyệt {percentage(row.reviewedShareOfSent)}</p>
-      <p>Chờ duyệt {row.counts.PENDING_REVIEW} · Chưa rõ kết quả {row.counts.UNCERTAIN} · Đang xếp hàng {row.counts.QUEUED}</p>
-      {row.modes.map(mode => <p key={mode.mode}>{mode.mode} · Đã nhận {mode.received} · Đã gửi {mode.sent} · Tỷ lệ gửi {percentage(mode.deliveryRate)}</p>)}
-    </div>)}
-    {Object.values(result.definitions).map(definition => <p className="hint" key={definition}>{definition}</p>)}
-  </>;
+  return (
+    <>
+      <div className="grid two">
+        <div className="comment">
+          Đã nhận<strong className="block">{result.overall.received}</strong>
+        </div>
+        <div className="comment">
+          Đã gửi<strong className="block">{result.overall.sent}</strong>
+        </div>
+        <div className="comment">
+          Tỷ lệ gửi
+          <strong className="block">
+            {percentage(result.overall.deliveryRate)}
+          </strong>
+        </div>
+        <div className="comment">
+          Thời gian phản hồi trung bình
+          <strong className="block">
+            {result.overall.responseTime.averageSeconds === null
+              ? "Chưa đủ dữ liệu"
+              : `${result.overall.responseTime.averageSeconds} giây`}
+          </strong>
+          <small>{result.overall.responseTime.sampleCount} mẫu thời gian</small>
+        </div>
+      </div>
+      {result.channels.map((row) => (
+        <div className="comment" key={row.channel}>
+          <h4>{channelLabels[row.channel]}</h4>
+          <p>
+            Thất bại {percentage(row.failureRate)} · Chuyển người{" "}
+            {percentage(row.handoverRate)}
+          </p>
+          <p>
+            Tự động trong số đã gửi {percentage(row.automaticShareOfSent)} · Qua
+            duyệt {percentage(row.reviewedShareOfSent)}
+          </p>
+          <p>
+            Chờ duyệt {row.counts.PENDING_REVIEW} · Chưa rõ kết quả{" "}
+            {row.counts.UNCERTAIN} · Đang xếp hàng {row.counts.QUEUED}
+          </p>
+          {row.modes.map((mode) => (
+            <p key={mode.mode}>
+              {label(mode.mode)} · Đã nhận {mode.received} · Đã gửi {mode.sent}{" "}
+              · Tỷ lệ gửi {percentage(mode.deliveryRate)}
+            </p>
+          ))}
+        </div>
+      ))}
+      <details>
+        <summary>Cách tính và phạm vi số liệu</summary>
+        <p>
+          Chỉ tính yêu cầu tư vấn nhận trong kỳ của trang, không gồm lời chào
+          mẫu. Mỗi yêu cầu được ghi nhận một lần theo trạng thái lúc lập báo
+          cáo.
+        </p>
+        <p>
+          Tỷ lệ gửi, thất bại và chuyển người tính trên tổng yêu cầu. Tỷ lệ tự
+          động và qua duyệt tính trên số phản hồi đã gửi.
+        </p>
+        <p>
+          Thời gian phản hồi tính từ khi nhận đến lúc bắt đầu lần gửi thành
+          công, chỉ tính các mẫu đủ cả hai mốc thời gian.
+        </p>
+      </details>
+    </>
+  );
 }
 function GapMetrics({ result }: { result: GapResult }) {
-  return <>
-    <p>{result.total} tác vụ trong mẫu.</p>
-    {result.groups.map(row => <div className="comment" key={`${row.channel}:${row.ruleId}:${row.reason}`}>
-      <strong>{channelLabels[row.channel]} · {outcomeLabels[row.reason] || row.reason}</strong>
-      <p>{row.count} tác vụ · {percentage(row.share)}</p>
-      {row.ruleId && <small>Luật tại thời điểm định tuyến {row.ruleId}</small>}
-    </div>)}
-    {!!result.suggestions.length && <h4>Đề xuất FAQ nháp cần bổ sung nguồn</h4>}
-    {result.suggestions.map((item, index) => <div className="comment" key={index}>
-      <strong>{channelLabels[item.channel]} · {outcomeLabels[item.reason]}</strong><p>{item.question}</p><small>{item.count} tác vụ liên quan</small>
-    </div>)}
-    <p className="hint">{result.definitions}</p>
-  </>;
+  // Group by the customer-facing outcome. The export retains the individual rules.
+  const groups = new Map<
+    string,
+    { channel: string; reason: string; count: number }
+  >();
+  for (const row of result.groups) {
+    const key = row.channel + "/" + row.reason;
+    groups.set(key, {
+      channel: row.channel,
+      reason: row.reason,
+      count: (groups.get(key)?.count ?? 0) + row.count,
+    });
+  }
+  return (
+    <>
+      <p>{result.total} yêu cầu tư vấn trong kỳ.</p>
+      {Array.from(groups, ([key, { channel, reason, count }]) => (
+        <div className="comment" key={key}>
+          <strong>
+            {channelLabels[channel]} · {outcomeLabels[reason] ?? "Kết quả khác"}
+          </strong>
+          <p>
+            {count} yêu cầu ·{" "}
+            {percentage({
+              numerator: count,
+              denominator: result.total,
+              percent: result.total
+                ? Math.round((count / result.total) * 10000) / 100
+                : null,
+            })}
+          </p>
+        </div>
+      ))}
+      {!!result.suggestions.length && <h4>Gợi ý câu hỏi cần bổ sung nguồn</h4>}
+      {result.suggestions.map((item, index) => (
+        <div className="comment" key={index}>
+          <strong>
+            {channelLabels[item.channel]} · {outcomeLabels[item.reason]}
+          </strong>
+          <p>{item.question}</p>
+          <small>{item.count} yêu cầu liên quan</small>
+        </div>
+      ))}
+      <details>
+        <summary>Cách tính và phạm vi số liệu</summary>
+        <p>
+          Mỗi yêu cầu được tính một lần theo kênh và kết quả tại thời điểm ghi
+          nhận. Tải số liệu để xem chi tiết theo từng luật.
+        </p>
+        <p>
+          Gợi ý câu hỏi cần được biên tập và bổ sung nguồn trước khi sử dụng.
+        </p>
+      </details>
+    </>
+  );
 }
-export default function SpecialtyReports() {
-  const user = useAuth();
-  const editor = user?.role === "ADMIN" || user?.role === "EDITOR";
-  const [kind, setKind] = useState("reply-effectiveness");
+
+const kinds: Record<string, string> = {
+  "reply-effectiveness": "Hiệu quả phản hồi",
+  "knowledge-gaps": "Hiệu quả luật và khoảng trống tri thức",
+  "video-effectiveness": "Hiệu quả video",
+};
+
+function SpecialtyDetail({
+  report,
+  editor,
+  refresh,
+}: {
+  report: Report;
+  editor: boolean;
+  refresh: () => void;
+}) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function retry() {
+    setBusy(true);
+    setError("");
+    try {
+      await send(`/specialty-reports/${report.id}/retry`);
+      refresh();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <Notice error={error || report.job?.error || ""} />
+      {report.result &&
+        (report.kind === "video-effectiveness" ? (
+          <VideoMetrics result={report.result as VideoResult} />
+        ) : report.kind === "reply-effectiveness" ? (
+          <ReplyMetrics result={report.result as ReplyResult} />
+        ) : (
+          <GapMetrics result={report.result as GapResult} />
+        ))}
+      {report.status === "COMPLETED" && (
+        <a
+          className="btn secondary mt"
+          href={`/api/specialty-reports/${report.id}/csv`}
+        >
+          Tải số liệu CSV
+        </a>
+      )}
+      {report.status === "FAILED" && editor && (
+        <button className="btn secondary" disabled={busy} onClick={retry}>
+          {busy ? "Đang gửi…" : "Thử lại báo cáo"}
+        </button>
+      )}
+    </>
+  );
+}
+
+function SpecialtyList({ kind, editor }: { kind: string; editor: boolean }) {
+  const reports = useResource<Report[]>(
+    `/specialty-reports?kind=${kind}`,
+    5000,
+  );
+  const [message, setMessage] = useState("");
   const video = kind === "video-effectiveness";
-  const [channel, setChannel] = useState("ALL");
+  return (
+    <div>
+      <Notice message={message} />
+      <ReportList
+        title={kinds[kind]}
+        empty="Chưa có báo cáo loại này."
+        resources={reports}
+        describe={(report) =>
+          video
+            ? "Video Studio và Facebook Reels"
+            : (channelLabels[report.input.channel ?? "ALL"] || "Các kênh") +
+              " · " +
+              kinds[kind]
+        }
+        detail={(report) => (
+          <SpecialtyDetail
+            report={report}
+            editor={editor}
+            refresh={reports.refresh}
+          />
+        )}
+        action={
+          editor && (
+            <CreateButton
+              title="Tạo báo cáo chuyên đề"
+              onSuccess={() => {
+                reports.refresh();
+                setMessage("Đã yêu cầu tạo báo cáo chuyên đề.");
+              }}
+              request={(form) => ({
+                path:
+                  kind === "knowledge-gaps"
+                    ? "/knowledge-gap-reports"
+                    : `/${kind}-reports`,
+                body: {
+                  ...reportPeriod(form),
+                  ...(!video && { channel: form.get("channel") }),
+                },
+              })}
+            >
+              <p className="muted">{kinds[kind]}</p>
+              {!video && (
+                <div className="field">
+                  <label htmlFor="specialty-channel">Kênh</label>
+                  <select name="channel" id="specialty-channel">
+                    {Object.entries(channelLabels).map(([value, name]) => (
+                      <option key={value} value={value}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <ReportDates prefix="specialty" />
+            </CreateButton>
+          )
+        }
+      />
+    </div>
+  );
+}
+
+function Reconciliation() {
+  const uncertain = useResource<Uncertain[]>("/reconciliation", 15000);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const reports = useResource<Report[]>(`/specialty-reports?kind=${kind}`, 5000);
-  const uncertain = useResource<Uncertain[]>(user?.role === "ADMIN" ? "/reconciliation" : null, 15000);
-  async function action(path: string, body: unknown = {}) {
-    setBusy(true); setError(""); setMessage("");
+  async function check(item: Uncertain) {
+    setBusy(true);
+    setError("");
+    setMessage("");
     try {
-      const result = await send<{ status?: string }>(path, "POST", body);
-      setMessage(result?.status === "CONFIRMED" ? "Đã xác minh kết quả gửi." : result?.status === "NEEDS_HUMAN" ? "Chưa đủ bằng chứng. Cần kiểm tra trên Page hoặc hộp thư." : result?.status === "SERVICE_ERROR" ? "Chưa đọc được Facebook. Hãy kiểm tra kết nối rồi thử lại." : "Đã ghi nhận yêu cầu.");
-      reports.refresh(); uncertain.refresh();
-    } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+      const result = await send<{ status?: string }>(
+        "/reconciliation/check",
+        "POST",
+        item,
+      );
+      setMessage(
+        result?.status === "CONFIRMED"
+          ? "Đã xác minh kết quả gửi."
+          : result?.status === "NEEDS_HUMAN"
+            ? "Chưa đủ bằng chứng. Cần kiểm tra trên trang hoặc hộp thư."
+            : result?.status === "SERVICE_ERROR"
+              ? "Chưa đọc được Facebook. Hãy kiểm tra kết nối rồi thử lại."
+              : "Đã ghi nhận yêu cầu.",
+      );
+      uncertain.refresh();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
   }
-  return <section className="stack mt" aria-labelledby="specialty-heading">
-    <h2 id="specialty-heading">Báo cáo chuyên đề</h2>
-    <Notice error={error || reports.error || uncertain.error} message={message} />
-    <div className="card">
-      <div className="field"><label htmlFor="specialty-kind">Loại báo cáo</label><select id="specialty-kind" value={kind} onChange={event => setKind(event.target.value)}>
-        <option value="reply-effectiveness">Hiệu quả phản hồi</option><option value="knowledge-gaps">Hiệu quả luật và khoảng trống tri thức</option>
-        <option value="video-effectiveness">Hiệu quả video</option>
-      </select></div>
-      {editor && <form onSubmit={event => {
-        event.preventDefault(); const form = new FormData(event.currentTarget);
-        void action(kind === "knowledge-gaps" ? "/knowledge-gap-reports" : `/${kind}-reports`, {
-          from: `${form.get("from")}:00+07:00`, to: `${form.get("to")}:00+07:00`, ...(!video && { channel }),
-        });
-      }}>
-        <div className="grid two">
-          <div className="field"><label htmlFor="specialty-from">Từ thời điểm, giờ Việt Nam (bao gồm)</label><input id="specialty-from" name="from" type="datetime-local" required /></div>
-          <div className="field"><label htmlFor="specialty-to">Đến thời điểm, giờ Việt Nam (không bao gồm)</label><input id="specialty-to" name="to" type="datetime-local" required /></div>
+  if (!uncertain.data?.length && !uncertain.error && !message && !error)
+    return null;
+  return (
+    <section className="card">
+      <h2>Lượt gửi cần đối soát</h2>
+      <Notice error={error || uncertain.error} message={message} />
+      {uncertain.data?.map((item) => (
+        <div className="row between wrap comment" key={item.type + item.id}>
+          <strong>{sendTypes[item.type]}</strong>
+          <button
+            className="btn secondary small"
+            disabled={busy}
+            onClick={() => check(item)}
+          >
+            Kiểm tra bằng chứng trên Facebook
+          </button>
         </div>
-        {video ? <p className="hint">Tổng hợp tác vụ Video Studio và lịch Facebook Reels trong kỳ.</p> : <div className="field"><label htmlFor="specialty-channel">Kênh</label><select id="specialty-channel" value={channel} onChange={event => setChannel(event.target.value)}>
-          {Object.entries(channelLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select></div>}
-        <button className="btn" disabled={busy}>Tạo báo cáo chuyên đề</button>
-      </form>}
+      ))}
+    </section>
+  );
+}
+
+export default function SpecialtyReports() {
+  const user = useAuth();
+  const [kind, setKind] = useState("reply-effectiveness");
+  return (
+    <div className="stack">
+      <div className={styles.kind}>
+        <label htmlFor="specialty-kind">Loại báo cáo</label>
+        <select
+          id="specialty-kind"
+          value={kind}
+          onChange={(event) => setKind(event.target.value)}
+        >
+          {Object.entries(kinds).map(([value, name]) => (
+            <option key={value} value={value}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <SpecialtyList
+        kind={kind}
+        key={kind}
+        editor={user?.role === "ADMIN" || user?.role === "EDITOR"}
+      />
+      {user?.role === "ADMIN" && <Reconciliation />}
     </div>
-    {reports.loading && <Empty>Đang tải báo cáo…</Empty>}
-    {!reports.loading && !reports.data?.some(report => report.kind === kind) && <Empty>Chưa có báo cáo loại này.</Empty>}
-    {reports.data?.filter(report => report.kind === kind).map(report => <article className="card" key={report.id}>
-      <div className="row between wrap"><h3>{video ? "Hiệu quả video" : <>{channelLabels[report.input.channel ?? "ALL"]} · {kind === "reply-effectiveness" ? "Hiệu quả phản hồi" : "Hiệu quả luật và tri thức"}</>}</h3><Badge value={report.status} /></div>
-      <p>{dateTime(report.input.period.from)} → {dateTime(report.input.period.to)}</p>
-      <p className="muted">{video ? "Video Studio và Facebook" : "Nguồn nhật ký tư vấn"} · Chụp dữ liệu {dateTime(report.input.capturedAt)}</p>
-      {report.job?.error && <p className="notice error">{report.job.error}</p>}
-      {report.result && (video ? <VideoMetrics result={report.result as VideoResult} /> : report.kind === "reply-effectiveness" ? <ReplyMetrics result={report.result as ReplyResult} /> : <GapMetrics result={report.result as GapResult} />)}
-      {report.status === "COMPLETED" && <a className="btn secondary small" href={`/api/specialty-reports/${report.id}/csv`}>Tải CSV</a>}
-      {report.status === "FAILED" && editor && <button className="btn secondary small" disabled={busy} onClick={() => void action(`/specialty-reports/${report.id}/retry`)}>Thử lại báo cáo</button>}
-    </article>)}
-    {user?.role === "ADMIN" && <div className="card">
-      <h3>Lượt gửi cần đối soát</h3>
-      {uncertain.loading ? <Empty>Đang tải lượt gửi…</Empty> : !uncertain.data?.length && <Empty>Không có lượt gửi chưa rõ kết quả.</Empty>}
-      {uncertain.data?.map(item => <div className="comment" key={`${item.type}:${item.id}`}>
-        <strong>{sendTypes[item.type]}</strong><p className="hint">{item.id}</p>
-        <button className="btn secondary small" disabled={busy} onClick={() => void action("/reconciliation/check", item)}>Kiểm tra bằng chứng trên Facebook</button>
-      </div>)}
-    </div>}
-  </section>;
+  );
 }

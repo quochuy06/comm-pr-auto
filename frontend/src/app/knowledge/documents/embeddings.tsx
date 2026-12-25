@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
+import { displayFileName, fileSearchKey, searchKey } from "@/lib/presentation";
 import { useAuth } from "@/components/shell";
 import { Empty, Notice } from "@/components/ui";
 import { errorMessage, send, useResource } from "@/lib/api";
@@ -31,12 +32,17 @@ export function useEmbeddings() {
   const { data, error, refresh } = resource;
 
   useEffect(() => {
-    if (error || !data?.items.some((item) => item.status === "PROCESSING")) return;
+    if (error || !data?.items.some((item) => item.status === "PROCESSING"))
+      return;
     const timer = setTimeout(refresh, 2000);
     return () => clearTimeout(timer);
   }, [data, error, refresh]);
 
   return resource;
+}
+
+function name(item: EmbeddingItem) {
+  return item.kind === "FAQ" ? item.title : displayFileName(item.title);
 }
 
 export function EmbeddingsSection({
@@ -46,13 +52,21 @@ export function EmbeddingsSection({
   refresh,
 }: ReturnType<typeof useEmbeddings>) {
   const role = useAuth()?.role;
+  const [query, setQuery] = useState("");
+  const items =
+    data?.items.filter((item) => {
+      const normalize = item.kind === "FAQ" ? searchKey : fileSearchKey;
+      return normalize(item.title).includes(normalize(query));
+    }) ?? [];
   const canSync = role === "ADMIN" || role === "EDITOR";
   const [pending, setPending] = useState<string | null>(null);
   const [syncError, setSyncError] = useState("");
   const [requestedVersion, setRequestedVersion] = useState<string | null>(null);
-  const ready = requestedVersion && data?.items.find(
-    item => item.versionId === requestedVersion && item.status === "READY",
-  );
+  const ready =
+    requestedVersion &&
+    data?.items.find(
+      (item) => item.versionId === requestedVersion && item.status === "READY",
+    );
 
   async function sync(item: EmbeddingItem) {
     if (!canSync || pending || !item.versionId || !item.total) return;
@@ -60,9 +74,13 @@ export function EmbeddingsSection({
     setSyncError("");
     setRequestedVersion(null);
     try {
-      await send(`/knowledge/documents/${encodeURIComponent(item.documentId)}/embeddings`, "POST", {
-        versionId: item.versionId,
-      });
+      await send(
+        `/knowledge/documents/${encodeURIComponent(item.documentId)}/embeddings`,
+        "POST",
+        {
+          versionId: item.versionId,
+        },
+      );
       setRequestedVersion(item.versionId);
     } catch (e) {
       setSyncError(errorMessage(e));
@@ -90,14 +108,25 @@ export function EmbeddingsSection({
         </button>
       </div>
       <p className="muted mt">
-        {data?.model.toUpperCase() || "BGE-M3"} chỉ xử lý phiên bản đã duyệt và còn hiệu lực
-        để tìm kiếm theo ngữ nghĩa. {canSync
+        Chỉ đồng bộ phiên bản đã duyệt và còn hiệu lực.{" "}
+        {canSync
           ? "Đồng bộ lại sẽ bổ sung những đoạn còn thiếu."
           : "Chỉ quản trị viên và biên tập viên có quyền đồng bộ."}
       </p>
+      <input
+        type="search"
+        aria-label="Tìm nguồn đồng bộ"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Tìm nguồn…"
+      />
       <Notice
         error={error || syncError}
-        message={!error && ready ? `Đã đồng bộ “${ready.title}” phiên bản ${ready.version}.` : ""}
+        message={
+          !error && ready
+            ? `Đã đồng bộ “${name(ready)}” phiên bản ${ready.version}.`
+            : ""
+        }
       />
       {loading ? (
         <p role="status">Đang kiểm tra nguồn…</p>
@@ -105,35 +134,43 @@ export function EmbeddingsSection({
         <Empty>Chưa có FAQ hoặc tài liệu nào để đồng bộ.</Empty>
       ) : (
         <ul aria-live="polite">
-          {data.items.map((item) => {
+          {!items.length && (
+            <li className="muted mt">Không tìm thấy nguồn phù hợp.</li>
+          )}
+          {items.map((item) => {
             const state = states[item.status];
-            const action = item.status === "PENDING" ? "Đồng bộ" : "Đồng bộ lại";
+            const action =
+              item.status === "PENDING" ? "Đồng bộ" : "Đồng bộ lại";
             return (
               <li className="workflow-item" key={item.documentId}>
                 <div className="row wrap between">
                   <div style={{ overflowWrap: "anywhere" }}>
-                    <strong>{item.title}</strong>
+                    <strong>{name(item)}</strong>
                     <p className="hint">
                       {item.kind === "FAQ" ? "FAQ" : "Tệp tải lên"}
-                      {item.versionId && ` · Phiên bản ${item.version} · ${item.indexed}/${item.total} đoạn`}
+                      {item.versionId &&
+                        ` · Phiên bản ${item.version} · ${item.indexed}/${item.total} đoạn`}
                     </p>
                   </div>
                   <div className="row wrap">
                     <span className={`badge ${state.color}`}>{state.text}</span>
-                    {canSync && item.versionId && item.total > 0 && ["PENDING", "READY", "ERROR"].includes(item.status) && (
-                      <button
-                        type="button"
-                        className="btn secondary small"
-                        aria-label={`${action} ${item.title}`}
-                        disabled={!!pending}
-                        onClick={() => void sync(item)}
-                      >
-                        {pending === item.documentId ? "Đang gửi…" : action}
-                      </button>
-                    )}
+                    {canSync &&
+                      item.versionId &&
+                      item.total > 0 &&
+                      ["PENDING", "READY", "ERROR"].includes(item.status) && (
+                        <button
+                          type="button"
+                          className="btn secondary small"
+                          aria-label={`${action} ${name(item)}`}
+                          disabled={!!pending}
+                          onClick={() => void sync(item)}
+                        >
+                          {pending === item.documentId ? "Đang gửi…" : action}
+                        </button>
+                      )}
                   </div>
                 </div>
-                {item.error && <div className="notice error mt">{item.error}</div>}
+                <Notice error={item.error ?? ""} />
               </li>
             );
           })}

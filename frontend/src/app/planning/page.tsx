@@ -1,6 +1,14 @@
 "use client";
-import { useRef, useState } from "react";
-import { CalendarDays, Plus, RefreshCw, Sparkles } from "lucide-react";
+import { useState } from "react";
+import {
+  CalendarDays,
+  CircleCheck,
+  Plus,
+  RefreshCw,
+  Sparkles,
+} from "lucide-react";
+import { PostPicker } from "@/components/post-picker";
+import { displayError } from "@/lib/presentation";
 import { ScheduleWeek, localDay } from "./schedule-week";
 import styles from "./planning.module.css";
 import Link from "next/link";
@@ -49,10 +57,20 @@ export default function PlanningPage() {
   const user = useAuth();
   const editor = user?.role !== "REVIEWER";
   const reviewer = user?.role !== "EDITOR";
-  const campaigns = useResource<Campaign[]>("/campaigns");
-  const plans = useResource<Plan[]>("/artifacts?kind=planning", 5000);
-  const posts = useResource<Post[]>("/posts?status=APPROVED", 5000);
-  const schedules = useResource<Schedule[]>("/schedules?target=FACEBOOK", 5000);
+  const [planning, setPlanning] = useState(false);
+  const campaigns = useResource<Campaign[]>(editor ? "/campaigns" : null);
+  const plans = useResource<Plan[]>(
+    planning ? "/artifacts?kind=planning" : null,
+    5000,
+  );
+  const posts = useResource<Post[]>(
+    "/posts?status=APPROVED",
+    planning ? 0 : 5000,
+  );
+  const schedules = useResource<Schedule[]>(
+    "/schedules?target=FACEBOOK",
+    planning ? 0 : 5000,
+  );
   const facebook = useResource<{
     connected: boolean;
     pageId?: string;
@@ -61,7 +79,9 @@ export default function PlanningPage() {
   }>("/facebook/connection");
   const prConfig = useResource<PrConfig>("/pr/config", 15000);
   const prContents = useResource<PrContent[]>(
-    "/pr/content?status=APPROVED",
+    prConfig.data && prConfig.data.mode !== "OFF"
+      ? "/pr/content?status=APPROVED"
+      : null,
     15000,
   );
   const approvedPr =
@@ -76,23 +96,41 @@ export default function PlanningPage() {
     checkedAt: string;
   }>("/facebook/connection/status", 60000);
   const connectedPage =
-    facebook.data?.connected === true ? facebook.data : null;
-  const [planning, setPlanning] = useState(false);
+    !facebook.error && facebook.data?.connected === true ? facebook.data : null;
   const [selectedDay, setSelectedDay] = useState("");
-  const postSelect = useRef<HTMLSelectElement>(null);
+  const [limit, setLimit] = useState(5);
+  const [selection, setSelection] = useState("");
+  const eligible = posts.data?.filter((p) => p.platform === "Facebook") ?? [];
+  const selectedPost = eligible.find((p) => p.id === selection);
+  const visible =
+    schedules.data?.filter(
+      (s) => !selectedDay || selectedDay === localDay(new Date(s.scheduledAt)),
+    ) ?? [];
+  const prEnabled = prConfig.data && prConfig.data.mode !== "OFF";
   const [busy, setBusy] = useState(false);
+  const [scheduling, setScheduling] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   async function action(path: string, method = "POST", body = {}) {
     setBusy(true);
+    setScheduling(path.endsWith("/schedule"));
     setError("");
     setMessage("");
     try {
       await send(path, method, body);
-      plans.refresh();
-      schedules.refresh();
-      posts.refresh();
-      setMessage("Đã ghi nhận. Kết quả xử lý sẽ tự cập nhật.");
+      if (planning) plans.refresh();
+      else {
+        schedules.refresh();
+        posts.refresh();
+      }
+      if (path.endsWith("/schedule")) {
+        setSelection("");
+        setMessage("Đã lưu lịch đăng Facebook.");
+      } else {
+        setMessage(
+          method === "DELETE" ? "Đã hủy lịch đăng." : "Đã ghi nhận yêu cầu.",
+        );
+      }
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -101,25 +139,28 @@ export default function PlanningPage() {
   }
   return (
     <>
-      <PageTitle
-        title="Kế hoạch & lịch đăng"
-        description="Lập kế hoạch và đặt lịch đăng lên Facebook theo múi giờ thiết bị."
-      >
+      <PageTitle title="Kế hoạch & lịch đăng">
         {!planning && (
-          <button className="btn" onClick={() => postSelect.current?.focus()}>
+          <button
+            className="btn"
+            onClick={() => {
+              const picker = document.getElementById("schedule-post");
+              picker?.scrollIntoView({ block: "center" });
+              picker?.focus({ preventScroll: true });
+            }}
+          >
             <Plus size={18} aria-hidden /> Đặt lịch
           </button>
         )}
       </PageTitle>
       <Notice
         error={
-          error ||
-          campaigns.error ||
-          plans.error ||
-          schedules.error ||
-          posts.error
+          (!scheduling && error) ||
+          (planning
+            ? campaigns.error || plans.error
+            : schedules.error || posts.error)
         }
-        message={message}
+        message={scheduling ? "" : message}
       />
       <div className="tabs" role="group" aria-label="Chế độ xem">
         <button
@@ -146,7 +187,10 @@ export default function PlanningPage() {
           <ScheduleWeek
             entries={schedules.data ?? []}
             selected={selectedDay}
-            onSelect={setSelectedDay}
+            onSelect={(day) => {
+              setSelectedDay(day);
+              setLimit(5);
+            }}
           />
           {schedules.loading ? (
             <Empty>Đang tải lịch đăng…</Empty>
@@ -154,23 +198,19 @@ export default function PlanningPage() {
             !selectedDay &&
             !schedules.data?.length && <Empty>Chưa có lịch đăng.</Empty>
           )}
-          {schedules.data?.map((s) => (
-            <article
-              className={styles.entry}
-              key={s.id}
-              hidden={
-                !!selectedDay &&
-                selectedDay !== localDay(new Date(s.scheduledAt))
-              }
-            >
+          {visible.slice(0, limit).map((s) => (
+            <article className={styles.entry} key={s.id}>
               <div className="row between wrap">
                 <strong>{s.post.headline || s.post.topic}</strong>
-                <Badge value={s.status} />
+                {s.status === "PENDING" ? (
+                  <span className="badge">Đã lên lịch</span>
+                ) : (
+                  <Badge value={s.status} />
+                )}
               </div>
-              <p className="muted">
+              <time className="muted compact" dateTime={s.scheduledAt}>
                 {dateTime(s.scheduledAt)}
-                {s.pageId && ` · Facebook Page ${s.pageId}`}
-              </p>
+              </time>
               {s.permalink && (
                 <a
                   href={s.permalink}
@@ -181,7 +221,7 @@ export default function PlanningPage() {
                   Xem bài trên Facebook
                 </a>
               )}
-              {s.error && <p className="notice error">{s.error}</p>}
+              <Notice error={s.error} />
               {s.status === "UNCERTAIN" && (
                 <p>
                   Kiểm tra Page trước khi xử lý tiếp. Hệ thống giữ nguyên bài và
@@ -200,7 +240,7 @@ export default function PlanningPage() {
                 >
                   <div className="field">
                     <label htmlFor={`reconcile-${s.id}`}>
-                      ID bài đã có trên Facebook (PageID_PostID)
+                      Mã bài đăng trên Facebook để đối soát
                     </label>
                     <input
                       id={`reconcile-${s.id}`}
@@ -226,22 +266,35 @@ export default function PlanningPage() {
               )}
             </article>
           ))}
+          {visible.length > limit && (
+            <button
+              type="button"
+              className="text-action"
+              onClick={() => setLimit(limit + 5)}
+            >
+              Xem thêm lịch đăng ({visible.length - limit})
+            </button>
+          )}
         </section>
         <section className={`card ${styles.schedule}`}>
           <h2>Đặt lịch đăng Facebook</h2>
-          <p className="muted">
-            Hệ thống kiểm tra mỗi phút. Lịch trễ quá 24 giờ cần đặt lại.
-          </p>
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!connectedPage || busy) return;
+              if (
+                !connectedPage ||
+                !selectedPost ||
+                busy ||
+                posts.error ||
+                facebook.refreshing
+              )
+                return;
               const f = new FormData(e.currentTarget);
               const value = String(f.get("scheduledAt"));
               const [contentId, expectedVersion] = String(
                 f.get("prContent") ?? "",
               ).split(":");
-              void action(`/posts/${f.get("postId")}/schedule`, "POST", {
+              void action(`/posts/${selectedPost.id}/schedule`, "POST", {
                 scheduledAt: new Date(value).toISOString(),
                 target: "FACEBOOK",
                 confirmFacebook: f.get("confirmFacebook") === "on",
@@ -256,52 +309,60 @@ export default function PlanningPage() {
               });
             }}
           >
-            <p className={styles.connection}>
-              {facebook.loading
-                ? "Đang kiểm tra kết nối Facebook…"
-                : facebook.data?.connected
-                  ? `Đã kết nối ${facebook.data.pageName} · Page ${facebook.data.pageId}`
-                  : facebook.data?.error ||
+            <div className={`row between ${styles.connection}`}>
+              {facebook.loading || facebook.refreshing ? (
+                <span role="status">Đang kiểm tra kết nối…</span>
+              ) : connectedPage ? (
+                <span className="row">
+                  <CircleCheck size={17} aria-hidden />
+                  {connectedPage.pageName || "Đã kết nối Facebook"}
+                </span>
+              ) : (
+                <span>
+                  {displayError(
                     facebook.error ||
-                    "Facebook chưa kết nối."}
-            </p>
-            {pageHealth && (
-              <p
-                className={
-                  pageHealth.status === "OK" ? "muted" : "notice error"
-                }
+                      facebook.data?.error ||
+                      "Facebook chưa kết nối.",
+                  )}
+                </span>
+              )}
+              <button
+                type="button"
+                className="icon-button"
+                title="Kiểm tra lại kết nối"
+                aria-label="Kiểm tra lại kết nối"
+                disabled={facebook.loading || facebook.refreshing}
+                onClick={facebook.refresh}
               >
-                Kiểm tra định kỳ lúc {dateTime(pageHealth.checkedAt)}.{" "}
-                {pageHealth.message}
-              </p>
-            )}
-            <button
-              type="button"
-              className="btn secondary small mb"
-              onClick={facebook.refresh}
-            >
-              <RefreshCw size={16} aria-hidden /> Kiểm tra lại kết nối
-            </button>
-            <div className="field">
-              <label htmlFor="schedule-post">Bài đã duyệt</label>
-              <select
-                ref={postSelect}
-                id="schedule-post"
-                name="postId"
-                required
-              >
-                <option value="">Chọn bài</option>
-                {posts.data
-                  ?.filter((p) => p.platform === "Facebook")
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.headline || p.topic}
-                    </option>
-                  ))}
-              </select>
+                <RefreshCw size={16} aria-hidden />
+              </button>
             </div>
+            {pageHealth && pageHealth.status !== "OK" && (
+              <Notice error={pageHealth.message} />
+            )}
+            <PostPicker
+              id="schedule-post"
+              name="postId"
+              label="Bài đã duyệt"
+              posts={eligible}
+              value={selectedPost?.id ?? ""}
+              onChange={(id) => {
+                setSelection(id);
+                setMessage("");
+              }}
+              placeholder={
+                posts.loading
+                  ? "Đang tải bài…"
+                  : !eligible.length
+                    ? "Chưa có bài Facebook đã duyệt"
+                    : "Chọn bài"
+              }
+              required
+            />
             <div className="field">
-              <label htmlFor="schedule-time">Ngày giờ đăng</label>
+              <label htmlFor="schedule-time">
+                Ngày giờ đăng <small className="muted">(giờ thiết bị)</small>
+              </label>
               <input
                 id="schedule-time"
                 name="scheduledAt"
@@ -309,45 +370,57 @@ export default function PlanningPage() {
                 required
               />
             </div>
-            <div className="field">
-              <label htmlFor="schedule-pr">Bình luận PR sau khi đăng</label>
-              <select
-                id="schedule-pr"
-                name="prContent"
-                disabled={!prConfig.data || prConfig.data.mode === "OFF"}
-              >
-                <option value="">Không kèm bình luận PR</option>
-                {approvedPr.map((item) => (
-                  <option key={item.id} value={`${item.id}:${item.version}`}>
-                    {item.text.slice(0, 100)} · v{item.version}
-                  </option>
-                ))}
-              </select>
-              <p className="hint">
-                {prConfig.data?.mode === "OFF"
-                  ? "Chế độ gửi bình luận PR đang tắt."
-                  : prConfig.data?.mode === "AUTO"
+            {prEnabled && (
+              <div className="field">
+                <label htmlFor="schedule-pr">Bình luận PR sau khi đăng</label>
+                <select id="schedule-pr" name="prContent">
+                  <option value="">Không kèm bình luận PR</option>
+                  {approvedPr.map((item) => (
+                    <option key={item.id} value={`${item.id}:${item.version}`}>
+                      {item.text.length > 45
+                        ? item.text.slice(0, 42) + "…"
+                        : item.text}{" "}
+                      · Bản {item.version}
+                    </option>
+                  ))}
+                </select>
+                <p className="hint">
+                  {prConfig.data?.mode === "AUTO"
                     ? "Bình luận đã chọn sẽ được tự động gửi sau khi xác nhận bài đã đăng."
                     : "Người duyệt xác nhận gửi bình luận trong Studio PR sau khi bài đã đăng."}{" "}
-                <Link href="/studio/pr">Mở Studio PR</Link>
-              </p>
-              <Notice error={prConfig.error || prContents.error} />
-            </div>
+                  <Link href="/studio/pr">Mở Studio PR</Link>
+                </p>
+              </div>
+            )}
+            <Notice
+              error={prConfig.error || (prEnabled ? prContents.error : "")}
+            />
             <div className="field">
               <label className="check-row">
                 <input
-                  key={connectedPage?.pageId ?? "disconnected"}
+                  key={`${connectedPage?.pageId}-${selectedPost?.id}`}
                   type="checkbox"
                   name="confirmFacebook"
-                  disabled={!connectedPage}
+                  disabled={!connectedPage || !selectedPost}
                   required
                 />{" "}
                 Tôi xác nhận đăng công khai nội dung và ảnh đã duyệt lên{" "}
                 {connectedPage?.pageName || "Facebook Page"} vào giờ đã chọn.
               </label>
             </div>
-            <button className="btn" disabled={busy || !connectedPage}>
-              <CalendarDays size={17} aria-hidden /> Lưu lịch đăng
+            {scheduling && <Notice error={error} message={message} />}
+            <button
+              className="btn"
+              disabled={
+                busy ||
+                !connectedPage ||
+                !selectedPost ||
+                !!posts.error ||
+                facebook.refreshing
+              }
+            >
+              <CalendarDays size={17} aria-hidden />{" "}
+              {busy ? "Đang xử lý…" : "Lưu lịch đăng"}
             </button>
           </form>
         </section>
@@ -413,18 +486,24 @@ export default function PlanningPage() {
         )}
         <section className="stack">
           <h2>Kế hoạch chiến dịch</h2>
-          {!plans.data?.length && (
+          {plans.loading && <p role="status">Đang tải kế hoạch…</p>}
+          {!plans.loading && !plans.error && !plans.data?.length && (
             <Empty>
               Chưa có kế hoạch. Tạo chiến dịch rồi gửi yêu cầu lập kế hoạch.
             </Empty>
           )}
           {plans.data?.map((p) => (
-            <article className="card" key={p.id}>
-              <div className="row between wrap">
-                <h3>{p.campaign?.name || "Kế hoạch"}</h3>
+            <details className={`card ${styles.plan}`} key={p.id}>
+              <summary>
+                <strong>{p.campaign?.name || "Kế hoạch"}</strong>
                 <Badge value={p.status} />
-              </div>
-              {p.job?.error && <p className="notice error">{p.job.error}</p>}
+                {!!p.result?.items.length && (
+                  <small className="muted">
+                    {p.result.items.length} ý tưởng
+                  </small>
+                )}
+              </summary>
+              <Notice error={p.job?.error} />
               <p>{p.result?.summary}</p>
               {p.result?.knowledgeStatus && (
                 <p className="muted">
@@ -432,19 +511,10 @@ export default function PlanningPage() {
                 </p>
               )}
               {!!p.result?.groundedSources?.length && (
-                <details>
-                  <summary>
-                    Nguồn tri thức tham chiếu ({p.result.groundedSources.length}
-                    )
-                  </summary>
-                  <ul>
-                    {p.result.groundedSources.map(({ id, version }) => (
-                      <li key={id}>
-                        Phiên bản {version} · {id}
-                      </li>
-                    ))}
-                  </ul>
-                </details>
+                <p className="hint mb">
+                  Đã tham chiếu {p.result.groundedSources.length} nguồn tri
+                  thức.
+                </p>
               )}
               {reviewer && p.status === "PENDING_APPROVAL" && (
                 <div className="row wrap">
@@ -503,7 +573,7 @@ export default function PlanningPage() {
                   )}
                 </div>
               ))}
-            </article>
+            </details>
           ))}
         </section>
       </div>

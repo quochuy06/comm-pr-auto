@@ -1,8 +1,13 @@
 "use client";
 import Link from "next/link";
-import { ArrowLeft, RefreshCw, Upload } from "lucide-react";
+import { BookOpen, FileText, RefreshCw, Trash2, Upload } from "lucide-react";
 import styles from "../knowledge.module.css";
-import { useState } from "react";
+import {
+  displayError,
+  displayFileName,
+  fileSearchKey,
+} from "@/lib/presentation";
+import { useState, useSyncExternalStore } from "react";
 import { send, errorMessage, useResource } from "@/lib/api";
 import { PageTitle, Notice, Empty, dateTime } from "@/components/ui";
 import { useAuth } from "@/components/shell";
@@ -11,10 +16,7 @@ import { QaSection } from "./questions";
 
 type SourceFile = {
   filename: string;
-  mimeType: string;
   sizeBytes: number;
-  sha256: string;
-  filePath: string;
   extractionStatus: "OK" | "FAILED";
   extractionError: string | null;
 };
@@ -28,7 +30,6 @@ type UploadVersion = {
 };
 type UploadRecord = {
   documentId: string;
-  pageId: string;
   title: string;
   archived: boolean;
   sourceFile: SourceFile | null;
@@ -91,7 +92,9 @@ function UploadSection({ onUploaded }: { onUploaded: () => void }) {
         let result: UploadResult;
         try {
           if (!ACCEPTED.some((ext) => file.name.toLowerCase().endsWith(ext))) {
-            throw new Error("Chỉ chấp nhận tệp .pdf, .docx và .txt.");
+            throw new Error(
+              "Hãy chọn tài liệu PDF, Word (DOCX) hoặc văn bản thuần.",
+            );
           }
           if (file.size === 0 || file.size > MAX_BYTES) {
             throw new Error(
@@ -127,21 +130,12 @@ function UploadSection({ onUploaded }: { onUploaded: () => void }) {
 
   return (
     <section className={styles.upload} aria-busy={busy}>
-      <span className={styles.icon}>
-        <Upload size={18} aria-hidden />
-      </span>
-      <h3>Thêm tài liệu</h3>
-      <p className="hint">
-        Mỗi lượt tối đa {MAX_FILES} tệp PDF, DOCX hoặc TXT, tối đa 5 MB mỗi tệp.
-        Nội dung cần được duyệt trước khi dùng làm nguồn.
-      </p>
       <Notice error={error} />
       <form onSubmit={submit}>
-        <div className="field">
-          <label htmlFor="doc-file" className={styles.chooseFiles}>
-            {files.length
-              ? `Đã chọn ${files.length} tệp · Chọn lại`
-              : "Chọn tệp tài liệu"}
+        <div className="row wrap">
+          <label htmlFor="doc-file" className="btn secondary">
+            <Upload size={17} aria-hidden />
+            {files.length ? "Chọn lại" : "Chọn tệp tài liệu"}
           </label>
           <input
             id="doc-file"
@@ -159,21 +153,26 @@ function UploadSection({ onUploaded }: { onUploaded: () => void }) {
                   : "",
               );
               setFiles(selected);
+              setResults([]);
             }}
           />
           {files.length > 0 && (
-            <p className="hint">{files.map((file) => file.name).join(", ")}</p>
+            <button
+              className="btn"
+              type="submit"
+              disabled={busy || files.length > MAX_FILES}
+            >
+              {busy
+                ? `Đang xử lý ${results.length}/${files.length} tệp…`
+                : `Tải lên (${files.length})`}
+            </button>
           )}
         </div>
-        <button
-          className="btn"
-          type="submit"
-          disabled={busy || !files.length || files.length > MAX_FILES}
-        >
-          {busy
-            ? `Đang xử lý ${results.length}/${files.length} tệp…`
-            : "Tải lên"}
-        </button>
+        <p className="hint">
+          {files.length > 0
+            ? files.map((file) => displayFileName(file.name)).join(", ")
+            : `PDF, Word (DOCX) hoặc văn bản thuần · Tối đa ${MAX_FILES} tệp, mỗi tệp 5 MB.`}
+        </p>
       </form>
       <div aria-live="polite">
         {results.length > 0 && (
@@ -182,11 +181,13 @@ function UploadSection({ onUploaded }: { onUploaded: () => void }) {
             <ul>
               {results.map((result, index) => (
                 <li key={index}>
-                  <strong>{result.filename}</strong>{" "}
+                  <strong>{displayFileName(result.filename)}</strong>{" "}
                   <span className={`badge ${result.ok ? "good" : "danger"}`}>
                     {result.ok ? "Đã trích xuất" : "Lỗi"}
                   </span>
-                  <p className="hint">{result.summary}</p>
+                  <p className="hint">
+                    {result.ok ? result.summary : displayError(result.summary)}
+                  </p>
                 </li>
               ))}
             </ul>
@@ -195,6 +196,10 @@ function UploadSection({ onUploaded }: { onUploaded: () => void }) {
       </div>
     </section>
   );
+}
+
+function documentName(rec: UploadRecord) {
+  return displayFileName(rec.sourceFile?.filename ?? rec.title);
 }
 
 function DocumentsSection({
@@ -208,6 +213,12 @@ function DocumentsSection({
   loading: boolean;
   refresh: () => void;
 }) {
+  const [query, setQuery] = useState("");
+  const needle = fileSearchKey(query);
+  const visible =
+    data?.filter((rec) =>
+      fileSearchKey(rec.sourceFile?.filename ?? rec.title).includes(needle),
+    ) ?? [];
   const canDelete = useAuth()?.role === "ADMIN";
   const [deleteTarget, setDeleteTarget] = useState<UploadRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -220,7 +231,7 @@ function DocumentsSection({
     setDeleteError("");
     try {
       await send(`/documents/${deleteTarget.documentId}`, "DELETE");
-      setDeleteMessage(`Đã xóa tài liệu ${deleteTarget.title}.`);
+      setDeleteMessage(`Đã xóa tài liệu ${documentName(deleteTarget)}.`);
       setDeleteTarget(null);
       refresh();
     } catch (err) {
@@ -231,110 +242,161 @@ function DocumentsSection({
   }
 
   return (
-    <section>
-      <div className="row between wrap">
-        <h3>Danh sách tài liệu</h3>
-        <button className={styles.reload} type="button" onClick={refresh}>
-          <RefreshCw size={16} aria-hidden /> Tải lại
+    <section aria-label="Danh sách tài liệu">
+      <div className="row mb">
+        <input
+          type="search"
+          aria-label="Tìm tài liệu"
+          placeholder="Tìm tài liệu…"
+          value={query}
+          disabled={deleting}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setDeleteTarget(null);
+            setDeleteError("");
+          }}
+        />
+        <button
+          className="icon-button"
+          type="button"
+          onClick={refresh}
+          disabled={loading || deleting}
+          aria-label="Tải lại tài liệu"
+          title="Tải lại tài liệu"
+        >
+          <RefreshCw size={18} aria-hidden />
         </button>
       </div>
-      <Notice error={loadError || deleteError} message={deleteMessage} />
-      {deleteTarget && canDelete && (
-        <div
-          className="card mb"
-          role="group"
-          aria-label="Xác nhận xóa tài liệu"
-        >
-          <p>
-            Xóa <strong>{deleteTarget.title}</strong> khỏi kho tri thức và ngừng
-            dùng làm nguồn?
-          </p>
-          <div className="row wrap mt">
-            <button
-              className="btn danger small"
-              type="button"
-              disabled={deleting}
-              onClick={() => void confirmDelete()}
-            >
-              {deleting ? "Đang xóa…" : "Xác nhận xóa"}
-            </button>
-            <button
-              className="btn secondary small"
-              type="button"
-              disabled={deleting}
-              onClick={() => {
-                setDeleteTarget(null);
-                setDeleteError("");
-              }}
-            >
-              Hủy
-            </button>
-          </div>
-        </div>
-      )}
+      <Notice error={loadError} message={deleteMessage} />
       {loading ? (
-        <p>Đang tải danh sách tài liệu…</p>
-      ) : !data?.length ? (
-        <Empty>Chưa có tài liệu nào. Hãy tải lên tài liệu đầu tiên.</Empty>
+        <p role="status">Đang tải danh sách tài liệu…</p>
+      ) : !visible.length ? (
+        !loadError && (
+          <Empty>
+            {needle
+              ? "Không tìm thấy tài liệu phù hợp."
+              : "Chưa có tài liệu nào."}
+          </Empty>
+        )
       ) : (
-        <ul className={styles.list}>
-          {data.map((rec) => (
-            <li className={styles.record} key={rec.documentId}>
-              <div className="row between wrap">
-                <strong>
-                  {rec.sourceFile?.filename ?? rec.title}
-                  {rec.archived && " · Đã lưu trữ"}
-                </strong>
-                {rec.sourceFile &&
-                  (rec.sourceFile.extractionStatus === "OK" ? (
-                    <span className="badge good">Đã trích xuất</span>
-                  ) : (
-                    <span className="badge danger">Lỗi trích xuất</span>
-                  ))}
-              </div>
-              <p className="hint">
-                {rec.versions[0]?.createdAt
-                  ? dateTime(rec.versions[0].createdAt)
-                  : "Chưa có ngày tải"}
-                {rec.sourceFile && ` · ${formatSize(rec.sourceFile.sizeBytes)}`}{" "}
-                · {rec.versions.length} phiên bản ·{" "}
-                {rec.versions[0]?.chunkCount ?? 0} đoạn
-              </p>
-              {rec.sourceFile?.extractionStatus === "FAILED" && (
-                <p className="notice error">
-                  {rec.sourceFile.extractionError ||
-                    "Không rõ nguyên nhân lỗi trích xuất."}
-                </p>
-              )}
-              <div className="row between wrap">
-                <small className="muted">
-                  {rec.sourceFile?.mimeType ?? "—"}
-                </small>
-                {canDelete && (
-                  <button
-                    type="button"
-                    className="btn danger small"
-                    aria-label={`Xóa ${rec.title}`}
-                    disabled={Boolean(deleteTarget)}
-                    onClick={() => {
-                      setDeleteError("");
-                      setDeleteMessage("");
-                      setDeleteTarget(rec);
-                    }}
-                  >
-                    Xóa
-                  </button>
+        <ul
+          className={styles.documentList}
+          key={needle}
+          tabIndex={0}
+          aria-label="Các tệp đã tải lên"
+        >
+          {visible.map((rec) => {
+            const source = rec.sourceFile;
+            const latest = rec.versions[0];
+            const confirming = deleteTarget?.documentId === rec.documentId;
+            return (
+              <li className={styles.document} key={rec.documentId}>
+                <div className="row">
+                  <span className={styles.icon}>
+                    <FileText size={18} aria-hidden />
+                  </span>
+                  <div className={styles.documentName}>
+                    <strong>{documentName(rec)}</strong>
+                    <div className={styles.meta}>
+                      {rec.archived ? (
+                        <span>Đã lưu trữ</span>
+                      ) : source?.extractionStatus === "OK" ? (
+                        <span className={styles.active}>Đã trích xuất</span>
+                      ) : (
+                        source && (
+                          <span className="badge danger">Lỗi trích xuất</span>
+                        )
+                      )}
+                      {latest && (
+                        <time dateTime={latest.createdAt}>
+                          {dateTime(latest.createdAt)}
+                        </time>
+                      )}
+                      {source && <span>{formatSize(source.sizeBytes)}</span>}
+                    </div>
+                  </div>
+                  {canDelete && (
+                    <button
+                      type="button"
+                      className={`icon-button ${styles.remove}`}
+                      title="Xóa tài liệu"
+                      aria-label={`Xóa ${documentName(rec)}`}
+                      aria-expanded={confirming}
+                      disabled={deleting}
+                      onClick={() => {
+                        setDeleteError("");
+                        setDeleteMessage("");
+                        setDeleteTarget(confirming ? null : rec);
+                      }}
+                    >
+                      <Trash2 size={17} aria-hidden />
+                    </button>
+                  )}
+                </div>
+                {source?.extractionStatus === "FAILED" && (
+                  <Notice
+                    error={
+                      source.extractionError ||
+                      "Không trích xuất được nội dung."
+                    }
+                  />
                 )}
-              </div>
-            </li>
-          ))}
+                {confirming && canDelete && (
+                  <div
+                    className={styles.confirm}
+                    role="group"
+                    aria-label="Xác nhận xóa tài liệu"
+                  >
+                    <p>
+                      Xóa <strong>{documentName(rec)}</strong> khỏi kho tri thức
+                      và ngừng dùng làm nguồn?
+                    </p>
+                    <Notice error={deleteError} />
+                    <div className="row wrap">
+                      <button
+                        className="btn secondary small"
+                        type="button"
+                        disabled={deleting}
+                        onClick={() => {
+                          setDeleteTarget(null);
+                          setDeleteError("");
+                        }}
+                      >
+                        Hủy
+                      </button>
+                      <button
+                        className="btn danger small"
+                        type="button"
+                        disabled={deleting}
+                        onClick={() => void confirmDelete()}
+                      >
+                        {deleting ? "Đang xóa…" : "Xác nhận xóa"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>
   );
 }
 
+function watchHash(callback: () => void) {
+  window.addEventListener("hashchange", callback);
+  return () => window.removeEventListener("hashchange", callback);
+}
+
 export default function KnowledgeDocumentsPage() {
+  const section = useSyncExternalStore(
+    watchHash,
+    () => location.hash,
+    () => "",
+  );
+  const syncing = section === "#embeddings";
+  const asking = section === "#qa";
   const role = useAuth()?.role;
   const embeddings = useEmbeddings();
   const {
@@ -349,23 +411,34 @@ export default function KnowledgeDocumentsPage() {
   }
   return (
     <>
-      <PageTitle
-        title="Tài liệu & hỏi đáp"
-        description="Đồng bộ FAQ và tài liệu của Page để tìm kiếm theo ngữ nghĩa và thử hỏi đáp."
-      >
-        <div className="row wrap">
-          <Link className="btn secondary" href="/knowledge">
-            <ArrowLeft size={18} aria-hidden />
-            Về FAQ
-          </Link>
-          <a href="#embeddings" className="btn">
-            <RefreshCw size={18} aria-hidden />
-            Đồng bộ nguồn
-          </a>
-        </div>
+      <PageTitle title="Tài liệu & hỏi đáp">
+        <Link className="btn secondary" href="/knowledge">
+          <BookOpen size={17} aria-hidden /> Tri thức thương hiệu
+        </Link>
       </PageTitle>
-      <div className={styles.columns}>
-        <section className="card">
+      <nav id="documents" className="tabs" aria-label="Quản lý tài liệu">
+        <a
+          href="#documents"
+          aria-current={!syncing && !asking ? "page" : undefined}
+        >
+          Thư viện
+        </a>
+        <a
+          href="#qa"
+          aria-current={asking ? "page" : undefined}
+          className={styles.qaJump}
+        >
+          Hỏi đáp
+        </a>
+        <a href="#embeddings" aria-current={syncing ? "page" : undefined}>
+          Đồng bộ nguồn
+        </a>
+      </nav>
+      <div
+        className={`${styles.columns} ${asking ? styles.showAnswer : styles.showLibrary}`}
+        hidden={syncing}
+      >
+        <section className="card" id="library">
           <h2>Thư viện tài liệu</h2>
           {(role === "ADMIN" || role === "EDITOR") && (
             <UploadSection onUploaded={refresh} />
@@ -382,13 +455,13 @@ export default function KnowledgeDocumentsPage() {
           documents={
             embeddings.error
               ? []
-              : embeddings.data?.items.filter(
+              : (embeddings.data?.items.filter(
                   (item) => item.versionId && item.total > 0,
-                ) ?? []
+                ) ?? [])
           }
         />
       </div>
-      <div className="mt">
+      <div hidden={!syncing}>
         <EmbeddingsSection {...embeddings} />
       </div>
     </>

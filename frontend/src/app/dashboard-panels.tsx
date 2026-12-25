@@ -1,4 +1,13 @@
-import { CalendarDays, Clock3, FileText } from "lucide-react";
+import { useState } from "react";
+import { formatActivity } from "@/lib/activity";
+import { displayError } from "@/lib/presentation";
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Clock3,
+  FileText,
+} from "lucide-react";
 import Link from "next/link";
 import type { Dashboard, Post } from "@/lib/types";
 import { useResource } from "@/lib/api";
@@ -146,9 +155,9 @@ export function UpcomingSchedules() {
     .sort((a, b) => Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt))
     .slice(0, 3);
   return (
-    <section className="card">
+    <section className="card upcoming">
       <div className="row between wrap">
-        <h2>Lịch đăng đang chờ</h2>
+        <h2>Bài chờ đăng</h2>
         <Link href="/planning" className="text-action">
           <CalendarDays size={18} />
           Xem lịch
@@ -167,17 +176,128 @@ export function UpcomingSchedules() {
             </span>
             <div>
               <strong>{item.post.headline || item.post.topic}</strong>
-              <small className="block muted">Facebook</small>
+              <time className="block muted compact" dateTime={item.scheduledAt}>
+                {scheduleTime.format(new Date(item.scheduledAt))} · Facebook
+              </time>
             </div>
           </div>
-          <time dateTime={item.scheduledAt}>
-            {scheduleTime.format(new Date(item.scheduledAt))} (GMT+7)
-          </time>
-          <span className="badge good">
-            <Clock3 size={15} /> Đã lên lịch
-          </span>
         </div>
       ))}
+    </section>
+  );
+}
+
+const jobsByKind = new Map<string, [string, string]>([
+  ["content", ["Soạn bài viết", "/studio"]],
+  ["community", ["Phân tích bình luận", "/approval"]],
+  ["crisis", ["Soạn thông cáo", "/alerts"]],
+  ["planning", ["Lập kế hoạch", "/planning"]],
+  ["repurpose", ["Chuyển thể bài viết", "/insights"]],
+  ["report", ["Báo cáo chiến dịch", "/insights"]],
+  ["reply-effectiveness", ["Báo cáo phản hồi", "/insights"]],
+  ["knowledge-gaps", ["Báo cáo tri thức", "/insights"]],
+  ["video-effectiveness", ["Báo cáo video", "/insights"]],
+  ["video.script", ["Soạn kịch bản", "/studio/video"]],
+  ["video.generate", ["Tạo video", "/studio/video"]],
+  ["video.import", ["Nhập video", "/studio/video"]],
+  ["knowledge.ingest", ["Đọc tài liệu", "/knowledge/documents"]],
+  ["knowledge.normalize", ["Chuẩn hóa tài liệu", "/knowledge"]],
+  ["knowledge.embed", ["Đồng bộ tài liệu", "/knowledge/documents#embeddings"]],
+  ["knowledge.answer", ["Tra cứu tri thức", "/knowledge/documents"]],
+]);
+
+export function ProcessingJobs({ jobs }: { jobs: Dashboard["jobs"] }) {
+  const relevant = jobs.filter(
+    (job) =>
+      ["QUEUED", "RUNNING", "FAILED", "PARTIAL"].includes(job.status) &&
+      jobsByKind.has(job.kind),
+  );
+  if (!relevant.length) return null;
+  return (
+    <details className="card processing">
+      <summary>
+        Tiến trình gần đây ({relevant.length})
+        {relevant.some((job) => ["FAILED", "PARTIAL"].includes(job.status)) && (
+          <span className="badge warn">Có lỗi cần xem</span>
+        )}
+      </summary>
+      {relevant.map((job) => {
+        const [name, href] = jobsByKind.get(job.kind)!;
+        return (
+          <Link href={href} className="row workflow-item between" key={job.id}>
+            <div>
+              <strong>{name}</strong>
+              <small className="muted block">
+                {scheduleTime.format(new Date(job.createdAt))}
+                {job.error && ` · ${displayError(job.error)}`}
+              </small>
+            </div>
+            <Badge value={job.status} />
+            <ChevronRight size={16} aria-hidden />
+          </Link>
+        );
+      })}
+    </details>
+  );
+}
+
+const PAGE_SIZE = 5;
+
+export function ActivityLog({ audits }: { audits: Dashboard["audits"] }) {
+  const [index, setIndex] = useState(0);
+  const pages = Math.ceil(audits.length / PAGE_SIZE);
+  const page = Math.min(index, Math.max(0, pages - 1));
+  const current = audits.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  return (
+    <section className="card activity-log" aria-labelledby="log-heading">
+      <div className="row between wrap">
+        <h2 id="log-heading">Nhật ký hoạt động</h2>
+        {pages > 1 && (
+          <div className="row">
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Hoạt động mới hơn"
+              disabled={!page}
+              onClick={() => setIndex(page - 1)}
+            >
+              <ChevronLeft size={18} aria-hidden />
+            </button>
+            <small className="muted" aria-live="polite">
+              Trang {page + 1}/{pages}
+            </small>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Hoạt động cũ hơn"
+              disabled={page === pages - 1}
+              onClick={() => setIndex(page + 1)}
+            >
+              <ChevronRight size={18} aria-hidden />
+            </button>
+          </div>
+        )}
+      </div>
+      {!current.length && <p className="muted mt">Chưa ghi nhận hoạt động.</p>}
+      <ol>
+        {current.map((audit) => {
+          const { title, actor, detail } = formatActivity(audit);
+          return (
+            <li key={audit.id} className="workflow-item">
+              <div className="row wrap between">
+                <strong>{title}</strong>
+                <time className="row compact muted" dateTime={audit.createdAt}>
+                  <Clock3 size={14} aria-hidden />{" "}
+                  {scheduleTime.format(new Date(audit.createdAt))}
+                </time>
+              </div>
+              <small className="muted">
+                {[actor, detail].filter(Boolean).join(" · ")}
+              </small>
+            </li>
+          );
+        })}
+      </ol>
     </section>
   );
 }
