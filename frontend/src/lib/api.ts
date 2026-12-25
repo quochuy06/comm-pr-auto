@@ -30,27 +30,45 @@ export const errorMessage = (e: unknown) =>
 export function useResource<T>(path: string | null, interval = 0) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState(path);
+  const [loading, setLoading] = useState(Boolean(path));
+  const [refreshing, setRefreshing] = useState(false);
   const [revision, setRevision] = useState(0);
-  const refresh = useCallback(() => setRevision((x) => x + 1), []);
+  if (query !== path) {
+    setQuery(path);
+    setData(null);
+    setError("");
+    setLoading(Boolean(path));
+    setRefreshing(false);
+  }
+  const refresh = useCallback(() => {
+    setRefreshing(true);
+    setRevision((x) => x + 1);
+  }, []);
   useEffect(() => {
     if (!path) return;
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     let inFlight = false;
     const load = async () => {
       if (inFlight) return;
       inFlight = true;
       try {
-        const value = await api<T>(path);
-        if (active) {
+        const value = await api<T>(path, { signal });
+        if (!signal.aborted) {
           setData(value);
           setError("");
         }
       } catch (e) {
-        if (active) setError(errorMessage(e));
+        if (!signal.aborted) {
+          setError(errorMessage(e));
+        }
       } finally {
         inFlight = false;
-        if (active) setLoading(false);
+        if (!signal.aborted) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     };
     void load();
@@ -60,9 +78,9 @@ export function useResource<T>(path: string | null, interval = 0) {
         }, interval)
       : null;
     return () => {
-      active = false;
+      controller.abort();
       if (timer) clearInterval(timer);
     };
   }, [path, revision, interval]);
-  return { data, error, loading, refresh, setData };
+  return { data, error, loading, refreshing, refresh, setData };
 }

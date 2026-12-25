@@ -27,13 +27,14 @@ import {
 } from "lucide-react";
 import { Brand } from "./brand";
 import { api, send } from "@/lib/api";
+import { searchKey } from "@/lib/presentation";
 import type { User } from "@/lib/types";
 const AuthContext = createContext<User | null>(null);
 export const useAuth = () => useContext(AuthContext);
 const publicPaths = new Set(["/login", "/privacy", "/terms", "/data-deletion"]);
 const groups = [
   {
-    name: "Không gian làm việc",
+    name: "Công việc",
     items: [
       { href: "/", label: "Tổng quan", icon: LayoutDashboard },
       { href: "/campaigns", label: "Chiến dịch", icon: FolderOpen },
@@ -83,6 +84,11 @@ const destinations = [
 function Navigation({ user, close }: { user: User; close?: () => void }) {
   const pathname = usePathname();
   const active = pathname === "/studio/pr" ? "/studio" : pathname;
+  const role = {
+    ADMIN: "Quản trị viên",
+    EDITOR: "Biên tập viên",
+    REVIEWER: "Người duyệt",
+  }[user.role];
   return (
     <div className="sidebar">
       <div className="brand-row">
@@ -128,15 +134,7 @@ function Navigation({ user, close }: { user: User; close?: () => void }) {
         <span className="user-avatar">{user.name.slice(0, 1)}</span>
         <div>
           <strong>{user.name}</strong>
-          <small className="muted block">
-            {
-              {
-                ADMIN: "Quản trị viên",
-                EDITOR: "Biên tập viên",
-                REVIEWER: "Người duyệt",
-              }[user.role]
-            }
-          </small>
+          {user.name !== role && <small className="muted block">{role}</small>}
         </div>
       </div>
     </div>
@@ -147,33 +145,61 @@ function PageSearch() {
   const ref = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  const normalize = (s: string) =>
-    s
-      .normalize("NFD")
-      .replace(/\p{M}/gu, "")
-      .toLowerCase()
-      .replaceAll("đ", "d");
   const results = destinations.filter((item) =>
-    normalize(item.label).includes(normalize(query.trim())),
+    searchKey(item.label).includes(searchKey(query)),
   );
+  function openSearch() {
+    ref.current?.showModal();
+    search.current?.focus();
+  }
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.key.toLowerCase() === "k" &&
+        !document.querySelector("dialog[open]")
+      ) {
+        event.preventDefault();
+        openSearch();
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
   return (
     <>
       <button
-        className="icon-button"
+        className="icon-button search-trigger"
         aria-label="Tìm trang"
+        aria-keyshortcuts="Control+k Meta+k"
         aria-haspopup="dialog"
-        onClick={() => {
-          ref.current?.showModal();
-          search.current?.focus();
-        }}
+        onClick={openSearch}
       >
-        <Search size={20} />
+        <Search size={18} aria-hidden />
+        <span>Tìm trang</span>
+        <kbd>Ctrl K</kbd>
       </button>
       <dialog
         className="page-search"
         aria-label="Tìm trang"
         ref={ref}
         onClose={() => setQuery("")}
+        onKeyDown={(event) => {
+          const links = Array.from(event.currentTarget.querySelectorAll("a"));
+          if (event.nativeEvent.isComposing || !links.length) return;
+          if (event.key === "Enter" && event.target === search.current) {
+            event.preventDefault();
+            links[0].click();
+          } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            const index = links.findIndex((link) => link === event.target);
+            const next = index + (event.key === "ArrowDown" ? 1 : -1);
+            (index === -1 && next < 0
+              ? links.at(-1)
+              : (links[next] ?? search.current)
+            )?.focus();
+          }
+        }}
       >
         <div className="row">
           <input
@@ -282,25 +308,21 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                 <Coffee size={19} />
               </span>
               <strong>Hiên Cà Phê</strong>
-              <span className="crumb">
-                {destinations.find((item) => item.href === pathname)?.label}
-              </span>
             </div>
             <div className="row tools">
               <PageSearch />
               <Link
                 href="/alerts"
                 aria-label="Cảnh báo rủi ro"
+                title="Cảnh báo rủi ro"
                 className="icon-button"
               >
                 <Bell size={20} />
               </Link>
-              <span className="user-avatar" title={user.name}>
-                {user.name.slice(0, 1)}
-              </span>
               <button
                 className="icon-button"
                 aria-label="Đăng xuất"
+                title="Đăng xuất"
                 onClick={async () => {
                   try {
                     await send("/auth/logout");
@@ -319,11 +341,6 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             {authError && <p className="notice error">{authError}</p>}
             {children}
           </main>
-          <footer className="footer">
-            PR Workspace · Bài viết lên Facebook theo lịch đã xác nhận. Phản hồi
-            theo mẫu được quản trị viên bật trước; trường hợp khác cần người
-            duyệt.
-          </footer>
         </div>
       </div>
     </AuthContext.Provider>
