@@ -25,7 +25,13 @@ type Summary = {
   }[];
 };
 
-function Groups({ source, pending }: { source: Source; pending: Set<string> }) {
+type SelectComment = { select?: (id: string) => void };
+
+function Groups({
+  source,
+  pending,
+  select,
+}: SelectComment & { source: Source; pending: Set<string> }) {
   const { data, loading, error, refresh } = useResource<Summary>(
     `/comments/summary?source=${source}`,
     30000,
@@ -34,7 +40,9 @@ function Groups({ source, pending }: { source: Source; pending: Set<string> }) {
     return (
       <>
         <Notice error={error} />
-        <button className="btn secondary small" onClick={refresh}>Thử lại</button>
+        <button className="btn secondary small" onClick={refresh}>
+          Thử lại
+        </button>
       </>
     );
   if (loading || !data) return <p role="status">Đang tổng hợp bình luận…</p>;
@@ -44,15 +52,25 @@ function Groups({ source, pending }: { source: Source; pending: Set<string> }) {
       {data.issues.map((group) => (
         <details className="mt" key={group.code}>
           <summary style={{ cursor: "pointer" }}>
-            <strong>{group.label}</strong> · {group.count} bình luận · {group.negative} tiêu cực{" "}
-            {group.urgent > 0 && <span className="badge danger">Cần kiểm tra {group.urgent}</span>}
+            <strong>{group.label}</strong> · {group.count} bình luận ·{" "}
+            {group.negative} tiêu cực{" "}
+            {group.urgent > 0 && (
+              <span className="badge danger">Cần kiểm tra {group.urgent}</span>
+            )}
           </summary>
           {group.evidence.map((item) => (
             <div className="reply" key={item.id}>
               <div className="row wrap">
                 <Badge value={item.sentiment} />
-                <small title={item.id}>{dateTime(item.createdAt)} · #{item.id.slice(0, 8)}</small>
-                {pending.has(item.id) && <a href={`#comment-${item.id}`}>Xem bình luận</a>}
+                <small>{dateTime(item.createdAt)}</small>
+                {select && pending.has(item.id) && (
+                  <button
+                    className="btn secondary small"
+                    onClick={() => select(item.id)}
+                  >
+                    Xem bình luận
+                  </button>
+                )}
               </div>
               <p className="compact mt" style={{ overflowWrap: "anywhere" }}>
                 {item.excerpt === null
@@ -65,8 +83,9 @@ function Groups({ source, pending }: { source: Source; pending: Set<string> }) {
       ))}
       {data.total > 0 && (
         <p className="hint mt">
-          {data.total} bình luận{data.hasMore ? " mới nhất" : ""} của nguồn đã chọn,
-          gồm cả những bình luận đã xử lý. {data.total - data.analyzed} chưa có kết quả phân tích.
+          {data.total} bình luận{data.hasMore ? " mới nhất" : ""} của nguồn đã
+          chọn, gồm cả những bình luận đã xử lý. {data.total - data.analyzed}{" "}
+          chưa có kết quả phân tích.
           {data.issues.length > 0 && "Mở từng nhóm để xem tối đa 3 dẫn chứng."}
         </p>
       )}
@@ -74,14 +93,23 @@ function Groups({ source, pending }: { source: Source; pending: Set<string> }) {
   );
 }
 
-export function CommentSummary({ comments }: { comments: ReviewComment[] }) {
+export function CommentSummary({
+  comments,
+  select,
+}: SelectComment & { comments: ReviewComment[] }) {
+  const [open, setOpen] = useState(false);
   const [source, setSource] = useState<Source>(() =>
     comments.some((c) => c.source === "FACEBOOK") ? "FACEBOOK" : "SIMULATOR",
   );
   return (
-    <section className="card" aria-label="Tóm tắt bình luận">
-      <div className="row wrap between">
-        <h2>Tóm tắt bình luận</h2>
+    <details
+      className="card"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>
+        <strong>Tóm tắt bình luận</strong>
+      </summary>
+      <div className="mt">
         <div className="row wrap" role="group" aria-label="Nguồn tóm tắt">
           {(["FACEBOOK", "SIMULATOR"] as const).map((value) => (
             <button
@@ -95,7 +123,14 @@ export function CommentSummary({ comments }: { comments: ReviewComment[] }) {
           ))}
         </div>
       </div>
-      <Groups key={source} source={source} pending={new Set(comments.map((c) => c.id))} />
-    </section>
+      {open && (
+        <Groups
+          key={source}
+          source={source}
+          select={select}
+          pending={new Set(comments.map((c) => c.id))}
+        />
+      )}
+    </details>
   );
 }
