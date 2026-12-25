@@ -72,16 +72,9 @@ type Entry = {
   input: { period?: Period; capturedAt?: string };
 };
 
-export function ReportList<T extends Entry>({
-  title,
-  empty,
-  resources,
-  describe,
-  detail,
-  action,
-  initialQuery = "",
-}: {
+type ReportProps<T extends Entry> = {
   title: string;
+  heading?: ReactNode;
   empty: string;
   resources: {
     data: T[] | null;
@@ -93,13 +86,35 @@ export function ReportList<T extends Entry>({
   detail: (entry: T) => ReactNode;
   action?: ReactNode;
   initialQuery?: string;
-}) {
+};
+
+export function ReportList<T extends Entry>(props: ReportProps<T>) {
+  const { title, heading, action } = props;
+  return (
+    <section className={`card ${styles.library}`} aria-label={title}>
+      <div className="row between wrap">
+        {heading ?? <h2>{title}</h2>}
+        {action}
+      </div>
+      <ReportRows key={title} {...props} />
+    </section>
+  );
+}
+
+function ReportRows<T extends Entry>({
+  empty,
+  resources,
+  describe,
+  detail,
+  initialQuery = "",
+}: ReportProps<T>) {
   const [selectedId, setSelectedId] = useState("");
   const [query, setQuery] = useState(initialQuery);
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(0);
   const items = resources.data ?? [];
   const selected = items.find((item) => item.id === selectedId);
+  const timestamp = selected?.input.capturedAt ?? selected?.createdAt;
   const needle = searchKey(query.trim());
   const states = new Set(items.map((item) => item.status));
   if (status) states.add(status);
@@ -142,11 +157,7 @@ export function ReportList<T extends Entry>({
   }
 
   return (
-    <section className={`card ${styles.library}`} aria-label={title}>
-      <div className="row between wrap">
-        <h2>{title}</h2>
-        {action}
-      </div>
+    <>
       {resources.loading && (
         <p role="status" className="muted mt">
           Đang tải…
@@ -168,19 +179,21 @@ export function ReportList<T extends Entry>({
       {!!items.length && (
         <>
           <div className={styles.filters} ref={listRef}>
-            <div className={styles.search}>
-              <Search size={17} aria-hidden />
-              <input
-                type="search"
-                aria-label="Tìm theo tên hoặc ngày"
-                placeholder="Tìm theo tên hoặc ngày"
-                value={query}
-                onChange={(event) => {
-                  setQuery(event.target.value);
-                  setPage(0);
-                }}
-              />
-            </div>
+            {(items.length > 1 || query || status) && (
+              <div className={styles.search}>
+                <Search size={17} aria-hidden />
+                <input
+                  type="search"
+                  aria-label="Tìm theo tên hoặc ngày"
+                  placeholder="Tìm theo tên hoặc ngày"
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setPage(0);
+                  }}
+                />
+              </div>
+            )}
             {(states.size > 1 || status) && (
               <select
                 aria-label="Lọc theo trạng thái"
@@ -271,27 +284,26 @@ export function ReportList<T extends Entry>({
       )}
       {selected && (
         <Dialog title={describe(selected)} onDismiss={() => setSelectedId("")}>
-          <div className={`row wrap between ${styles.status}`}>
-            {selected.input.period && (
-              <strong>{periodText(selected.input.period, true)}</strong>
-            )}
+          <div className={styles.status}>
+            <div>
+              {selected.input.period && (
+                <strong title={periodText(selected.input.period, true)}>
+                  {periodText(selected.input.period)}
+                </strong>
+              )}
+              {timestamp && (
+                <small className="muted">
+                  {selected.input.capturedAt ? "Ghi nhận" : "Tạo lúc"}{" "}
+                  {formatTime(timestamp)} (giờ Việt Nam)
+                </small>
+              )}
+            </div>
             <Badge value={selected.status} />
           </div>
-          {selected.input.capturedAt && (
-            <p className="muted compact">
-              Ghi nhận lúc {formatTime(selected.input.capturedAt)} (giờ Việt
-              Nam)
-            </p>
-          )}
-          {!selected.input.capturedAt && selected.createdAt && (
-            <p className="muted compact">
-              Tạo lúc {formatTime(selected.createdAt)} (giờ Việt Nam)
-            </p>
-          )}
           {detail(selected)}
         </Dialog>
       )}
-    </section>
+    </>
   );
 }
 

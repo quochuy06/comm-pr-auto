@@ -118,14 +118,61 @@ function RepurposeFields() {
         <p role="status">Đang tải bài viết…</p>
       ) : eligible.length ? (
         <p className="muted">
-          Tạo ba bản cho Facebook, LinkedIn và X. Mỗi bản cần được duyệt trước
-          khi tạo bài.
+          Tạo bản cho Facebook, LinkedIn và X. Sau khi duyệt cả ba bản, bạn có
+          thể tạo bài cho từng nền tảng.
         </p>
       ) : (
         !posts.error && (
           <p className="muted">Chưa có bài đã duyệt đủ tiêu đề và nội dung.</p>
         )
       )}
+    </>
+  );
+}
+
+function ReportNotes({ item }: { item: Artifact }) {
+  const { input, result } = item;
+  if (!result?.summary)
+    return (
+      <p>
+        {item.status === "FAILED"
+          ? "Chưa tạo được nhận xét. Bạn vẫn có thể tải số liệu đã lưu."
+          : "Đang tổng hợp nhận xét…"}
+      </p>
+    );
+
+  const title =
+    item.job?.mode === "SNAPSHOT"
+      ? "Tổng hợp từ số liệu đã lưu"
+      : "Nhận xét của AI";
+  const text = reportText(result.summary, input.period);
+  const notes = (
+    <>
+      <p className="prose-content">{text}</p>
+      {!!result.recommendations?.length && (
+        <ol className={styles.recommendations}>
+          {result.recommendations.map((r, i) => (
+            <li key={i}>{reportText(r, input.period)}</li>
+          ))}
+        </ol>
+      )}
+    </>
+  );
+  if (text.length + (result.recommendations?.join(" ").length ?? 0) > 350)
+    return (
+      <details>
+        <summary>
+          {title}
+          {!!result.recommendations?.length &&
+            ` · ${result.recommendations.length} đề xuất`}
+        </summary>
+        {notes}
+      </details>
+    );
+  return (
+    <>
+      <h3>{title}</h3>
+      {notes}
     </>
   );
 }
@@ -146,6 +193,9 @@ function ArtifactDetail({
   const busy = Boolean(pending);
   const report = item.kind === "report";
   const { input, result } = item;
+  const [index, setIndex] = useState(0);
+  const variants = result?.variants ?? [];
+  const variant = variants[index];
 
   async function action(route: string, method = "POST") {
     setPending(route);
@@ -172,49 +222,36 @@ function ArtifactDetail({
       {report ? (
         <>
           <CampaignMetrics metrics={input.metrics ?? {}} />
-          {result?.summary ? (
-            <>
-              <h3>
-                {item.job?.mode === "SNAPSHOT"
-                  ? "Tổng hợp từ số liệu đã lưu"
-                  : "Nhận xét của AI"}
-              </h3>
-              <p className="prose-content">
-                {reportText(result.summary, input.period)}
-              </p>
-              {!!result.recommendations?.length && (
-                <ol className={styles.recommendations}>
-                  {result.recommendations.map((r, i) => (
-                    <li key={i}>{reportText(r)}</li>
-                  ))}
-                </ol>
-              )}
-            </>
-          ) : (
-            <p>
-              {item.status === "FAILED"
-                ? "Chưa tạo được nhận xét. Bạn vẫn có thể tải số liệu đã lưu."
-                : "Đang tổng hợp nhận xét…"}
-            </p>
-          )}
+          <ReportNotes item={item} />
         </>
       ) : (
         <>
-          {item.campaign?.name && <p>{item.campaign.name}</p>}
-          {input.tone && (
-            <p className="muted">
-              Giọng thương hiệu · {input.tone} ·{" "}
-              {input.groundedSources?.length
-                ? input.groundedSources.length + " nguồn tri thức đã duyệt"
-                : "Chỉ dùng bài gốc"}
-            </p>
-          )}
-          {result?.review && <p className="muted">{result.review.reason}</p>}
-          {result?.variants?.map((variant, index) => (
-            <div className="comment" key={variant.platform}>
-              <strong>
-                {variant.platform} · {variant.headline}
-              </strong>
+          {variant && (
+            <div className={styles.variant}>
+              <div
+                className={styles.platforms}
+                role="group"
+                aria-label="Nền tảng"
+              >
+                {variants.map(({ platform }, position) => (
+                  <button
+                    key={platform}
+                    type="button"
+                    aria-pressed={index === position}
+                    disabled={busy}
+                    onClick={() => {
+                      setIndex(position);
+                      setError("");
+                      setMessage("");
+                    }}
+                  >
+                    {platform}
+                  </button>
+                ))}
+              </div>
+              {variant.headline !== input.source?.headline && (
+                <h3>{variant.headline}</h3>
+              )}
               <p className="prose-content">{variant.content}</p>
               {item.createdPosts?.[index] ? (
                 <Link className="btn secondary small" href="/approval">
@@ -224,7 +261,7 @@ function ArtifactDetail({
                 editor &&
                 item.status === "APPROVED" && (
                   <button
-                    className="btn secondary small"
+                    className="btn"
                     disabled={busy}
                     onClick={() => action(`variants/${index}`)}
                   >
@@ -233,11 +270,34 @@ function ArtifactDetail({
                 )
               )}
             </div>
-          ))}
+          )}
+          {(item.campaign?.name || input.tone || result?.review?.reason) && (
+            <details>
+              <summary>Thông tin chuyển thể</summary>
+              {item.campaign?.name && <p>Chiến dịch · {item.campaign.name}</p>}
+              {input.tone && (
+                <p>
+                  Giọng thương hiệu · {input.tone} ·{" "}
+                  {input.groundedSources?.length
+                    ? input.groundedSources.length + " nguồn tri thức đã duyệt"
+                    : "Chỉ dùng bài gốc"}
+                </p>
+              )}
+              {result?.review?.reason && <p>{result.review.reason}</p>}
+            </details>
+          )}
         </>
       )}
       <Notice error={error} message={message} />
-      <div className="row wrap">
+      {reviewer &&
+        item.status === "PENDING_APPROVAL" &&
+        variants.length > 1 && (
+          <p className="hint">
+            Quyết định duyệt hoặc từ chối áp dụng cho cả {variants.length} phiên
+            bản.
+          </p>
+        )}
+      <div className={styles.actions}>
         {reviewer && item.status === "PENDING_APPROVAL" && (
           <>
             <button
