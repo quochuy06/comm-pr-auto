@@ -44,7 +44,7 @@ const failures = new Map([
     "Không kết nối được với máy chủ. Hãy kiểm tra đường truyền.",
   ],
   ["LOCAL_TIMEOUT", "Dịch vụ AI phản hồi quá chậm. Hãy kiểm tra lại sau."],
-  ["LOCAL_UNAVAILABLE", "Dịch vụ AI trên máy cá nhân chưa sẵn sàng."],
+  ["LOCAL_UNAVAILABLE", "Dịch vụ AI chưa sẵn sàng."],
   [
     "VIDEO_SCRIPT_SOURCE_CHANGED",
     "Bài viết đã thay đổi. Hãy kiểm tra lại kịch bản.",

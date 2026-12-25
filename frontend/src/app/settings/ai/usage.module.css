@@ -99,6 +99,7 @@
 }
 .model {
   display: grid;
+  align-items: center;
   grid-template-columns: minmax(0, 1fr) minmax(0, 3.6fr);
   gap: 12px;
   padding: 16px 0;

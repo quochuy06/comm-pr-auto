@@ -39,3 +39,22 @@ export function modelPurpose(model: string) {
   if (model?.startsWith("gemini-")) return "Hỏi đáp bằng Gemini";
   return "Mô hình khác";
 }
+
+const reasons = new Map([
+  ["LOCAL_TIMEOUT", "Quá thời gian chờ phản hồi"],
+  ["LOCAL_UNAVAILABLE", "Không kết nối được dịch vụ AI"],
+  ["LOCAL_BUSY", "Dịch vụ AI đang quá tải"],
+  ["LOCAL_UNAUTHORIZED", "Không có quyền kết nối dịch vụ AI"],
+  ["LOCAL_NOT_CONFIGURED", "Chưa thiết lập kết nối AI"],
+  ["LOCAL_INVALID_REQUEST", "Yêu cầu không hợp lệ"],
+  ["LOCAL_INVALID_RESPONSE", "Dữ liệu phản hồi không hợp lệ"],
+  ["LOCAL_MODEL_MISSING", "Một hoặc nhiều mô hình chưa sẵn sàng"],
+  ["LOCAL_INFERENCE_ERROR", "AI không xử lý được yêu cầu"],
+  ["CLOUD_TIMEOUT", "Gemini quá thời gian chờ phản hồi"],
+  ["CLOUD_UNAVAILABLE", "Không kết nối được Gemini"],
+  ["CLOUD_INVALID_RESPONSE", "Dữ liệu từ Gemini không hợp lệ"],
+]);
+
+export function aiFailureReason(code: string, fallback = "Lỗi khác") {
+  return reasons.get(code) ?? fallback;
+}
