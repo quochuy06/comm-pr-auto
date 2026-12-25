@@ -108,7 +108,7 @@ export interface VideoJob {
   jobId: string;
   assetId: string | null;
   status: VideoStatus;
-  provider: "fal" | "agnes" | "mock";
+  provider: "fal" | "agnes" | "mock" | "kie";
   prompt: string;
   params: {
     duration: number;

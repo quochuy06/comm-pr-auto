@@ -4,6 +4,11 @@ import styles from "../studio.module.css";
 import { errorMessage, send, useResource } from "@/lib/api";
 import { dateTime, Notice } from "@/components/ui";
 import { useAuth } from "@/components/shell";
+import {
+  validDuration,
+  VideoEstimate,
+  type VideoOptions,
+} from "./generation-options";
 
 type SourcePost = { id: string; topic: string; headline: string | null };
 type Scene = {
@@ -219,9 +224,11 @@ function ScriptDraft({
 }
 
 export default function VideoScriptPanel({
+  options,
   canGenerate,
   onGenerate,
 }: {
+  options: VideoOptions | null;
   canGenerate: boolean;
   onGenerate: (jobId: string, version: number) => void;
 }) {
@@ -232,20 +239,26 @@ export default function VideoScriptPanel({
     writable ? "/video/scripts/posts" : null,
   );
   const scripts = useResource<ScriptJob[]>("/video/scripts", 5000);
+  const [selectedDuration, setSelectedDuration] = useState<string>();
+  const scriptOptions = options?.provider === "kie" ? options : null;
+  const duration = selectedDuration ?? (scriptOptions ? "15" : "8");
+  const seconds = Number(duration);
   const [expanded, setExpanded] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const canDraft =
+    writable && !busy && !!posts.data?.length && validDuration(scriptOptions, seconds);
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (!canDraft) return;
     const data = new FormData(event.currentTarget);
     setBusy(true);
     setError("");
     try {
       const job = await send<ScriptJob>("/video/scripts", "POST", {
         postId: data.get("postId"),
-        duration: Number(data.get("duration")),
+        duration: seconds,
         aspectRatio: data.get("aspectRatio"),
       });
       setExpanded(job.jobId);
@@ -288,9 +301,10 @@ export default function VideoScriptPanel({
               <input
                 type="number"
                 name="duration"
-                min={3}
-                max={30}
-                defaultValue={8}
+                min={scriptOptions?.minDuration ?? 3}
+                max={scriptOptions?.maxDuration ?? 30}
+                value={duration}
+                onChange={(event) => setSelectedDuration(event.target.value)}
                 required
                 disabled={busy}
               />
@@ -304,7 +318,8 @@ export default function VideoScriptPanel({
               </select>
             </label>
           </div>
-          <button className="btn full" disabled={busy || !posts.data?.length}>
+          <VideoEstimate options={scriptOptions} seconds={seconds} />
+          <button className="btn full" disabled={!canDraft}>
             <Sparkles size={17} aria-hidden />
             {busy ? "Đang gửi…" : "Soạn kịch bản"}
           </button>
@@ -359,16 +374,21 @@ export default function VideoScriptPanel({
                 />
               )}
               {job.script?.acceptedAt && writable && (
-                <button
-                  className="btn"
-                  type="button"
-                  disabled={!canGenerate}
-                  onClick={() => {
-                    if (job.script) onGenerate(job.jobId, job.script.version);
-                  }}
-                >
-                  Tạo video từ kịch bản
-                </button>
+                <>
+                  <VideoEstimate options={options} seconds={job.duration} />
+                  <button
+                    className="btn"
+                    type="button"
+                    disabled={
+                      !canGenerate || !validDuration(options, job.duration)
+                    }
+                    onClick={() => {
+                      if (job.script) onGenerate(job.jobId, job.script.version);
+                    }}
+                  >
+                    Tạo video từ kịch bản
+                  </button>
+                </>
               )}
             </>
           )}
