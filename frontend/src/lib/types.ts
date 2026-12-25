@@ -136,6 +136,7 @@ export type ReplyReviewStatus = "PENDING" | "APPROVED" | "REJECTED";
 type ReplyTelemetry = {
   requestId: string;
   task: string;
+  latencyMs?: number;
   errorCode: string | null;
   fallbackReason?: string | null;
   provider?: string;
@@ -181,6 +182,8 @@ export interface ReplyDecision {
   updatedAt?: string;
   sendStatus?: "PENDING" | "SENDING" | "SENT" | "FAILED" | "UNCERTAIN" | "SKIPPED" | null;
   sendError?: string | null;
+  attemptedAt?: string | null;
+  advice?: { incomingAt: string; createdAt: string } | null;
   externalReplyId?: string | null;
   escalatedAt?: string | null;
   adviceKey?: string | null;

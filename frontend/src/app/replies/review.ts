@@ -22,6 +22,91 @@ export function snapshotMismatch(d: ReplyDecision) {
     snapshot?.sources?.some(s => s.pageId != null && s.pageId !== d.pageId);
 }
 
+// The final write records the API result. It cannot prove that the customer
+// received or opened a message. An uncertain attempt may be updated much later.
+export function messengerTiming(d: ReplyDecision) {
+  if (d.channel !== "MESSENGER" || !d.adviceKey || !d.advice || snapshotMismatch(d)) return null;
+  const incoming = Date.parse(d.advice.incomingAt);
+  const received = Date.parse(d.advice.createdAt);
+  const result = Date.parse(d.updatedAt ?? "");
+  const attempt = Date.parse(d.attemptedAt ?? "");
+  if (!(received >= incoming)) return null;
+  const snapshot = d.sourceSnapshot;
+  const classify = snapshot?.classificationTelemetry;
+  const answer = snapshot?.answerTelemetry;
+  const aiMs = snapshot?.requestId === d.adviceKey && snapshot.pageId === d.pageId &&
+    classify?.requestId === d.adviceKey && classify.task === "community.classify" &&
+    answer?.requestId === d.adviceKey && answer.task === "knowledge.answer" &&
+    typeof classify.latencyMs === "number" && classify.latencyMs >= 0 &&
+    typeof answer.latencyMs === "number" && answer.latencyMs >= 0
+    ? classify.latencyMs + answer.latencyMs : null;
+  const final = (d.sendStatus === "SENT" || d.sendStatus === "FAILED") &&
+    result >= attempt && attempt >= received;
+  return {
+    waitMs: received - incoming,
+    aiMs: Number.isSafeInteger(aiMs) ? aiMs : null,
+    sendMs: final ? result - attempt : null,
+    totalMs: final ? result - incoming : null,
+  };
+}
+
+const safeErrors = new Set([
+  "Page đã đổi.",
+  "Nội dung thực đơn không khớp nguồn đã duyệt.",
+  "Đã gửi lời dẫn nhưng chưa xác nhận được ảnh thực đơn.",
+  "Không xác minh được yêu cầu xem thực đơn.",
+  "Đã hết thời hạn hoặc nguồn và cấu hình đã thay đổi.",
+  "Ảnh hoặc lời dẫn thực đơn không hợp lệ.",
+  "Chưa chuẩn bị được ảnh thực đơn.",
+  "Tin nhắn không còn được xác minh trong cửa sổ 24 giờ.",
+  "Cấu hình hoặc nguồn đã đổi trước khi gửi.",
+  "Nội dung menu không khớp nguồn đã duyệt.",
+  "Ảnh thực đơn không hợp lệ.",
+  "Không nhận được phản hồi đầy đủ từ Facebook.",
+  "Phiên bản nguồn, cấu hình hoặc nội dung gốc không còn hợp lệ.",
+]);
+
+export function sendIssue(d: ReplyDecision) {
+  if (d.channel !== "MESSENGER") return d.sendError || null;
+  if (d.sendStatus !== "FAILED" && d.sendStatus !== "UNCERTAIN" && d.sendStatus !== "SKIPPED")
+    return null;
+  const error = d.sendError ?? "";
+  if (safeErrors.has(error)) return error;
+  const graph = error.match(/\(HTTP (\d{3})(?:, mã (\d{1,10}))?(?:, mã phụ (\d{1,10}))?\)$/);
+  if (graph) {
+    const [, status, code, subcode] = graph;
+    const reason = code === "190" ? "Cần kết nối lại Page." :
+      code === "10" || code === "200" ? "Ứng dụng thiếu quyền với Page." :
+      code === "100" ? "Meta báo tham số không hợp lệ." : "API Meta báo lỗi.";
+    return [reason, "HTTP " + status, code && "Mã " + code, subcode && "Mã phụ " + subcode]
+      .filter(Boolean).join(" · ");
+  }
+  if (d.sendStatus === "FAILED") return "Không gửi được phản hồi. Kiểm tra kết nối và nội dung.";
+  return null;
+}
+
+// The record holds the approved source, not proof of the attachment format
+// used for delivery. Only show a preview for that exact Messenger answer.
+const menuImage = /(?:^|\s)(https:\/\/top2lowcode\.io\.vn\/media\/hien-menu-[a-f0-9]{10}\.png)$/;
+
+export function replyMenu(d: ReplyDecision) {
+  const snapshot = d.sourceSnapshot;
+  if (!d.adviceKey || snapshot?.requestId !== d.adviceKey || snapshot.pageId !== d.pageId ||
+      snapshotMismatch(d) || !d.replyText || d.status === "REJECTED" ||
+      (d.decision !== "PENDING_APPROVAL" && d.decision !== "READY_TO_SEND") ||
+      d.channel !== "MESSENGER") return null;
+
+  const request = d.inboundText.toLowerCase().replace(/đ/g, "d").normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim();
+  if (!/\b(?:menu|thuc don|bang gia)\b/.test(request)) return null;
+
+  const url = d.replyText.match(menuImage)?.[1];
+  if (!url || !snapshot.sources?.some(s => s.pageId === d.pageId &&
+      s.excerpt?.split(/\r?\n/).some(line => line.trim() === d.replyText))) return null;
+  const caption = d.replyText.slice(0, -url.length).trimEnd();
+  return /https?:\/\//i.test(caption) ? null : { url, caption };
+}
+
 const failures = new Map([
   ["LOCAL_UNAVAILABLE", "Không kết nối được với Ollama."],
   ["LOCAL_TIMEOUT", "Ollama không trả lời kịp."],
