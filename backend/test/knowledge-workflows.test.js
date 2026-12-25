@@ -13,6 +13,7 @@ import db from "../src/prisma.js";
 import { tokenHash } from "../src/lib/security.js";
 import { HttpError } from "../src/lib/errors.js";
 import { createContractJob, claimContractJob, finalizeContractJob } from "../src/services/workflowRuntime.js";
+import { verifyAnswerCallback } from "../src/services/answerWorkflow.js";
 import { ingestUpload, uploadDir } from "../src/services/documents.js";
 
 const skip = process.env.RUN_DB_TESTS !== "true";
@@ -120,6 +121,56 @@ test("G1 node logic: validate identifiers, chunking, citations and failure resul
     { env: ingestEnvelope(), status: "SUCCEEDED", result: { a: 1 }, sources: [] });
   assert.deepEqual(cbOk.result, { a: 1 });
   assert.equal(cbOk.error, undefined);
+});
+
+test("WF05 Messenger preserves whole-line quotes and emits each cited version once", async () => {
+  const workflow = loadWf("hoang-05-answer-draft.json");
+  const env = ingestEnvelope({ kind: "knowledge.answer",
+    context: { requestId: "req-1", channel: "MESSENGER", question: "50k có thể uống gì?" } });
+  const source = (chunkId, quote) => ({
+    id: "v1", version: 1, documentId: "doc", pageId: env.pageId, chunkId, quote,
+    excerpt: "Giá?\r\n" + quote,
+  });
+  const a = source("a", "Cà phê đen đá 25.000đ một ly.");
+  const b = source("b", "Bạc xỉu 30.000đ một ly.");
+  const c = { ...source("c", "Trà vải 35.000đ một ly."), id: "v2", version: 2, documentId: "doc-2" };
+  const first = { id: a.id, version: 1 }, second = { id: c.id, version: 2 };
+  const result = { requestId: "req-1", status: "SUFFICIENT", review: { grounded: true },
+    reply: "Dạ, mình có thể chọn cà phê đen đá 25.000đ hoặc bạc xỉu 30.000đ ạ.",
+    sources: [a, b], sourceVersions: [first] };
+  const verify = (changes = {}, context = {}) => runNode(workflow, "10 Verify citations", {
+    env: { ...env, context: { ...env.context, ...context } }, answer: { ...result, ...changes },
+  });
+  const refs = [{ ...first, pageId: env.pageId }];
+  const valid = verify();
+  assert.deepEqual(structuredClone(valid.sources), refs);
+  assert.deepEqual(valid.result, result);
+  assert.deepEqual(structuredClone(verify({ sources: [a, c, b], sourceVersions: [first, second] }).sources),
+    [...refs, { ...second, pageId: env.pageId }]);
+  for (const invalid of [
+    { sources: [a, a] }, { sources: [a, { ...b, version: 2 }] },
+    { sources: [a, { ...b, pageId: "foreign" }] }, { sources: [a, { ...b, documentId: "other" }] },
+    { sources: [a, { ...b, quote: undefined }] }, { sources: [a, { ...b, quote: "" }] },
+    { sources: [a, { ...b, quote: "30.000đ" }] }, { sources: [a, { ...b, quote: a.quote }] },
+    { sources: [a, b, c, { ...a, chunkId: "d" }], sourceVersions: [first, second] },
+    { sources: [a, c], sourceVersions: [second, first] }, { sourceVersions: [first, first] },
+    { review: { grounded: false } },
+  ]) assert.equal(verify(invalid).fail.code, "ANSWER_UNGROUNDED");
+  for (const context of [{ channel: "COMMENT" }, { channel: "INTERNAL" }, { documentId: "other" }])
+    assert.equal(verify({}, context).fail.code, "ANSWER_UNGROUNDED");
+
+  const callback = structuredClone(runNode(workflow, "13 Build callback", valid));
+  const attempt = { receipt: { pendingAnswer: result } };
+  for (const forged of [
+    { result: { ...result, reply: "Tặng miễn phí." } },
+    { result: { ...result, sources: [a, { ...b, chunkId: "new" }] } },
+    { sources: [...refs, ...refs] }, { sources: [] },
+    { context: { ...env.context, question: "Câu hỏi khác" } },
+  ]) await assert.rejects(verifyAnswerCallback({}, env, attempt, { ...callback, ...forged }), { status: 409 });
+  // Even a matching staged answer cannot pass when its approved chunks have disappeared.
+  const stale = await verifyAnswerCallback({ $queryRaw: async () => [] }, env, attempt, callback);
+  assert.equal(stale.errorCode, "SOURCE_CHANGED");
+  assert.equal(stale.reply, null);
 });
 
 // ── Contract runtime: business kinds, result shapes, source recheck ──────────

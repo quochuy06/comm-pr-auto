@@ -321,16 +321,31 @@ function buildAnswer() {
   `});
   w.add("10 Verify citations","code",{jsCode:`
     const {env,answer}= $json;
-    const refs=answer.sourceVersions;
-    const sources=answer.sources;
-    const valid=answer.review?.grounded===true && typeof answer.reply==='string' && !!answer.reply.trim() &&
-      Array.isArray(sources) && sources.length>0 && sources.length<=3 && Array.isArray(refs) &&
-      refs.length===sources.length && new Set(sources.map(s=>s.id)).size===sources.length &&
-      sources.every((s,i)=>s?.pageId===env.pageId && (!env.context.documentId || s.documentId===env.context.documentId) &&
-        s.id && s.chunkId && refs[i]?.id===s.id && Number.isSafeInteger(s.version) && s.version>=1 &&
-        refs[i].version===s.version && typeof s.excerpt==='string' && s.excerpt.includes(answer.reply));
-    if(!valid) return {json:{env,fail:{code:'ANSWER_UNGROUNDED',message:'Cần kiểm tra lại các trích dẫn.'}}};
-    return {json:{env,status:'SUCCEEDED',result:answer,sources:sources.map(({id,version,pageId})=>({id,version,pageId}))}};
+    const {sources,sourceVersions:refs}=answer;
+    const fail=()=>({json:{env,fail:{code:'ANSWER_UNGROUNDED',message:'Cần kiểm tra lại các trích dẫn.'}}});
+    if(answer.review?.grounded!==true || typeof answer.reply!=='string' || !answer.reply.trim() ||
+       !Array.isArray(sources) || !sources.length || sources.length>3 || !Array.isArray(refs)) return fail();
+    const composed=sources.some(s=>s && Object.hasOwn(s,'quote'));
+    if(composed && env.context.channel!=='MESSENGER') return fail();
+    const chunks=new Set(), versions=new Map();
+    const id=v=>typeof v==='string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(v);
+    for(const s of sources) {
+      if(s?.pageId!==env.pageId || (env.context.documentId && s.documentId!==env.context.documentId) ||
+         !id(s.id) || !id(s.chunkId) || !Number.isSafeInteger(s.version) || s.version<1 ||
+         typeof s.excerpt!=='string' || chunks.has(s.chunkId)) return fail();
+      chunks.add(s.chunkId);
+      const prior=versions.get(s.id);
+      if(composed) {
+        // The backend recomputes the template from the active approved chunks.
+        if(!id(s.documentId) || !s.quote || typeof s.quote!=='string' || !s.quote.trim() ||
+           !s.excerpt.split(/\\r?\\n/).some(line=>line.trim()===s.quote) ||
+           (prior && (prior.documentId!==s.documentId || prior.version!==s.version))) return fail();
+      } else if(prior || !s.excerpt.includes(answer.reply)) return fail();
+      if(!prior) versions.set(s.id,s);
+    }
+    const unique=[...versions.values()];
+    if(refs.length!==unique.length || !unique.every((s,i)=>refs[i]?.id===s.id && refs[i].version===s.version)) return fail();
+    return {json:{env,status:'SUCCEEDED',result:answer,sources:unique.map(({id,version,pageId})=>({id,version,pageId}))}};
   `});
   ifNode(w,"11 Result valid","={{ !$json.fail }}");
   w.add("12 Build failure result","code",{jsCode:FAILURE_RESULT});

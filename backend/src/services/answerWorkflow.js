@@ -44,7 +44,7 @@ export async function runAnswerStep(db, input, draft = draftKnowledgeAnswer) {
       await currentAdviceConfig(db, advice);
     }
     answer = await draft(db, { pageId, question: env.context.question, documentId: env.context.documentId, requestId,
-      mode: advice?.mode ?? "SEMI_AUTO" });
+      channel: advice?.channel, mode: advice?.mode ?? "SEMI_AUTO" });
   } catch (error) {
     answer = stop(requestId, error.status === 409 ? "ADVICE_CONFIG_CHANGED" : "ANSWER_UNAVAILABLE");
   }
@@ -61,8 +61,34 @@ export async function runAnswerStep(db, input, draft = draftKnowledgeAnswer) {
   return answer;
 }
 
+// A composed answer keeps every quoted chunk in the staged result. Its
+// envelope cites each version only once, in first-appearance order.
+function callbackReferences(snapshot, answer) {
+  const { sources } = answer;
+  if (!Array.isArray(sources)) throw conflict();
+  if (!sources.some(s => s && Object.hasOwn(s, "quote")))
+    return sources.map(({ id, version, pageId }) => ({ id, version, pageId }));
+  if (snapshot.context.channel !== "MESSENGER" || answer.status !== "SUFFICIENT" ||
+      answer.review?.grounded !== true || sources.length > 3) throw conflict();
+  const chunks = new Set(), versions = new Map();
+  for (const source of sources) {
+    if (!source?.chunkId || chunks.has(source.chunkId) || source.pageId !== snapshot.pageId ||
+        !source.documentId || (snapshot.context.documentId && source.documentId !== snapshot.context.documentId) ||
+        !source.id || !Number.isSafeInteger(source.version) || source.version < 1 ||
+        typeof source.quote !== "string" || !source.quote.trim() || typeof source.excerpt !== "string" ||
+        !source.excerpt.split(/\r?\n/).some(line => line.trim() === source.quote)) throw conflict();
+    chunks.add(source.chunkId);
+    const prior = versions.get(source.id);
+    if (!prior) versions.set(source.id, source);
+    else if (prior.documentId !== source.documentId || prior.version !== source.version) throw conflict();
+  }
+  const refs = [...versions.values()].map(({ id, version }) => ({ id, version }));
+  if (!isDeepStrictEqual(answer.sourceVersions, refs)) throw conflict();
+  return refs.map(ref => ({ ...ref, pageId: snapshot.pageId }));
+}
+
 export async function verifyAnswerCallback(tx, snapshot, attempt, payload) {
-  const { requestId, documentId } = snapshot.context;
+  const { requestId, documentId, question, channel } = snapshot.context;
   if (!isDeepStrictEqual(snapshot.context, payload.context)) throw conflict();
   const answer = attempt.receipt?.pendingAnswer;
   if (payload.status === "FAILED" || payload.status === "CANCELLED") {
@@ -71,9 +97,10 @@ export async function verifyAnswerCallback(tx, snapshot, attempt, payload) {
   }
   if (!answer || answer.errorCode || payload.status !== "SUCCEEDED" ||
       answer.requestId !== requestId || !isDeepStrictEqual(payload.result, answer) ||
-      !isDeepStrictEqual(payload.sources, answer.sources.map(({ id, version, pageId }) => ({ id, version, pageId }))))
+      !isDeepStrictEqual(payload.sources, callbackReferences(snapshot, answer)))
     throw conflict();
-  if (answer.status === "SUFFICIENT" && !await currentAnswerSources(tx, snapshot.pageId, answer.sources, { documentId, reply: answer.reply }))
+  if (answer.status === "SUFFICIENT" && !await currentAnswerSources(tx, snapshot.pageId, answer.sources,
+    { documentId, question, channel, requestId, reply: answer.reply }))
     return { ...answer, ...stop(requestId, "SOURCE_CHANGED"), telemetry: answer.telemetry, retrieval: answer.retrieval };
   return answer;
 }
@@ -81,8 +108,9 @@ export async function verifyAnswerCallback(tx, snapshot, attempt, payload) {
 // Re-check at read time too. Never serve a stale excerpt from an old receipt.
 export async function answerForDisplay(db, snapshot, receipt) {
   const answer = receipt?.result ?? receipt?.answer;
+  const { documentId, question, channel } = snapshot.context;
   if (!answer || answer.requestId !== snapshot.context.requestId) return null;
   if (answer.status === "SUFFICIENT" && !await currentAnswerSources(db, snapshot.pageId, answer.sources,
-    { documentId: snapshot.context.documentId, reply: answer.reply })) return stop(answer.requestId, "SOURCE_CHANGED");
+    { documentId, question, channel, requestId: answer.requestId, reply: answer.reply })) return stop(answer.requestId, "SOURCE_CHANGED");
   return answer;
 }
