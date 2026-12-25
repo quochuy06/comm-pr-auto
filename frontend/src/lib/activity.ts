@@ -40,6 +40,7 @@ const actions = new Map(
     REPLY_ADVICE_DELIVERY: "Đã cập nhật kết quả gửi phản hồi",
     REPLY_ADVICE_ESCALATED: "Đã chuyển phản hồi quá hạn cho người phụ trách",
     "reply_decision.create": "Đã tạo đề xuất phản hồi",
+    "reply_decision.suggest": "AI đã gợi ý phản hồi để duyệt",
     "reply_decision.edit": "Đã sửa phản hồi",
     "reply_decision.approve": "Đã duyệt phản hồi",
     "reply_decision.reject": "Đã từ chối phản hồi",

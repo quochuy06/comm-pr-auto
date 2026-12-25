@@ -142,6 +142,7 @@ type ReplyTelemetry = {
   provider?: string;
 };
 export interface ReplySourceSnapshot {
+  acknowledgement?: string;
   classificationTelemetry?: ReplyTelemetry | null;
   answerTelemetry?: ReplyTelemetry | null;
   sources?: {
@@ -164,6 +165,8 @@ export interface ReplySourceSnapshot {
   } | null;
 }
 export interface ReplyDecision {
+  suggestionKind?: "KNOWLEDGE" | "ACKNOWLEDGEMENT" | null;
+  deliveryBlock?: string | null;
   id: string;
   pageId: string;
   channel: ReplyChannel;
