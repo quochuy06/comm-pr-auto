@@ -13,7 +13,8 @@ import { useAuth } from "@/components/shell";
 import { PostPicker } from "@/components/post-picker";
 import { PageTitle, Notice } from "@/components/ui";
 import type { Campaign, Post } from "@/lib/types";
-import { CampaignMetrics, reportText } from "./campaign-metrics";
+import { reportText } from "./report-text";
+import { CampaignMetrics } from "./campaign-metrics";
 import {
   CreateButton,
   ReportDates,
@@ -178,7 +179,9 @@ function ArtifactDetail({
                   ? "Tổng hợp từ số liệu đã lưu"
                   : "Nhận xét của AI"}
               </h3>
-              <p className="prose-content">{reportText(result.summary)}</p>
+              <p className="prose-content">
+                {reportText(result.summary, input.period)}
+              </p>
               {!!result.recommendations?.length && (
                 <ol className={styles.recommendations}>
                   {result.recommendations.map((r, i) => (

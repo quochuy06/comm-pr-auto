@@ -93,55 +93,74 @@ const percentage = (rate: Rate) =>
   rate.percent === null
     ? "Chưa đủ dữ liệu"
     : `${rate.percent}% (${rate.numerator}/${rate.denominator})`;
+function ReplyChannel({ row }: { row: ReplyResult["channels"][number] }) {
+  const channel = channelLabels[row.channel] ?? "Kênh khác";
+  if (row.received === 0)
+    return <p className="hint">{channel} không có yêu cầu trong kỳ.</p>;
+  return (
+    <div className="comment">
+      <h4>{channel}</h4>
+      <p>
+        Thất bại {percentage(row.failureRate)} · Chuyển người duyệt{" "}
+        {percentage(row.handoverRate)}
+      </p>
+      {row.sent > 0 && (
+        <p>
+          Gửi tự động {percentage(row.automaticShareOfSent)} · Qua duyệt{" "}
+          {percentage(row.reviewedShareOfSent)}
+        </p>
+      )}
+      <p>
+        Chờ duyệt {row.counts.PENDING_REVIEW} · Chưa rõ kết quả{" "}
+        {row.counts.UNCERTAIN} · Đang xếp hàng {row.counts.QUEUED}
+      </p>
+      {row.modes
+        .filter((mode) => mode.received > 0)
+        .map((mode) => (
+          <p key={mode.mode}>
+            {label(mode.mode)} · Đã nhận {mode.received} · Đã gửi {mode.sent} ·
+            Tỷ lệ gửi {percentage(mode.deliveryRate)}
+          </p>
+        ))}
+    </div>
+  );
+}
 function ReplyMetrics({ result }: { result: ReplyResult }) {
+  const { overall, channels } = result;
+  const { averageSeconds, sampleCount } = overall.responseTime;
   return (
     <>
-      <div className="grid two">
-        <div className="comment">
-          Đã nhận<strong className="block">{result.overall.received}</strong>
-        </div>
-        <div className="comment">
-          Đã gửi<strong className="block">{result.overall.sent}</strong>
-        </div>
-        <div className="comment">
-          Tỷ lệ gửi
-          <strong className="block">
-            {percentage(result.overall.deliveryRate)}
-          </strong>
-        </div>
-        <div className="comment">
-          Thời gian phản hồi trung bình
-          <strong className="block">
-            {result.overall.responseTime.averageSeconds === null
-              ? "Chưa đủ dữ liệu"
-              : `${result.overall.responseTime.averageSeconds} giây`}
-          </strong>
-          <small>{result.overall.responseTime.sampleCount} mẫu thời gian</small>
-        </div>
-      </div>
-      {result.channels.map((row) => (
-        <div className="comment" key={row.channel}>
-          <h4>{channelLabels[row.channel]}</h4>
-          <p>
-            Thất bại {percentage(row.failureRate)} · Chuyển người{" "}
-            {percentage(row.handoverRate)}
-          </p>
-          <p>
-            Tự động trong số đã gửi {percentage(row.automaticShareOfSent)} · Qua
-            duyệt {percentage(row.reviewedShareOfSent)}
-          </p>
-          <p>
-            Chờ duyệt {row.counts.PENDING_REVIEW} · Chưa rõ kết quả{" "}
-            {row.counts.UNCERTAIN} · Đang xếp hàng {row.counts.QUEUED}
-          </p>
-          {row.modes.map((mode) => (
-            <p key={mode.mode}>
-              {label(mode.mode)} · Đã nhận {mode.received} · Đã gửi {mode.sent}{" "}
-              · Tỷ lệ gửi {percentage(mode.deliveryRate)}
-            </p>
+      {overall.received === 0 ? (
+        <p>Không có yêu cầu tư vấn trong kỳ.</p>
+      ) : (
+        <>
+          <div className={styles.metrics}>
+            <div className="report-metrics">
+              <div className="report-value">
+                Đã nhận<strong>{overall.received}</strong>
+              </div>
+              <div className="report-value">
+                Đã gửi<strong>{overall.sent}</strong>
+              </div>
+              <div className="report-value">
+                Tỷ lệ gửi<strong>{percentage(overall.deliveryRate)}</strong>
+              </div>
+              <div className="report-value">
+                Thời gian phản hồi trung bình
+                <strong>
+                  {averageSeconds === null
+                    ? "Chưa đủ dữ liệu"
+                    : `${averageSeconds} giây`}
+                </strong>
+                {sampleCount > 0 && <small>{sampleCount} mẫu thời gian</small>}
+              </div>
+            </div>
+          </div>
+          {channels.map((row) => (
+            <ReplyChannel key={row.channel} row={row} />
           ))}
-        </div>
-      ))}
+        </>
+      )}
       <details>
         <summary>Cách tính và phạm vi số liệu</summary>
         <p>
@@ -177,7 +196,10 @@ function GapMetrics({ result }: { result: GapResult }) {
   }
   return (
     <>
-      <p>{result.total} yêu cầu tư vấn trong kỳ.</p>
+      <p>
+        {result.total === 0 ? "Không có" : result.total} yêu cầu tư vấn trong
+        kỳ.
+      </p>
       {Array.from(groups, ([key, { channel, reason, count }]) => (
         <div className="comment" key={key}>
           <strong>
@@ -199,7 +221,8 @@ function GapMetrics({ result }: { result: GapResult }) {
       {result.suggestions.map((item, index) => (
         <div className="comment" key={index}>
           <strong>
-            {channelLabels[item.channel]} · {outcomeLabels[item.reason]}
+            {channelLabels[item.channel]} ·{" "}
+            {outcomeLabels[item.reason] ?? "Kết quả khác"}
           </strong>
           <p>{item.question}</p>
           <small>{item.count} yêu cầu liên quan</small>

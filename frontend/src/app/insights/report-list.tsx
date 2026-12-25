@@ -13,23 +13,10 @@ import { searchKey } from "@/lib/presentation";
 import { errorMessage, send } from "@/lib/api";
 import styles from "./reports.module.css";
 
-const pageSize = 6;
-const stamp = new Intl.DateTimeFormat("vi-VN", {
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  timeZone: "Asia/Ho_Chi_Minh",
-});
+import { formatTime, periodText, type Period } from "./report-text";
+export type { Period } from "./report-text";
 
-export type Period = { from: string; to: string };
-function formatTime(value: string) {
-  const time = Date.parse(value);
-  return Number.isFinite(time) ? stamp.format(time) : "Chưa rõ thời điểm";
-}
-const periodText = (period: Period) =>
-  [period.from, period.to].map(formatTime).join(" – ");
+const pageSize = 6;
 
 function Dialog({
   title,
@@ -125,11 +112,25 @@ export function ReportList<T extends Entry>({
       created: time ? formatTime(time) : "",
     };
   });
+  const duplicates = new Set<string>();
+  const seen = new Set<string>();
+  for (const { name, period } of entries) {
+    const key = name + "\n" + period;
+    if (seen.has(key)) duplicates.add(key);
+    seen.add(key);
+  }
   const filtered = entries.filter(
     ({ item, name, period, created }) =>
       (!status || item.status === status) &&
       (!needle ||
-        searchKey([name, period, created].join(" ")).includes(needle)),
+        searchKey(
+          [
+            name,
+            period,
+            created,
+            item.input.period && periodText(item.input.period, true),
+          ].join(" "),
+        ).includes(needle)),
   );
   const pageCount = Math.ceil(filtered.length / pageSize);
   const current = Math.max(0, Math.min(page, pageCount - 1));
@@ -225,10 +226,18 @@ export function ReportList<T extends Entry>({
               >
                 <span className={styles.info}>
                   <strong>{name}</strong>
-                  {period && <small>{period}</small>}
                 </span>
+                {period && <small className={styles.period}>{period}</small>}
                 {created && (
-                  <small className={styles.created}>Tạo lúc {created}</small>
+                  <small
+                    className={
+                      period && !duplicates.has(name + "\n" + period)
+                        ? styles.optionalDate
+                        : styles.created
+                    }
+                  >
+                    Tạo lúc {created}
+                  </small>
                 )}
                 <Badge value={item.status} />
                 <ChevronRight size={18} aria-hidden />
@@ -264,7 +273,7 @@ export function ReportList<T extends Entry>({
         <Dialog title={describe(selected)} onDismiss={() => setSelectedId("")}>
           <div className={`row wrap between ${styles.status}`}>
             {selected.input.period && (
-              <strong>{periodText(selected.input.period)}</strong>
+              <strong>{periodText(selected.input.period, true)}</strong>
             )}
             <Badge value={selected.status} />
           </div>
@@ -272,6 +281,11 @@ export function ReportList<T extends Entry>({
             <p className="muted compact">
               Ghi nhận lúc {formatTime(selected.input.capturedAt)} (giờ Việt
               Nam)
+            </p>
+          )}
+          {!selected.input.capturedAt && selected.createdAt && (
+            <p className="muted compact">
+              Tạo lúc {formatTime(selected.createdAt)} (giờ Việt Nam)
             </p>
           )}
           {detail(selected)}

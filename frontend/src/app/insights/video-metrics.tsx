@@ -1,4 +1,5 @@
 import { dateTime } from "@/components/ui";
+import styles from "./reports.module.css";
 
 const labels = {
   views: "Lượt xem",
@@ -10,8 +11,8 @@ const errorLabels: Record<string, string> = {
   SUBMIT_FAILED: "Gửi yêu cầu thất bại",
   PROVIDER_TIMEOUT: "Quá thời gian chờ",
   PROVIDER_FAILED: "Nhà cung cấp báo lỗi",
-  PROVIDER_NO_JOB: "Thiếu mã tác vụ",
-  MP4_INVALID: "MP4 không hợp lệ",
+  PROVIDER_NO_JOB: "Nhà cung cấp chưa xác nhận yêu cầu",
+  MP4_INVALID: "Tệp video không hợp lệ",
   OTHER: "Lỗi khác",
 };
 export type VideoResult = {
@@ -41,52 +42,61 @@ export type VideoResult = {
   definitions: string[];
 };
 
-export function VideoMetrics({ result }: { result: VideoResult }) {
-  const { generation: g, publication: p } = result;
-  const missing = "Chưa có dữ liệu";
+function Generation({ data: g }: { data: VideoResult["generation"] }) {
+  if (g.total === 0) return <p>Không có yêu cầu tạo video AI trong kỳ.</p>;
   return (
     <>
       <h4>Tạo video AI</h4>
       <p>
-        {g.total} tác vụ · Thành công {g.succeeded} · Thất bại {g.failed} · Đang
-        xử lý {g.pending}
+        {g.total} yêu cầu · Thành công {g.succeeded} · Thất bại {g.failed} ·
+        Đang xử lý {g.pending}
       </p>
-      {g.simulated > 0 && (
-        <p className="hint">Đã loại {g.simulated} tác vụ giả lập.</p>
-      )}
       {Object.entries(g.errors).map(([key, count]) => (
         <p key={key}>
-          {errorLabels[key]} · {count}
+          {errorLabels[key] ?? errorLabels.OTHER} · {count}
         </p>
       ))}
-      <div className="grid two">
-        <div className="comment">
+      <div className="report-metrics">
+        <div className="report-value">
           Thời gian tạo trung bình
-          <strong className="block">
+          <strong>
             {g.averageSeconds === null
-              ? missing
+              ? "Chưa có dữ liệu"
               : g.averageSeconds.toLocaleString("vi-VN") + " giây"}
           </strong>
-          <small>{g.samples} mẫu thành công</small>
+          {g.samples > 0 && <small>{g.samples} mẫu thành công</small>}
         </div>
-        <div className="comment">
+        <div className="report-value">
           Chi phí có biên nhận
-          <strong className="block">
+          <strong>
             {g.confirmedUsd === null
-              ? missing
+              ? "Chưa có dữ liệu"
               : g.confirmedUsd.toLocaleString("vi-VN", {
                   maximumFractionDigits: 6,
                 }) + " USD"}
           </strong>
           <small>
-            {g.billed}/{g.total} tác vụ có biên nhận
+            {g.billed}/{g.total} yêu cầu có biên nhận
           </small>
         </div>
       </div>
+    </>
+  );
+}
+
+function Publication({ data: p }: { data: VideoResult["publication"] }) {
+  if (p.total === 0) return <p>Không có lịch đăng Facebook Reels trong kỳ.</p>;
+  const keys = Object.keys(labels) as (keyof typeof labels)[];
+  const measured = keys.filter((key) => p.metrics[key].value !== null);
+  const missing = keys.filter((key) => p.metrics[key].value === null);
+  return (
+    <>
       <h4>Facebook Reels</h4>
       <p>
-        {p.total} lịch · Đã xác minh {p.counts.PUBLISHED} (gồm{" "}
-        {p.importedPublished} video nhập ngoài) · Đang xử lý {p.counts.PENDING}
+        {p.total} lịch · Đã xác minh {p.counts.PUBLISHED}
+        {p.importedPublished > 0 &&
+          ` (gồm ${p.importedPublished} video nhập ngoài)`}{" "}
+        · Đang xử lý {p.counts.PENDING}
       </p>
       <p>
         Thất bại {p.counts.FAILED} · Chưa rõ kết quả {p.counts.UNCERTAIN} · Đã
@@ -98,22 +108,53 @@ export function VideoMetrics({ result }: { result: VideoResult }) {
           có bản ghi
         </p>
       )}
-      <div className="grid two">
-        {(Object.keys(labels) as (keyof typeof labels)[]).map((key) => {
-          const metric = p.metrics[key];
-          return (
-            <div key={key} className="comment">
-              {labels[key]}
-              <strong className="block">
-                {metric.value?.toLocaleString("vi-VN") ?? missing}
-              </strong>
-              <small>
-                {metric.samples}/{p.counts.PUBLISHED} bài có số liệu
-              </small>
-            </div>
-          );
-        })}
-      </div>
+      {measured.length > 0 && (
+        <div className={styles.metrics}>
+          <div className="report-metrics">
+            {measured.map((key) => {
+              const metric = p.metrics[key];
+              return (
+                <div key={key} className="report-value">
+                  {labels[key]}
+                  <strong>{metric.value?.toLocaleString("vi-VN")}</strong>
+                  <small>
+                    {metric.samples}/{p.counts.PUBLISHED} bài có số liệu
+                  </small>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {p.counts.PUBLISHED > 0 && missing.length > 0 && (
+        <p className="hint">
+          Chưa có số liệu về{" "}
+          {missing.map((key) => labels[key].toLowerCase()).join(", ")}.
+        </p>
+      )}
+    </>
+  );
+}
+
+export function VideoMetrics({ result }: { result: VideoResult }) {
+  const { generation, publication } = result;
+  return (
+    <>
+      {generation.total === 0 && publication.total === 0 ? (
+        <p>
+          Không có yêu cầu tạo video AI hay lịch đăng Facebook Reels trong kỳ.
+        </p>
+      ) : (
+        <>
+          <Generation data={generation} />
+          <Publication data={publication} />
+        </>
+      )}
+      {generation.simulated > 0 && (
+        <p className="hint">
+          Không tính {generation.simulated} yêu cầu giả lập.
+        </p>
+      )}
       <details>
         <summary>Cách tính và phạm vi số liệu</summary>
         {result.definitions.map((text) => (
