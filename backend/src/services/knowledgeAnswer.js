@@ -3,7 +3,7 @@ import { generateJSON } from "./hybridAI.js";
 import { answerContext } from "./knowledgeWorkflow.js";
 import { normalizeKeyword } from "./keywordRules.js";
 import { isMenuRequest, menuImageUrl } from "./menu.js";
-import { resolveMenuPrice, menuQuote } from "./menuPrice.js";
+import { resolveMenuMention, resolveMenuPrice, menuQuote } from "./menuPrice.js";
 import { cafeAnswer, cafeQuestion, currentCafeAnswer } from "./cafeAnswer.js";
 import { requiresRiskReview } from "./policy.js";
 import { QWEN } from "./localAI.js";
@@ -84,7 +84,7 @@ export async function draftKnowledgeAnswer(db, { pageId, question, documentId, r
     return stop("Cần người kiểm tra tồn kho hiện tại.");
 
   // Only an unambiguous, single-item price request may be normalized.
-  const product = resolveMenuPrice(input);
+  const product = resolveMenuPrice(input) || (channel === "MESSENGER" && resolveMenuMention(input));
   const menuRequest = isMenuRequest(input);
   const lookup = product ? product + " bao nhiêu tiền?" : menuRequest ? "menu" : input;
   const cafe = channel === "MESSENGER" && !product && !menuRequest && cafeQuestion(input);

@@ -33,7 +33,7 @@ function identify(part) {
     .replace(/^(?:cho (?:minh|em|anh|chi|toi) |(?:minh|em|anh|chi|toi) )?(?:xin hoi |hoi |xin |hoi xin |cho xin )?/, "")
     .replace(/^(?:(?:quan|ben) (?:minh|ban|em|anh|chi)|quan|hien|o day) /, "")
     .replace(/^co (?:(?:the|duoc) )?/, "")
-    .replace(/ (?:voi|vay|nha|nhe|a|ha|the|ban oi|em oi)(?: a)?$/, "")
+    .replace(/ (?:voi|vay|nha|nhe|a|ha|the|ban oi|em oi)(?: (?:ban|em|shop))?(?: a)?$/, "")
     .replace(/ (?:(?:co )?duoc )?(?:khong|ko|k|hong)$/, "")
     .replace(/ (?:cua )?(?:quan(?: minh| ban| em)?|hien|ben minh|ben em)(?= (?:o dau|la gi|la bao nhieu|bao nhieu|(?:nhu )?the nao)$|$)/, "");
   return topics.find(([, pattern]) => pattern.test(request))?.[0];

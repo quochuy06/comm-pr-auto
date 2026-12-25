@@ -32,6 +32,7 @@ test("café service requests resolve to the first question in each reviewed sour
 test("one message can cover multiple topics without repeating a source", () => {
   for (const [text, keys] of [
     ["Quán mình ở đâu và mở đến mấy giờ?", [visit]],
+    ["Quán mở cửa đến mấy giờ vậy bạn?", [hours]],
     ["Quán ơi, cho mình hỏi giờ mở cửa và địa chỉ quán với ạ", [visit]],
     ["Địa chỉ và giờ mở cửa của quán như thế nào?", [visit]],
     ["Có wifi với chỗ cắm sạc laptop không?", [wifi, sockets]],
