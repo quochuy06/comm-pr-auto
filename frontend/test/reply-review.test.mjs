@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { explainReview, replyMenu, snapshotMismatch } from "../src/app/replies/review.ts";
+import { explainReview, messengerTiming, replyMenu, sendIssue, snapshotMismatch } from "../src/app/replies/review.ts";
 
 const draft = {
   pageId: "p", adviceKey: "a", channel: "COMMENT", decision: "PENDING_APPROVAL",
@@ -14,6 +14,46 @@ const menuDraft = {
     sources: [{ pageId: "p", excerpt: "Menu?\nMời bạn xem nhé. " + menuUrl }],
   },
 };
+
+const failedSend = {
+  ...menuDraft, channel: "MESSENGER", status: "APPROVED", sendStatus: "FAILED",
+  advice: { incomingAt: "2026-12-25T01:02:08+07:00", createdAt: "2026-12-25T01:02:20.361+07:00" },
+  attemptedAt: "2026-12-25T01:02:25.133+07:00", updatedAt: "2026-12-25T01:02:37.834+07:00",
+  sourceSnapshot: {
+    ...menuDraft.sourceSnapshot,
+    classificationTelemetry: { requestId: "a", task: "community.classify", latencyMs: 932 },
+    answerTelemetry: { requestId: "a", task: "knowledge.answer", latencyMs: 2904 },
+  },
+};
+
+test("Messenger separates model calls, intake, send and the elapsed time to a terminal result", () => {
+  const timings = { waitMs: 12361, aiMs: 3836, sendMs: 12701, totalMs: 29834 };
+  assert.deepEqual(messengerTiming(failedSend), timings);
+  assert.deepEqual(messengerTiming({ ...failedSend, sendStatus: "SENT" }), timings);
+  for (const sendStatus of ["PENDING", "SENDING", "UNCERTAIN", "SKIPPED"]) {
+    assert.deepEqual(messengerTiming({ ...failedSend, sendStatus }), { ...timings, sendMs: null, totalMs: null });
+  }
+  for (const patch of [{ adviceKey: "wrong" }, { pageId: "wrong" }, { channel: "COMMENT" },
+    { advice: null }, { advice: { ...failedSend.advice, incomingAt: "invalid" } }]) {
+    assert.equal(messengerTiming({ ...failedSend, ...patch }), null);
+  }
+  for (const patch of [{ requestId: "wrong" }, { task: "wrong" }, { latencyMs: -1 }, { latencyMs: null }]) {
+    const snapshot = failedSend.sourceSnapshot;
+    const answerTelemetry = { ...snapshot.answerTelemetry, ...patch };
+    assert.equal(messengerTiming({ ...failedSend, sourceSnapshot: { ...snapshot, answerTelemetry } }).aiMs, null);
+  }
+  assert.equal(messengerTiming({ ...failedSend, updatedAt: failedSend.advice.incomingAt }).totalMs, null);
+});
+
+test("Meta errors retain numeric codes without exposing response text or credentials", () => {
+  const error = (sendError) => sendIssue({ ...failedSend, sendError });
+  const issue = error("raw-secret (HTTP 400, mã 100, mã phụ 1234)");
+  assert.match(issue, /tham số.*HTTP 400.*Mã 100.*Mã phụ 1234/);
+  assert.doesNotMatch(issue, /raw-secret/);
+  assert.doesNotMatch(error("https://example.org/?access_token=raw-secret"), /raw-secret/);
+  assert.match(error("Ảnh thực đơn không hợp lệ."), /thực đơn/);
+  assert.equal(sendIssue({ ...failedSend, sendStatus: "SENT", sendError: "old error" }), null);
+});
 
 test("show a sourced menu attachment on drafts and approved history without changing the editable reply", () => {
   const expected = { url: menuUrl, caption: "Mời bạn xem nhé." };

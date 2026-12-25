@@ -22,6 +22,62 @@ export function snapshotMismatch(d: ReplyDecision) {
     snapshot?.sources?.some(s => s.pageId != null && s.pageId !== d.pageId);
 }
 
+// The final write records the API result. It cannot prove that the customer
+// received or opened a message. An uncertain attempt may be updated much later.
+export function messengerTiming(d: ReplyDecision) {
+  if (d.channel !== "MESSENGER" || !d.adviceKey || !d.advice || snapshotMismatch(d)) return null;
+  const incoming = Date.parse(d.advice.incomingAt);
+  const received = Date.parse(d.advice.createdAt);
+  const result = Date.parse(d.updatedAt ?? "");
+  const attempt = Date.parse(d.attemptedAt ?? "");
+  if (!(received >= incoming)) return null;
+  const snapshot = d.sourceSnapshot;
+  const classify = snapshot?.classificationTelemetry;
+  const answer = snapshot?.answerTelemetry;
+  const aiMs = snapshot?.requestId === d.adviceKey && snapshot.pageId === d.pageId &&
+    classify?.requestId === d.adviceKey && classify.task === "community.classify" &&
+    answer?.requestId === d.adviceKey && answer.task === "knowledge.answer" &&
+    typeof classify.latencyMs === "number" && classify.latencyMs >= 0 &&
+    typeof answer.latencyMs === "number" && answer.latencyMs >= 0
+    ? classify.latencyMs + answer.latencyMs : null;
+  const final = (d.sendStatus === "SENT" || d.sendStatus === "FAILED") &&
+    result >= attempt && attempt >= received;
+  return {
+    waitMs: received - incoming,
+    aiMs: Number.isSafeInteger(aiMs) ? aiMs : null,
+    sendMs: final ? result - attempt : null,
+    totalMs: final ? result - incoming : null,
+  };
+}
+
+const safeErrors = new Set([
+  "Page đã đổi.", "Bình luận gốc không còn hợp lệ.",
+  "Tin nhắn không còn được xác minh trong cửa sổ 24 giờ.",
+  "Cấu hình hoặc nguồn đã đổi trước khi gửi.",
+  "Nội dung menu không khớp nguồn đã duyệt.",
+  "Ảnh thực đơn không hợp lệ.",
+  "Không nhận được phản hồi đầy đủ từ Facebook.",
+  "Phiên bản nguồn, cấu hình hoặc nội dung gốc không còn hợp lệ.",
+]);
+
+export function sendIssue(d: ReplyDecision) {
+  if (d.sendStatus !== "FAILED" && d.sendStatus !== "UNCERTAIN" && d.sendStatus !== "SKIPPED")
+    return null;
+  const error = d.sendError ?? "";
+  if (safeErrors.has(error)) return error;
+  const graph = error.match(/\(HTTP (\d{3})(?:, mã (\d{1,10}))?(?:, mã phụ (\d{1,10}))?\)$/);
+  if (graph) {
+    const [, status, code, subcode] = graph;
+    const reason = code === "190" ? "Cần kết nối lại Page." :
+      code === "10" || code === "200" ? "Ứng dụng thiếu quyền với Page." :
+      code === "100" ? "Meta báo tham số không hợp lệ." : "API Meta báo lỗi.";
+    return [reason, "HTTP " + status, code && "Mã " + code, subcode && "Mã phụ " + subcode]
+      .filter(Boolean).join(" · ");
+  }
+  if (d.sendStatus === "FAILED") return "Không gửi được phản hồi. Kiểm tra kết nối và nội dung.";
+  return null;
+}
+
 // Keep the attachment allowlist in sync with the backend's menuImageUrl.
 // Customer text can indicate intent, but can never supply the image URL.
 const menuImage = /(?:^|\s)(https:\/\/top2lowcode\.io\.vn\/media\/hien-menu-[a-f0-9]{10}\.png)$/;
