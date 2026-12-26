@@ -15,7 +15,7 @@ export async function api<T>(
   if (!response.ok) {
     if (
       response.status === 401 &&
-      !path.startsWith("/auth/") &&
+      path !== "/auth/login" &&
       window.location.pathname !== "/login"
     )
       window.dispatchEvent(new Event("comm:unauthorized"));

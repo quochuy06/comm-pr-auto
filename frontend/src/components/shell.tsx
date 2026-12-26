@@ -24,13 +24,31 @@ import {
   Clapperboard,
   Workflow,
   MessageCircle,
+  CircleUserRound,
+  ChevronRight,
 } from "lucide-react";
 import { Brand } from "./brand";
 import { api, send } from "@/lib/api";
 import { searchKey } from "@/lib/presentation";
 import type { User } from "@/lib/types";
-const AuthContext = createContext<User | null>(null);
-export const useAuth = () => useContext(AuthContext);
+const AuthContext = createContext<{
+  user: User;
+  updateUser: (user: User) => void;
+} | null>(null);
+export const useAuth = () => useContext(AuthContext)?.user ?? null;
+export const useAccount = () => useContext(AuthContext);
+export const roleNames = {
+  ADMIN: "Quản trị viên",
+  EDITOR: "Biên tập viên",
+  REVIEWER: "Người duyệt",
+};
+export function Avatar({ name }: { name: string }) {
+  return (
+    <span className="user-avatar" aria-hidden="true">
+      {Array.from(name.trim())[0]?.toLocaleUpperCase("vi-VN")}
+    </span>
+  );
+}
 const publicPaths = new Set(["/login", "/privacy", "/terms", "/data-deletion"]);
 const groups = [
   {
@@ -79,16 +97,13 @@ const groups = [
 const destinations = [
   ...groups.flatMap((group) => group.items),
   { href: "/studio/pr", label: "Bình luận PR", icon: MessageCircle },
+  { href: "/account", label: "Tài khoản cá nhân", icon: CircleUserRound },
 ];
 
 function Navigation({ user, close }: { user: User; close?: () => void }) {
   const pathname = usePathname();
   const active = pathname === "/studio/pr" ? "/studio" : pathname;
-  const role = {
-    ADMIN: "Quản trị viên",
-    EDITOR: "Biên tập viên",
-    REVIEWER: "Người duyệt",
-  }[user.role];
+  const role = roleNames[user.role];
   return (
     <div className="sidebar">
       <div className="brand-row">
@@ -130,13 +145,21 @@ function Navigation({ user, close }: { user: User; close?: () => void }) {
           </div>
         ))}
       </nav>
-      <div className="account row">
-        <span className="user-avatar">{user.name.slice(0, 1)}</span>
+      <Link
+        href="/account"
+        className="account row"
+        aria-label={`Tài khoản cá nhân của ${user.name}`}
+        aria-current={pathname === "/account" ? "page" : undefined}
+        title="Tài khoản cá nhân"
+        onClick={close}
+      >
+        <Avatar name={user.name} />
         <div>
           <strong>{user.name}</strong>
           {user.name !== role && <small className="muted block">{role}</small>}
         </div>
-      </div>
+        <ChevronRight size={18} aria-hidden />
+      </Link>
     </div>
   );
 }
@@ -275,7 +298,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   if (!user)
     return <div className="center-screen">Đang kiểm tra phiên đăng nhập…</div>;
   return (
-    <AuthContext.Provider value={user}>
+    <AuthContext.Provider value={{ user, updateUser: setUser }}>
       <div className="app-shell">
         <a href="#workspace-content" className="skip-nav">
           Bỏ qua menu
@@ -318,6 +341,15 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                 className="icon-button"
               >
                 <Bell size={20} />
+              </Link>
+              <Link
+                href="/account"
+                aria-label="Tài khoản cá nhân"
+                aria-current={pathname === "/account" ? "page" : undefined}
+                title="Tài khoản cá nhân"
+                className="icon-button"
+              >
+                <Avatar name={user.name} />
               </Link>
               <button
                 className="icon-button"

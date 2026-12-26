@@ -130,6 +130,11 @@ small {
 .nav-link:hover, .icon-button:hover, .tabs :is(button, a):hover { background: #f2f6ff; color: var(--accent); }
 .nav-link.active { background: var(--tint); color: var(--accent); font-weight: 700; }
 .account { border-top: 1px solid var(--border); padding: 12px 20px; font-size: 14px; }
+.account > div { min-width: 0; flex: 1; }
+.account strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account:hover, .account[aria-current] { background: var(--tint); color: var(--accent); }
+.account:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+.topbar a[aria-current] .user-avatar { background: var(--accent); color: white; }
 .workspace { margin-left: var(--rail); }
 .topbar {
   height: 64px;
@@ -621,8 +626,14 @@ button:disabled { opacity: .62; }
   input, select, textarea { font-size: 16px; }
   .tabs :is(button, a) { flex: 1 1 auto; }
 }
-@media (max-width: 370px) {
+@media (max-width: 396px) {
   .brand-cafe { display: none; }
+}
+@media (max-width: 350px) {
+  .topbar strong { display: none; }
+  .brand-cafe { display: grid; }
+}
+@media (max-width: 370px) {
   .main-content { padding-inline: 10px; }
   .card, .card .card { padding: 12px; }
   .card.stat { padding: 10px; }

@@ -1,10 +1,10 @@
 "use client";
 import Link from "next/link";
-import { ShieldCheck, Workflow } from "lucide-react";
+import { ChevronRight, ShieldCheck, Workflow } from "lucide-react";
 import { PublicLinks } from "@/components/brand";
 import styles from "./settings.module.css";
 import { useState } from "react";
-import { useAuth } from "@/components/shell";
+import { roleNames, useAuth } from "@/components/shell";
 import { useResource, send, errorMessage } from "@/lib/api";
 import type { Settings } from "@/lib/types";
 import { PageTitle, Notice } from "@/components/ui";
@@ -12,13 +12,7 @@ import { FacebookSettings } from "@/components/facebook";
 export default function SettingsPage() {
   const { data, error, loading, refresh } = useResource<Settings>("/settings");
   const user = useAuth();
-  const role =
-    user &&
-    {
-      ADMIN: "Quản trị viên",
-      EDITOR: "Biên tập viên",
-      REVIEWER: "Người duyệt",
-    }[user.role];
+  const role = user && roleNames[user.role];
   const [busy, setBusy] = useState(false);
   const [actionError, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -151,6 +145,9 @@ export default function SettingsPage() {
                 )}
               </div>
             </div>
+            <Link href="/account" className={styles.link}>
+              Quản lý tài khoản cá nhân <ChevronRight size={16} aria-hidden />
+            </Link>
             <hr className="divider" />
             <PublicLinks showLogin={false} />
           </section>
