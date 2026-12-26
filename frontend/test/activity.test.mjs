@@ -120,3 +120,16 @@ test("reviewers can still read dates, prices and scores in explanations", () => 
   assert.equal(activityDetail(note), note);
   assert.equal(activityDetail(note + " · text/plain"), note);
 });
+
+test("personal account events keep credentials and identifiers out of the dashboard", () => {
+  for (const [action, title] of [
+    ["PROFILE_UPDATED", "Đã cập nhật hồ sơ cá nhân"],
+    ["EMAIL_CHANGED", "Đã đổi email đăng nhập"],
+    ["PASSWORD_CHANGED", "Đã đổi mật khẩu"],
+    ["OTHER_SESSIONS_REVOKED", "Đã đăng xuất các phiên khác"],
+  ]) {
+    assert.deepEqual(event(action, "private@example.test", "EDITOR"), {
+      title, actor: "Biên tập viên", detail: "",
+    });
+  }
+});

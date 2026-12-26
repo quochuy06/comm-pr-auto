@@ -24,7 +24,13 @@ try {
       { mode: 0o600 },
     );
   }
-  for (const account of accounts)
+  for (const account of accounts) {
+    // Each demo role is bootstrapped once. A changed login address must
+    // never bring back a second account with the original credentials.
+    if (await prisma.user.findFirst({
+      where: { role: account.role },
+      select: { id: true },
+    })) continue;
     await prisma.user.upsert({
       where: { email: account.email },
       create: {
@@ -35,6 +41,7 @@ try {
       },
       update: {},
     });
+  }
   await prisma.settings.upsert({
     where: { id: "default" },
     create: { id: "default" },
@@ -51,7 +58,7 @@ try {
     update: {},
   });
   console.log(
-    "Đã bổ sung 3 tài khoản và chiến dịch mẫu; dữ liệu hiện có được giữ nguyên. Thông tin đăng nhập: .local/demo-accounts.json (ngoài Git).",
+    "Đã kiểm tra tài khoản và chiến dịch mẫu. Chỉ bổ sung vai trò còn thiếu. Tệp .local/demo-accounts.json chỉ lưu thông tin đăng nhập ban đầu.",
   );
 } finally {
   await prisma.$disconnect();

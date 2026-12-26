@@ -90,6 +90,9 @@ node scripts/check-final-workflows.mjs
 ```
 
 ## Chức năng mở rộng
+- Mở **Tài khoản cá nhân** (`/account`) từ ảnh đại diện, tên ở cuối menu hoặc **Cài đặt**. Mọi vai trò đều có thể sửa tên của mình, đổi email đăng nhập, đổi mật khẩu và đăng xuất các phiên khác.
+- Khi đổi email hoặc mật khẩu, nhập mật khẩu hiện tại. Mật khẩu mới dài 12–128 ký tự và khác mật khẩu cũ. Phiên hiện tại được cấp lại, các phiên khác phải đăng nhập lại. Email là tên đăng nhập, hệ thống chưa gửi thư xác minh.
+- Tệp `.local/demo-accounts.json` chỉ chứa thông tin khởi tạo. Sau khi đổi thông tin đăng nhập, các script dùng dữ liệu cũ sẽ cần được cập nhật riêng. Chạy lại seed chỉ bổ sung vai trò còn thiếu, không khôi phục mật khẩu cũ.
 - `/planning`: lập kế hoạch chiến dịch, duyệt ý tưởng, tạo bài và đặt/hủy lịch đăng.
 - `/insights`: chuyển thể bài đã duyệt sang Facebook/LinkedIn/X, báo cáo theo kỳ và tải CSV.
 - Lịch đăng quét mỗi phút, kiểm tra lại phiên bản duyệt và chống đăng trùng. Lịch trễ quá 24 giờ chuyển lỗi để người dùng đặt lại.
